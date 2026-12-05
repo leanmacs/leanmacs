@@ -37,6 +37,18 @@ every name another package reaches.
     new text.
   - With nothing listed, and in a prompt with no candidates, each changes
     nothing.
+  - In a prompt that has listed nothing and keeps a history (the search
+    prompt's), next recalls a newer line of it and previous an older one,
+    with no prefix (`chooseOrRecall`), as Vim's `c_CTRL-N` and
+    `c_CTRL-P` do with no completion.
+- **`minibuffer-history-older`** and **`minibuffer-history-newer`**
+  (`historyOlderName`, `historyOlderCommand`; `historyNewerName`,
+  `historyNewerCommand`) recall an older and a newer line of the open
+  prompt's history into the minibuffer (`recallHistory`, the core's
+  `lean/Editor/Api.lean`), counting only the lines that start with the
+  text before the bar, Vim's `c_<Up>` and `c_<Down>`; with a leading
+  `false` argument any line counts. Where nothing is recalled, and in a
+  prompt that keeps no history, nothing changes.
 - **`minibuffer-insert`** (`insertName`, `insertCommand`) puts a candidate
   in the minibuffer (`insertCandidate`, the core's `lean/Editor/Api.lean`), as vertico's
   `TAB` does: the chosen one, or the first listed when nothing is chosen,
@@ -49,7 +61,7 @@ every name another package reaches.
   backward", below).
 - **`minibuffer-delete-to-start`** (`deleteToStartName`,
   `deleteToStartCommand`) edits it too ("Deleting to the start", below).
-- **With no prompt open** each of the seven says `notOpen` in the echo area
+- **With no prompt open** each of the nine says `notOpen` in the echo area
   and does nothing else. Any can be bound in the global keymap or run by
   its name, so it can run in any view.
 - **The mode** (`mode`) is the major mode the minibuffer's buffer is made
@@ -130,6 +142,9 @@ needs a text typed in the minibuffer before its edit is complete, as Vim's
 It opens a prompt with the label it is handed and the reserved continuation
 `InputScheme.answerName`, so the accepted answer is handed to the scheme
 (the core's `lean/Editor/Loop.lean`, "Prompts") and no command runs under that name.
+A history's name and separator after the label
+(`PromptHistory.ofArguments`) make the prompt keep that history, as the Vim
+scheme's `/` and `?` keep the searches' (`Prompt.searchHistory`).
 
 Pinned by `MinibufferTest.promptModeChecks`, on the models and the test
 scheme, and through the editor by the package's headless fixtures `prompt`
@@ -173,6 +188,14 @@ under. -/
 def deleteToStartName : String :=
   MinibufferApi.deleteToStartName
 
+/-- The name the command that recalls an older line is registered under. -/
+def historyOlderName : String :=
+  MinibufferApi.historyOlderName
+
+/-- The name the command that recalls a newer line is registered under. -/
+def historyNewerName : String :=
+  MinibufferApi.historyNewerName
+
 /-- The name the command that asks for the input scheme is registered
 under. -/
 def askName : String :=
@@ -190,11 +213,12 @@ first argument, a string, or none, whose continuation is the reserved name
 prompt is refused, because one is open, it says so in the echo area
 (`notAsking`). -/
 def askCommand (call : Call) : EditorM Unit := do
-  let label :=
+  let (label, history) :=
     match call.arguments with
-    | .str label :: _ => label
-    | _ => ""
-  if let .error refusal← prompt label { command := InputScheme.answerName } then
+    | .str label :: rest => (label, PromptHistory.ofArguments rest)
+    | _ => ("", none)
+  if let .error refusal←
+      prompt label { command := InputScheme.answerName } (history := history) then
     message (notAsking refusal)
 
 /-- What the accept command and the cancel command say in the echo area when
@@ -216,17 +240,33 @@ def cancelCommand (_ : Call) : EditorM Unit := do
     message notOpen
 
 /-- The command that moves to the next candidate, as it is called: moves the
-open prompt's choice one step forward through its listing
-(`chooseCandidate`). With no prompt open it says so in the echo area. -/
+open prompt's choice one step forward through its listing, or recalls a
+newer line in a prompt that listed nothing and keeps a history
+(`chooseOrRecall`). With no prompt open it says so in the echo area. -/
 def nextCommand (_ : Call) : EditorM Unit := do
-  if let .error _← chooseCandidate .next then
+  if let .error _← chooseOrRecall .next then
     message notOpen
 
 /-- The command that moves to the previous candidate, as it is called: moves
-the open prompt's choice one step back through its listing. With no prompt
-open it says so in the echo area. -/
+the open prompt's choice one step back through its listing, or recalls an
+older line in a prompt that listed nothing and keeps a history. With no
+prompt open it says so in the echo area. -/
 def previousCommand (_ : Call) : EditorM Unit := do
-  if let .error _← chooseCandidate .previous then
+  if let .error _← chooseOrRecall .previous then
+    message notOpen
+
+/-- The command that recalls an older line of the open prompt's history, as
+it is called: with the prefix, unless its first argument is `false`
+(`recallHistory`). With no prompt open it says so in the echo area. -/
+def historyOlderCommand (call : Call) : EditorM Unit := do
+  if let .error _← recallHistory true (PromptHistory.prefixedOf call.arguments) then
+    message notOpen
+
+/-- The command that recalls a newer line of the open prompt's history, as
+it is called: with the prefix, unless its first argument is `false`. With
+no prompt open it says so in the echo area. -/
+def historyNewerCommand (call : Call) : EditorM Unit := do
+  if let .error _← recallHistory false (PromptHistory.prefixedOf call.arguments) then
     message notOpen
 
 /-- The command that puts a candidate in the minibuffer, as it is called:

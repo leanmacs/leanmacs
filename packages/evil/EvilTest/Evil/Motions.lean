@@ -1523,6 +1523,29 @@ def searchCaseRows : List SearchRow :=
     { case := icScs, before := "|Foo foo FOO", keys := "* / RET", after := "Foo foo |FOO" },
     { before := "|Foo foo Foo", keys := "*", after := "Foo foo |Foo" }]
 
+/-- The rows of the search history (Table H of the vim-search roadmap's
+phase 5, from Vim 9.1), as `evilRows` reads them: the searches typed share
+one history, which `<ArrowUp>` recalls from with the text before the bar as
+a prefix and `S-<ArrowUp>`, `<PageUp>` and `C-p` without; a line cancelled
+with `<Escape>` is added, and so is the pattern of `*`. -/
+def searchHistoryRows : List (String × String × String) :=
+  let text := "|x fab far fob"
+  let typed := "/ f a b RET / f a r RET g g"
+  [(s!"{typed} / <ArrowUp> RET", text, "x fab |far fob"),
+    (s!"{typed} / <ArrowUp> <ArrowUp> RET", text, "x |fab far fob"),
+    (s!"{typed} / f a <ArrowUp> <ArrowUp> <ArrowDown> RET", text, "x fab |far fob"),
+    -- With the prefix `fab` only `fab` counts; without, `far` is newer.
+    (s!"{typed} / f a b <ArrowUp> RET", text, "x |fab far fob"),
+    (s!"{typed} / f a b S-<ArrowUp> RET", text, "x fab |far fob"),
+    (s!"{typed} / f a b <PageUp> RET", text, "x fab |far fob"),
+    (s!"{typed} / f a b C-p RET", text, "x fab |far fob"),
+    (s!"{typed} / f a b C-p C-p C-n RET", text, "x fab |far fob"),
+    -- `<Escape>` adds the line, and `?` and `/` share the history.
+    ("/ f o b <Escape> / <ArrowUp> RET", text, "x fab far |fob"),
+    ("? f o b RET g g / <ArrowUp> RET", text, "x fab far |fob"),
+    -- `*` adds its pattern: two steps back is `\<fab\>`, the whole word.
+    ("* / f a b RET g g / <ArrowUp> <ArrowUp> RET", "|fab x fab_y fab", "fab x fab_y |fab")]
+
 /-- The checks of evil's searches (`Evil/Motions.lean`), on the loop's
 driver over the editor's models, under the Vim scheme that ships with
 evil's commands, the text model answering the searches of literal
@@ -1570,6 +1593,23 @@ def evilSearchChecks : List Check :=
     { name :=
         "/, ?, n, * and # fold case as Vim 9.1 does under ignorecase and smartcase and a pattern's \\c and \\C: \\c anywhere folds and wins over \\C, smartcase keeps case for a capital and does nothing alone, and * and # leave smartcase aside, as n and an empty pattern after them do"
       run := searchRows searchCaseRows },
+    { name :=
+        "/ and ? share one history of the lines typed, as Vim 9.1's: <ArrowUp> and <ArrowDown> recall with the text before the bar as a prefix, S-<ArrowUp>, <PageUp> and C-p without, a line cancelled with <Escape> is added, and * and # add their pattern"
+      run := evilRows searchHistoryRows },
+    { name :=
+        "the searches' history holds each line typed once, newest last, with the separator it was typed after, and * and # add their pattern as typed after / and ?; an empty line and n add nothing; a line typed after ? is recalled after / with its separators turned"
+      run :=
+        let entries (typed : String) : Option (List (String × Option Char)) :=
+          (evilDriver "|x fab far fob").map fun driver =>
+            ((evilFed driver typed).loop.state.history Prompt.searchHistory).entries.toList.map
+              fun entry => (entry.text, entry.separator)
+        pure <|
+          entries "/ f a b RET / f a r RET / f a b RET n / RET" ==
+              some [("far", some '/'), ("fab", some '/')] &&
+            entries "w * #" == some [("\\<fab\\>", some '/'), ("\\<fab\\>", some '?')] &&
+            ((evilDriver "|x q?e").map fun driver =>
+                evilMinibufferText (evilFed driver "? q ? e RET / <ArrowUp>")) ==
+              some (some "q/e") },
     { name :=
         "an operator over /, ?, n, N, * and # takes the range Vim 9.1 documents: exclusive, from the cursor to where the search leads, also back over a wrap, with the rules for an exclusive motion that ends in column 1, and a search with nowhere to go gives the operator up with E486, E35 or E348"
       run := do

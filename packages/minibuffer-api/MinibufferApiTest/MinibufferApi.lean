@@ -45,12 +45,13 @@ def registering (name : String) (names : Array String)
 /-- The checks of `minibuffer-api`, each with what must hold as a
 sentence. -/
 def minibufferApiChecks : List (String × Bool) :=
-  [("the command names the interface declares are the nine the core's test kit registers, in its order: the seven the Vim scheme's minibuffer table binds, the one it yields to ask and the one a source's job posts a batch as, so a name left out of either list fails",
+  [("the command names the interface declares are the eleven the core's test kit registers, in its order: the seven the Vim scheme's minibuffer table binds, the one it yields to ask, the one a source's job posts a batch as and the two that recall from a prompt's history, so a name left out of either list fails",
       MinibufferApi.names == Editor.Test.Minibuffer.names &&
         MinibufferApi.names ==
           #["minibuffer-accept", "minibuffer-cancel", "minibuffer-next", "minibuffer-previous",
             "minibuffer-insert", "minibuffer-delete-backward", "minibuffer-delete-to-start",
-            "minibuffer-ask", "minibuffer-candidates"]),
+            "minibuffer-ask", "minibuffer-candidates", "minibuffer-history-older",
+            "minibuffer-history-newer"]),
     ("the name of the command a source's job posts a batch as and the name of the minibuffer's mode are the core's own constants",
       MinibufferApi.candidatesName == Completion.candidatesCommand &&
         MinibufferApi.modeName == Prompt.mode),

@@ -1573,9 +1573,10 @@ and each implementation requires its interface package.
   `Displays.shipped`). `at-point`: the nine commands `at-point-complete`,
   `-next`, `-previous`, `-tab`, `-backtab`, `-return`, `-quit`,
   `-triggered` and `-paused`, the job `words` and the source `words`,
-  with its at-point source. `minibuffer`: the nine commands
+  with its at-point source. `minibuffer`: the eleven commands
   `minibuffer-accept`, `-cancel`, `-next`, `-previous`, `-insert`,
-  `-delete-backward`, `-delete-to-start`, `-ask` and `-candidates`, and
+  `-delete-backward`, `-delete-to-start`, `-ask`, `-candidates`,
+  `-history-older` and `-history-newer`, and
   the mode `minibuffer`, which the core makes the minibuffer's buffer with
   (`Prompt.mode`).
 - **What each library imports of the core** (direct imports alone), API alone: `completion`'s
@@ -1640,7 +1641,7 @@ by, shaped as `execute-command-api` is.
 |---|---|---|---|
 | `completion-api` (`packages/completion-api/`) | `CompletionApi.pathStyleName` = `"path"`, the one completion name another feature reaches (the core's files package gives the file prompt's category the style `path`), and `names` | `CompletionApiTest.fake`, a package that registers `Style.keeping` under each name; `CompletionApiTest.contractChecks`, a style registered under each declared name | `completion`: `Styles.path`'s name is `CompletionApi.pathStyleName` |
 | `at-point-api` (`packages/at-point-api/`) | `AtPointApi.completeName` … `quitName`, the seven names the Vim scheme's insert table binds; `triggeredName` and `pausedName`, the core's `Completion.AtPoint.triggeredCommand` and `.pausedCommand`; and `names`, the nine | `AtPointApiTest.fake`, which is the kit's `Editor.Test.AtPoint.package`; `AtPointApiTest.contractChecks`, a command under each declared name | `at-point`: `AtPoint.<x>Name := AtPointApi.<x>Name` |
-| `minibuffer-api` (`packages/minibuffer-api/`) | `MinibufferApi.acceptName` … `deleteToStartName`, the seven names the Vim scheme's minibuffer table binds; `askName`, the Vim scheme's `askCommand`; `candidatesName`, the core's `Completion.candidatesCommand`, which every batch of a source's job is posted as; `modeName`, the core's `Prompt.mode`; and `names`, the nine commands | `MinibufferApiTest.fake`, which is the kit's `Editor.Test.Minibuffer.package`; `MinibufferApiTest.contractChecks`, a command under each declared name and a mode named `modeName` | `minibuffer`: `Minibuffer.<x>Name := MinibufferApi.<x>Name`, and its mode's name `modeName` |
+| `minibuffer-api` (`packages/minibuffer-api/`) | `MinibufferApi.acceptName` … `deleteToStartName` and `historyOlderName`, `historyNewerName`, the nine names the Vim scheme's minibuffer table binds; `askName`, the Vim scheme's `askCommand`; `candidatesName`, the core's `Completion.candidatesCommand`, which every batch of a source's job is posted as; `modeName`, the core's `Prompt.mode`; and `names`, the eleven commands | `MinibufferApiTest.fake`, which is the kit's `Editor.Test.Minibuffer.package`; `MinibufferApiTest.contractChecks`, a command under each declared name and a mode named `modeName` | `minibuffer`: `Minibuffer.<x>Name := MinibufferApi.<x>Name`, and its mode's name `modeName` |
 
 - **Each declares `keywords = ["editor-interface"]`**, has no entry module
   and registers nothing. Their libraries import of the core what their
@@ -3223,7 +3224,7 @@ those import them, and a kit that left them behind would not build.
 | `CompileApiTest.Listing` (`packages/compile-api/`; `Editor.Test.Listing` in the core until phase 8) | A contribution with a listing, its listings' runs and files, which names core modules only, and since phase 6 the stand-in for modes on markers (`markedPackage`), and the listing checks' stand-ins for the finder's answer and the marker search over the core's rules (`listingFound`, `listingOn`, `listingOpened`, `kubeOpened`, `markersBy`, `markersByPackage`), which the compile package's tests run on; the world it is found in (`listingWorld`, `listingJobModel`) is the workspace package's kit's (`WorkspaceTest.Kit`) |
 | `Editor.Test.Sources` | Added in the features-as-packages roadmap's phase 3: the completion sources' contract runner over the editor's models (`sourceRunner`), and the contract's properties over one source as sentences (`sourceHolds`) |
 | `Editor.Test.Shipped` | Added in the same phase: stand-ins for the default packages whose data the core keeps, `modeLine` and `languages` |
-| `Editor.Test.Minibuffer` | Added in the features-as-packages roadmap's phase 4: a minibuffer written over the core's prompt API, the package `minibuffer` with its nine commands and the mode `Prompt.mode`, and `names`, the nine in registration order; `minibuffer-api`'s fake |
+| `Editor.Test.Minibuffer` | Added in the features-as-packages roadmap's phase 4: a minibuffer written over the core's prompt API, the package `minibuffer` with its eleven commands and the mode `Prompt.mode`, and `names`, the eleven in registration order; `minibuffer-api`'s fake |
 | `Editor.Test.AtPoint` | Added in the same phase: an at-point written over the API's completion at point, the package `at-point` with its nine commands and no source, and `names`; `at-point-api`'s fake |
 | `Editor.Test.Ex` | Added in the features-as-packages roadmap's phase 6: the kit's ex line (`exLinePackage`), a stand-in for the `ex` package that registers ex's command from the core's `Editor.Ex` and the ex names files' and the buffers' tests type (`w`, `e`, `autoread`, `b`, `ls`, `bd` and their bang forms) bound to `files-api`'s and `buffers-api`'s names, so those tests drive ex lines with no import of `Editor.Ex.Compiled` |
 | `Editor.Test.Modes` | Added in the same phase: the on-enter checks' command `enter` and its invocation (`entersMode`), what it says of a refusal, and the faces the syntax tree model last highlighted (`highlightedFaces`), moved from `ModelTest.Support.Modes` so the files feature's language checks need no core test support |
@@ -5000,6 +5001,7 @@ and the core's Lake package registers no `Package`.
 | The setup port, packages, extension points and stores, the hook the loop runs after each publish (`Editor.Reconciler`) and the one it runs before each scene (`Editor.BeforeScene`): `Editor.BeforeScene`, `Editor.Extension`, `Editor.Json`, `Editor.Package`, `Editor.Reconciler`, `Editor.Setup`, `Editor.Store`, `Editor.Store.Codec`, `Editor.Value` | 9 | core | yes |
 | The state, the registers and the kill ring it keeps, a buffer's layers carried through edits, what a search of a workspace's files covers, and the names of the jobs the loop's reconcilers run: `Editor.DisplayRules`, `Editor.Event`, `Editor.ExcerptView`, `Editor.FileJobs`, `Editor.Floating`, `Editor.GeneratedView`, `Editor.Gutter`, `Editor.Gutter.Track`, `Editor.KillRing`, `Editor.Layer`, `Editor.Layout`, `Editor.SearchRoot`, `Editor.State`, `Editor.State.Request`, `Editor.Workspace` | 15 | core | yes |
 | Places, jump lists and marks, and going to a place: `Editor.JumpList`, `Editor.Jumps`, `Editor.Jumps.Go`, `Editor.Marks`, `Editor.Marks.Follow` | 5 | core | yes |
+| A prompt's history of typed lines, as plain data, with the rules of adding and recalling them: `Editor.History` | 1 | core | yes |
 | A buffer's links, the targets its owner names on its text, and following and moving between them, which the package `link-commands` registers under the names the core declares: `Editor.Link`, `Editor.Links` | 2 | core | yes |
 | A buffer's foldable ranges, the sections its owner declares on its text by key, the pure functions over them (the shown folds, a step of rows over them, the range an open, a close and a toggle act on, the next and the previous fold), and folding and unfolding the one under the cursor and every one, which the package `fold-commands` registers under the names the core declares (`Folds.names`, which the Vim scheme's `foldCommands` binds): `Editor.Fold`, `Editor.Folds` | 2 | core | yes |
 | The rich-text description a generated buffer is written from in one call, its text with face spans, align-to stops, span targets, fold ranges and wrap indents, and its prefix rule (`docs/design/text-and-display.md`, "The rich-text description, as built"): `Editor.RichText` | 1 | core | yes |
@@ -5104,7 +5106,7 @@ points it registers at and reads, and the names it declares or reaches.
 | `tab-commands` | implementation | `tab-commands-api` | none | none | registers `tab-commands-api`'s names |
 | `restore` | implementation | none | none | none | registers under names the core declares: the jobs `restore`, `restore-files`, `restore-write`, `restore-save`, `restart-probe` and `restart-save`, and `restart` |
 | `package-set` | implementation | none | none | none | registers under names the core declares: the job `package-build` and the two commands it posts; its own `package-install`, `package-remove` and `package-update` |
-| `minibuffer-api` | interface | none | none | none | declares the minibuffer's nine commands' names and its mode's name |
+| `minibuffer-api` | interface | none | none | none | declares the minibuffer's eleven commands' names and its mode's name |
 | `at-point-api` | interface | none | none | none | declares completion at point's nine commands' names |
 | `evil` | implementation | `evil-api`, `minibuffer-api`, `at-point-api`, `window-commands-api`, `tab-commands-api`, `ex-api`, `buffers-api`, `shell-api`, `kill-ring-api` | none | `Editor.Vocabulary.Motion` (`Extension.values`, in `move` and `operate`, over `Evil.withContributed`); `EvilApi.TextWidth` (`Extension.values`, in `format` and `format-keep`, through `Evil.Fill.width`) | registers `evil-api`'s names and the core's clipboard four, and the search highlight's and the search case's commands (`search-highlight-mode`, `hide-search-highlight`, `ignore-case-mode`, `smart-case-mode`) with their ex names (`noh` … `nohlsearch`, `hlsearch`, `hlsearch!`, `ignorecase`, `noignorecase`, `ignorecase!`, `smartcase`, `nosmartcase`, `smartcase!`); its Vim tables reach `minibuffer-api`'s, `at-point-api`'s, `window-commands-api`'s, `tab-commands-api`'s and `ex-api`'s names, `kill-ring-api`'s `kill-line`, `yank` and `yank-pop`, `shell-api`'s `keyboard-quit` and the core's fold names (`Folds.names`) by their constants; supplies the input scheme |
 | `themes-api` | interface | none | none | none | declares `load-theme` |
@@ -5318,7 +5320,7 @@ so it is part of what the fixtures pin:
 - **The `commands:` lines** of `tests/headless/expected` and
   `tests/headless/bundle/expected` print every command name in
   registration order: the core's, then the default packages' after
-  version control's, the minibuffer's nine, `execute-command`,
+  version control's, the minibuffer's eleven, `execute-command`,
   `search-bindings`, the compile package's nine and at-point's nine, then
   those of the default packages after them, with `kill-ring`'s five,
   `kill-line`, `kill-region`, `kill-ring-save`, `yank` and `yank-pop`,

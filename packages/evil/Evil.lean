@@ -470,6 +470,8 @@ def move (motions : Array Vocabulary.Motion) (call : Call) : EditorM Unit := do
     setLastFind find
   if let some search := raw.search then
     setLastSearch search
+  if let some entry := raw.history then
+    rememberHistory Prompt.searchHistory entry
   if let some said := raw.said then
     message said
 

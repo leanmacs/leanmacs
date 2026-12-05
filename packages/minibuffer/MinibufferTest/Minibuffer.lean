@@ -283,6 +283,22 @@ def promptModeChecks : List Check :=
                 some s!"{Completion.candidatesCommand}: malformed batch" &&
               (candidatesOf bad).map (·.asking) == (candidatesOf set).map (·.asking) },
     { name :=
+        "in a prompt that keeps a history, minibuffer-history-older and -newer recall an older and a newer line that starts with the text typed, and minibuffer-previous, with no candidates listed, an older line of any start; in a prompt that keeps none each changes nothing"
+      run :=
+        let typed : List Event :=
+          presses "C-c h" ++ [.commit "foo"] ++ accept ++ presses "C-c h" ++ [.commit "fob"] ++
+            accept
+        let shown (events : List Event) : Option (Option String) :=
+          (shippedMinibufferDriver).map fun driver =>
+            minibufferText (fedTo driver (typed ++ events)).1
+        pure <|
+          shown (presses "C-c h C-c 3") == some (some "fob") &&
+            shown (presses "C-c h C-c 3 C-c 3") == some (some "foo") &&
+            shown (presses "C-c h C-c 3 C-c 3 C-c 4") == some (some "fob") &&
+            shown (presses "C-c h" ++ [.commit "foo"] ++ presses "C-c 3") == some (some "foo") &&
+            shown (presses "C-c h" ++ [.commit "foo"] ++ presses "C-c 5") == some (some "fob") &&
+            shown (presses "C-c a" ++ [.commit "x"] ++ presses "C-c 3 C-c 5") == some (some "x") },
+    { name :=
         "the minibuffer that ships registers its commands under the kit's minibuffer names, in order, and its one mode under the name and with the roles of the kit's"
       run :=
         pure
@@ -290,7 +306,7 @@ def promptModeChecks : List Check :=
             Editor.Minibuffer.package.registered.modes.map (fun mode => (mode.name, mode.roles)) ==
               Test.Minibuffer.package.registered.modes.map fun mode => (mode.name, mode.roles)) },
     { name :=
-        "the minibuffer's commands are registered under their nine names, each another, the one that asks for the input scheme under the name the core's test kit's minibuffer registers its own, which a scheme yields, and the one that takes a batch under the name a source's job posts; its one mode is called by the name the minibuffer's buffer is made with, fills four roles, to accept, to cancel and to move to the next and the previous candidate, each with its command, and has no problem under the test scheme"
+        "the minibuffer's commands are registered under their eleven names, each another, the one that asks for the input scheme under the name the core's test kit's minibuffer registers its own, which a scheme yields, and the one that takes a batch under the name a source's job posts; its one mode is called by the name the minibuffer's buffer is made with, fills four roles, to accept, to cancel and to move to the next and the previous candidate, each with its command, and has no problem under the test scheme"
       run :=
         pure
           (Editor.Minibuffer.package.registered.commands.map (·.name) ==
@@ -298,9 +314,10 @@ def promptModeChecks : List Check :=
                 Editor.Minibuffer.nextName, Editor.Minibuffer.previousName,
                 Editor.Minibuffer.insertName, Editor.Minibuffer.deleteBackwardName,
                 Editor.Minibuffer.deleteToStartName, Editor.Minibuffer.askName,
-                Editor.Minibuffer.candidatesName] &&
+                Editor.Minibuffer.candidatesName, Editor.Minibuffer.historyOlderName,
+                Editor.Minibuffer.historyNewerName] &&
             (Editor.Minibuffer.package.registered.commands.map (·.name)).toList.eraseDups.length ==
-              9 &&
+              11 &&
             Editor.Minibuffer.askName == Test.Minibuffer.askName &&
             Editor.Minibuffer.candidatesName == Completion.candidatesCommand &&
             Editor.Minibuffer.package.registered.modes.map (·.name) == #[Prompt.mode] &&

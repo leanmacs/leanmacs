@@ -1651,10 +1651,15 @@ The sources are asked with the asking view's place (`EditorState.placeOf`),
 or with `place` when the command gives one, and with `context`, plain
 arguments the command hands them (`Completion.Query.context`), none by
 default. The prompt keeps both, and the job of a source that answers later
-is handed both, each time it is asked (`Completion.Order`). -/
+is handed both, each time it is asked (`Completion.Order`).
+
+With `history`, the prompt keeps that history (`Editor/State.lean`,
+"Histories"): the line typed is added to it when the prompt is accepted or
+cancelled, and `recallHistory` recalls from it. -/
 def prompt (label : String) (continuation : Invocation) (initial : String := "")
     (sources : List Completion.SourceRef := []) (place : Option Completion.Place := none)
-    (context : List Argument := []) : EditorM (Except PromptRefusal ViewId) := do
+    (context : List Argument := []) (history : Option PromptHistory := none) :
+    EditorM (Except PromptRefusal ViewId) := do
   let state ← editorState
   if let some asked := state.prompt then
     return .error (.alreadyOpen asked.view)
@@ -1681,6 +1686,9 @@ def prompt (label : String) (continuation : Invocation) (initial : String := "")
       opened.isOk &&
         !(collected.all.isEmpty && collected.passed.isEmpty && collected.asking.isEmpty) then
     discard <| EditorState.ask (.setCandidates collected)
+  if let some kept := history then
+    if opened.isOk then
+      discard <| EditorState.ask (.setPromptHistory kept)
   return opened
 
 /-- Replaces the open prompt's candidates, the passed ones and its category
@@ -1707,10 +1715,30 @@ open. -/
 def chooseCandidate (step : Candidates.Step) : EditorM (Except PromptRefusal Unit) :=
   EditorState.ask (.chooseCandidate step)
 
+/-- Adds `text`, the line typed at the open prompt `asked`, to the history
+it keeps, if it keeps one and the line is not empty (`Editor/State.lean`,
+"Histories"). -/
+private def rememberTyped (asked : Prompt) (text : String) : EditorM Unit := do
+  if let some kept := asked.history then
+    EditorState.ask (.rememberHistory kept.name { text, separator := kept.separator })
+
+/-- Adds `entry` to the history kept under `name`, as a prompt that keeps
+it adds the line typed (`Editor/State.lean`, "Histories"): Vim's `*` and
+`#` add their pattern to the search history. It is never refused. -/
+def rememberHistory (name : String) (entry : HistoryEntry) : EditorM Unit :=
+  EditorState.ask (.rememberHistory name entry)
+
 /-- Cancels the open prompt: it is closed, and its continuation does not
-run. It makes one request of the editor state and none of the library.
-Refused with `notOpen` when no prompt is open. -/
-def cancelPrompt : EditorM (Except PromptRefusal Unit) :=
+run. The line typed is added to the history the prompt keeps, if any, as
+Vim keeps a line abandoned with `<Esc>`. A prompt that keeps none makes one
+request of the editor state and none of the library. Refused with `notOpen`
+when no prompt is open. -/
+def cancelPrompt : EditorM (Except PromptRefusal Unit) := do
+  let state ← editorState
+  if let some asked := state.prompt then
+    if asked.history.isSome then
+      if let some minibuffer := state.target? asked.view then
+        rememberTyped asked (← minibuffer.buffer.text.read)
   EditorState.ask (.closePrompt none)
 
 /-- Replaces the bytes of `text` from `start` up to, not including, `stop`
@@ -2499,8 +2527,9 @@ and the prompt's listing is for the text of its minibuffer, and otherwise
 that text (`Candidates.answer`). A chosen candidate that is partial
 (`Completion.Candidate.isPartial`, `Candidates.entered?`) is gone into
 instead: its text replaces the minibuffer's, as `insertCandidate` puts it,
-and the prompt stays open. Refused with `notOpen` when no prompt is
-open. -/
+and the prompt stays open. The line typed is added to the history the
+prompt keeps, if any (`Editor/State.lean`, "Histories"). Refused with
+`notOpen` when no prompt is open. -/
 def acceptPrompt : EditorM (Except PromptRefusal Unit) := do
   let state ← editorState
   let some asked := state.prompt | return .error .notOpen
@@ -2510,7 +2539,48 @@ def acceptPrompt : EditorM (Except PromptRefusal Unit) := do
   if let some entered := asked.candidates.entered? text then
     replaceMinibuffer minibuffer text entered.text
     return .ok ()
+  rememberTyped asked text
   EditorState.ask (.closePrompt (some (asked.candidates.answer text)))
+
+/-- Recalls a line of the open prompt's history into its minibuffer
+(`LineHistory.recallFrom`, `Editor/History.lean`): one step older when `older`
+and newer otherwise, from where the last recall got to, counting only the
+lines that start with the text before the bar when `prefixed`. The
+minibuffer's text is replaced with the line, rewritten for the prompt's
+separator (`HistoryEntry.as`), as one transaction made by the user, the
+bar left at its end, and the prompt keeps where the recall got to. Where
+nothing is recalled, and in a prompt that keeps no history, nothing
+changes and nothing is said, where Vim beeps. Refused with `notOpen` when
+no prompt is open. -/
+def recallHistory (older prefixed : Bool) : EditorM (Except PromptRefusal Unit) := do
+  let state ← editorState
+  let some asked := state.prompt | return .error .notOpen
+  let some minibuffer := state.target? asked.view | return .error .notOpen
+  let some kept := asked.history | return .ok ()
+  let text ← minibuffer.buffer.text.read
+  let selection ← minibuffer.selection
+  let head := (selection.ranges[selection.primary]?.map (·.head)).getD text.utf8ByteSize
+  let before := (String.fromUTF8? (text.toUTF8.extract 0 head)).getD text
+  match
+    (state.history kept.name).recallFrom asked.recalled older prefixed text before
+      kept.separator with
+  | none =>
+    return .ok ()
+  | some (reached, shown) =>
+    replaceMinibuffer minibuffer text shown
+    EditorState.ask (.recallInPrompt reached)
+
+/-- Moves the open prompt's choice by `step` (`chooseCandidate`), or, in a
+prompt that has listed nothing and keeps a history, recalls from it with
+no prefix, older for `previous` and newer for `next` (`recallHistory`), as
+Vim's `c_CTRL-P` and `c_CTRL-N` do with no completion. Refused with
+`notOpen` when no prompt is open. -/
+def chooseOrRecall (step : Candidates.Step) : EditorM (Except PromptRefusal Unit) := do
+  let some asked := (← editorState).prompt | return .error .notOpen
+  if asked.history.isSome && asked.candidates.listed.isEmpty then
+    recallHistory (step == .previous) false
+  else
+    chooseCandidate step
 
 /-- Puts the candidate the open prompt would insert (`Candidates.toInsert`)
 in its minibuffer ("Prompts", in the module docs): the chosen one, or the

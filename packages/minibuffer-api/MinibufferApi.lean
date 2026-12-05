@@ -11,13 +11,16 @@ reaches one of its commands or its mode by name. A name another package
 reaches is part of the contract a replacement must keep, so it is
 declared here, in the interface package, and a reacher outside the core
 names the constant, never the text ("Reaches by name"). The reached names
-are nine commands and one mode:
+are eleven commands and one mode:
 
 - the seven commands the Vim scheme's minibuffer table binds (the core's
   `packages/evil/Evil/Vim/Default.lean`, `minibufferCommands`):
   `minibuffer-accept`, `-cancel`, `-next`, `-previous`, `-insert`,
   `-delete-backward` and `-delete-to-start`. The core cannot import a
   package, so it names them as text;
+- `minibuffer-history-older` and `minibuffer-history-newer`, which the
+  Vim scheme's minibuffer table binds to `<ArrowUp>` and `<ArrowDown>`,
+  also as text;
 - `minibuffer-ask`, which the Vim scheme yields when a key needs a text
   typed in the minibuffer (`InputScheme.Vim.askCommand`, the core's
   `packages/evil/Evil/Vim.lean`), also as text;
@@ -65,6 +68,16 @@ def deleteBackwardName : String :=
 def deleteToStartName : String :=
   "minibuffer-delete-to-start"
 
+/-- The name of the command that recalls an older line of the prompt's
+history: `<ArrowUp>`. -/
+def historyOlderName : String :=
+  "minibuffer-history-older"
+
+/-- The name of the command that recalls a newer line of the prompt's
+history: `<ArrowDown>`. -/
+def historyNewerName : String :=
+  "minibuffer-history-newer"
+
 /-- The name of the command an input scheme yields when a key needs a text
 typed in the minibuffer: the Vim scheme's `InputScheme.Vim.askCommand`,
 which the core writes as text. -/
@@ -86,6 +99,6 @@ implementation registers them: the names an implementation must register a
 command under, which the contract check holds it to. -/
 def names : Array String :=
   #[acceptName, cancelName, nextName, previousName, insertName, deleteBackwardName,
-    deleteToStartName, askName, candidatesName]
+    deleteToStartName, askName, candidatesName, historyOlderName, historyNewerName]
 
 end MinibufferApi

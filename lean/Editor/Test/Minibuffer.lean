@@ -12,14 +12,15 @@ A hand-written implementation of the minibuffer's commands and its mode,
 over the core's prompt API: `package`, a package named `minibuffer`. The
 core's tests answer prompts through it, so none of them depends on the
 package that ships (`docs/design/keymaps-and-modes.md`, "The minibuffer").
-It registers nine commands under the names the core's reachers name as
+It registers eleven commands under the names the core's reachers name as
 text: the seven the Vim scheme's minibuffer table binds
 (`packages/evil/Evil/Vim/Default.lean`, `minibufferCommands`), the one an
 input scheme yields when a key needs a text typed (`InputScheme.Vim.askCommand`,
 `packages/evil/Evil/Vim.lean`) and the one a completion source's job posts
 each batch as, whose name is the core's (`Completion.candidatesCommand`,
-`Editor/Completion/Later.lean`). `names` lists them in the order they are
-registered.
+`Editor/Completion/Later.lean`), and the two that recall from a prompt's
+history, which the Vim scheme's minibuffer table binds too. `names` lists
+them in the order they are registered.
 
 Each command acts on the open prompt through the operations of
 `Editor/Api.lean`, "Prompts":
@@ -28,12 +29,13 @@ Each command acts on the open prompt through the operations of
 |---|---|
 | `minibuffer-accept` | `acceptPrompt` |
 | `minibuffer-cancel` | `cancelPrompt` |
-| `minibuffer-next`, `minibuffer-previous` | `chooseCandidate .next`, `.previous` |
+| `minibuffer-next`, `minibuffer-previous` | `chooseOrRecall .next`, `.previous` |
 | `minibuffer-insert` | `insertCandidate` |
 | `minibuffer-delete-backward` | Deletes the cell before the head of the primary range of the minibuffer's selection (the text port's `previousCell`); it never cancels the prompt |
 | `minibuffer-delete-to-start` | Deletes from the input's start to that head |
-| `minibuffer-ask` (a label) | `prompt label { command := InputScheme.answerName }` |
+| `minibuffer-ask` (a label, and a history's name and separator) | `prompt label { command := InputScheme.answerName }`, with the history (`PromptHistory.ofArguments`) |
 | `minibuffer-candidates` (a batch) | `Completion.batchOfArguments?`, then `StateRequest.addCandidates`; arguments that are no batch do nothing |
+| `minibuffer-history-older`, `minibuffer-history-newer` (a leading `false` for no prefix) | `recallHistory true`, `false` (`PromptHistory.prefixedOf`) |
 
 On a refusal each command but the last says the refusal's own `describe`
 in the echo area, which for no prompt open is `PromptRefusal.notOpen.describe`.
@@ -95,11 +97,19 @@ def askName : String :=
 def candidatesName : String :=
   Completion.candidatesCommand
 
+/-- The name of the command that recalls an older line of the history. -/
+def historyOlderName : String :=
+  "minibuffer-history-older"
+
+/-- The name of the command that recalls a newer line of the history. -/
+def historyNewerName : String :=
+  "minibuffer-history-newer"
+
 /-- The names `package` registers its commands under, in the order it
 registers them. -/
 def names : Array String :=
   #[acceptName, cancelName, nextName, previousName, insertName, deleteBackwardName,
-    deleteToStartName, askName, candidatesName]
+    deleteToStartName, askName, candidatesName, historyOlderName, historyNewerName]
 
 /-- Runs `operation` and, when it is refused, says the refusal in the echo
 area. -/
@@ -115,14 +125,25 @@ def accept : Call → EditorM Unit :=
 def cancel : Call → EditorM Unit :=
   saying cancelPrompt
 
-/-- `minibuffer-next`: chooses the next candidate (`chooseCandidate .next`). -/
+/-- `minibuffer-next`: chooses the next candidate, or recalls a newer line
+(`chooseOrRecall .next`). -/
 def next : Call → EditorM Unit :=
-  saying (chooseCandidate .next)
+  saying (chooseOrRecall .next)
 
-/-- `minibuffer-previous`: chooses the previous candidate
-(`chooseCandidate .previous`). -/
+/-- `minibuffer-previous`: chooses the previous candidate, or recalls an
+older line (`chooseOrRecall .previous`). -/
 def previous : Call → EditorM Unit :=
-  saying (chooseCandidate .previous)
+  saying (chooseOrRecall .previous)
+
+/-- `minibuffer-history-older`: recalls an older line of the history, with
+the prefix unless its first argument is `false` (`recallHistory`). -/
+def historyOlder (call : Call) : EditorM Unit :=
+  saying (recallHistory true (PromptHistory.prefixedOf call.arguments)) call
+
+/-- `minibuffer-history-newer`: recalls a newer line of the history, with
+the prefix unless its first argument is `false` (`recallHistory`). -/
+def historyNewer (call : Call) : EditorM Unit :=
+  saying (recallHistory false (PromptHistory.prefixedOf call.arguments)) call
 
 /-- `minibuffer-insert`: puts a candidate in the minibuffer
 (`insertCandidate`). -/
@@ -152,14 +173,15 @@ def deleteToStart (_ : Call) : EditorM Unit := do
   minibuffer.replaceExtents selection #[⟨0, range.head⟩] ""
 
 /-- `minibuffer-ask`, with the label as its first argument, a string, or
-none: opens a prompt whose continuation is the reserved name
-`InputScheme.answerName`, so the answer goes to the scheme. -/
+none, and a history's name and separator after it, or none: opens a prompt
+whose continuation is the reserved name `InputScheme.answerName`, so the
+answer goes to the scheme, keeping that history. -/
 def ask (call : Call) : EditorM Unit := do
-  let label :=
+  let (label, history) :=
     match call.arguments with
-    | .str label :: _ => label
-    | _ => ""
-  saying (prompt label { command := InputScheme.answerName }) call
+    | .str label :: rest => (label, PromptHistory.ofArguments rest)
+    | _ => ("", none)
+  saying (prompt label { command := InputScheme.answerName } (history := history)) call
 
 /-- `minibuffer-candidates`, with a batch as its arguments: the open prompt
 takes it when the view, the source's index and the generation are its own.
@@ -177,7 +199,7 @@ def mode : Mode :=
       [(Role.activate, acceptName), (Role.quit, cancelName), (Role.nextItem, nextName),
         (Role.previousItem, previousName)] }
 
-/-- The package `minibuffer` of the core's tests: the nine commands, under
+/-- The package `minibuffer` of the core's tests: the eleven commands, under
 `names`, in that order, and the mode. -/
 def package : Package :=
   { name := "minibuffer"
@@ -191,6 +213,8 @@ def package : Package :=
       commandWith deleteToStartName deleteToStart
       commandWith askName ask
       commandWith candidatesName candidates
+      commandWith historyOlderName historyOlder
+      commandWith historyNewerName historyNewer
       defineMode mode }
 
 end Editor.Test.Minibuffer

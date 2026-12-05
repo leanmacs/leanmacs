@@ -857,7 +857,9 @@ as Vim moves the cursor there first, so `*` passes over the word under the
 cursor and `#` finds the occurrence before it; an operator still takes what
 lies from the cursor. It hands back the pattern (`starPattern`) and the
 direction as the last search, one `smartcase` does not apply to, as Vim's
-`no_scs`. With no word it fails where it is (`noStringUnderCursor`). -/
+`no_scs`, and the pattern to add to the searches' history, typed after `/`
+for `*` and `?` for `#`, as Vim adds it. With no word it fails where it is
+(`noStringUnderCursor`). -/
 def wordSearch (name : String) (forward : Bool) : Vocabulary.Motion :=
   { name
     jumps := true
@@ -867,8 +869,12 @@ def wordSearch (name : String) (forward : Bool) : Vocabulary.Motion :=
         starWord cells
           origin.head | return { head := origin.head, failed := true, said := some noStringUnderCursor }
       let search := { pattern := starPattern word, forward, smartCase := false }
-      searchSteps text search (← searchCaseOf search) (origin.count.getD 1) origin.head start
-          (some search) }
+      let to ←
+        searchSteps text search (← searchCaseOf search) (origin.count.getD 1) origin.head start
+            (some search)
+      return { to with
+          history :=
+            some { text := search.pattern, separator := some (if forward then '/' else '?') } } }
 
 /-- To the next occurrence of the word under the cursor, Vim's `*`. -/
 def wordSearchForward : Vocabulary.Motion :=

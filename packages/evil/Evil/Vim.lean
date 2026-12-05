@@ -25,7 +25,7 @@ A key sequence parses to an `Edit`, and an edit compiles to an invocation
 | `operate o over c r` | `operateCommand`, with `[.str o.name, .str kind, .str name, .nat c, .str r]`. Kind and name are `motion` and the motion, `text-object` and the object, `lines` and `""`, `selection` and `""`. A motion's argument, when it has one, is a string right after its name: `[.str o.name, .str "motion", .str m, .str a, .nat c, .str r]` |
 | `run cmd c r` | `cmd.name`, with `[.nat c, .str r]`, or `[.str a, .nat c, .str r]` when the command takes a character `a` |
 | `select obj c` | `selectObjectCommand` (`select-object`), with `[.str obj, .nat c]` |
-| A motion that asks | `askCommand` (`minibuffer-ask`), with `[.str label]`; the edit is compiled when the answer comes ("Motions that ask") |
+| A motion that asks | `askCommand` (`minibuffer-ask`), with `[.str label, .str Prompt.searchHistory, .str label]`: the label, and the searches' history, typed after the label; the edit is compiled when the answer comes ("Motions that ask") |
 | `replay change inserted overwrites` | `repeatCommand`, with `[.bool session, .bool overwrites, .str text, .str command]` and then the change's own arguments: whether the change began an insert session, whether that session's typed text overwrites (the record of the state the change entered, `StateRecord.overwrites`), the text typed in it, and the command the change compiles to |
 
 - **Every part of speech is named by its vocabulary name**, a `String`, so
@@ -1286,7 +1286,12 @@ def step (states : States) (maps : ViewId → List (Keymap Bound)) (view : ViewI
     -- Typed text leaves the view in its state, whose record says whether it
     -- overwrites.
     (next, some (if (next.record states view).overwrites then overwrite text else selfInsert text))
-  | (next, .ask label) => (next, some { command := askCommand, arguments := [.str label] })
+  | (next, .ask label) =>
+    -- The motions that ask are the searches, which keep the searches'
+    -- history, each line typed after its label.
+    (next,
+      some
+        { command := askCommand, arguments := [.str label, .str Prompt.searchHistory, .str label] })
 
 /-- The state once `answer` came to the prompt the scheme asked for, and the
 invocation it completes ("Motions that ask", in the module docs): the edit

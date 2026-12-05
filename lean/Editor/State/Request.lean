@@ -71,6 +71,9 @@ the models and against the library alike (`Editor/Command/Dispatch.lean`).
   its window, and names the command that receives the answer as an
   invocation (`Editor/State.lean`, "Prompts"). It is refused with a
   `PromptRefusal`.
+- **A prompt's history is set by three requests** (`Editor/State.lean`,
+  "Histories"): `setPromptHistory` and `recallInPrompt`, refused with
+  `notOpen` when no prompt is open, and `rememberHistory`, never refused.
 - **A prompt is closed by one request**, `closePrompt`, with the answer or
   with none. Closing the minibuffer's window and recording the answer are
   that one request, which asks the text store nothing, so the command that
@@ -424,6 +427,12 @@ inductive StateRequest where
   | setCandidates (collected : Completion.Collected)
   /-- Move the open prompt's choice by `step` through its listing. -/
   | chooseCandidate (step : Candidates.Step)
+  /-- Have the open prompt keep `history`. -/
+  | setPromptHistory (history : PromptHistory)
+  /-- Put the open prompt's recall through its history at `recall`. -/
+  | recallInPrompt (reached : Recall)
+  /-- Add `entry` to the history kept under `name`. -/
+  | rememberHistory (name : String) (entry : HistoryEntry)
   /-- Take `batch`, a batch of the job of the asking source `index` of the
   prompt open in `view`, at `generation`; dropped otherwise. -/
   | addCandidates (view : ViewId) (index generation : Nat) (batch : Array Completion.Candidate)
@@ -608,6 +617,9 @@ abbrev StateRequest.Reply : StateRequest → Type
   | .closePrompt _ => Except PromptRefusal Unit
   | .setCandidates _ => Except PromptRefusal Unit
   | .chooseCandidate _ => Except PromptRefusal Unit
+  | .setPromptHistory _ => Except PromptRefusal Unit
+  | .recallInPrompt _ => Except PromptRefusal Unit
+  | .rememberHistory .. => Unit
   | .addCandidates .. => Bool
   | .sourceAnswered .. => Unit
   | .documentCandidate .. => Bool
@@ -752,6 +764,9 @@ def handle : (request : StateRequest) → EditorState → request.Reply × Edito
   | .closePrompt answer, state => state.closePrompt answer
   | .setCandidates collected, state => state.setCandidates collected
   | .chooseCandidate step, state => state.chooseCandidate step
+  | .setPromptHistory history, state => state.setPromptHistory history
+  | .recallInPrompt reached, state => state.recallInPrompt reached
+  | .rememberHistory name entry, state => ((), state.rememberHistory name entry)
   | .addCandidates view index generation batch, state =>
     state.addCandidates view index generation batch
   | .sourceAnswered view index generation incomplete, state =>

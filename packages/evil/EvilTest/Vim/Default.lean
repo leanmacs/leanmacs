@@ -373,7 +373,7 @@ def vimDefaultChecks : List Check :=
                 (vimDefault "c w").1.lastChange &&
               (vimDefault s!"c w x {arrow} <Escape> y").1.inserted == some "x") },
     { name :=
-        "insert state binds C-SPC, C-n, C-p, TAB, S-TAB, RET and C-g to the at-point commands, each changing no text for the grammar; the minibuffer state binds TAB to minibuffer-insert, C-n and C-p to next and previous, and S-TAB to nothing"
+        "insert state binds C-SPC, C-n, C-p, TAB, S-TAB, RET and C-g to the at-point commands, each changing no text for the grammar; the minibuffer state binds TAB to minibuffer-insert, C-n and C-p to next and previous, the arrows up and down to the history's commands, their shifted keys and the page keys to previous and next, and S-TAB to nothing"
       run :=
         pure <|
           let bound :=
@@ -400,7 +400,12 @@ def vimDefaultChecks : List Check :=
                 ("TAB", MinibufferApi.insertName), ("C-n", MinibufferApi.nextName),
                 ("C-p", MinibufferApi.previousName),
                 ("<Backspace>", MinibufferApi.deleteBackwardName), ("<ArrowLeft>", ""),
-                ("<ArrowRight>", ""), ("C-u", MinibufferApi.deleteToStartName)] },
+                ("<ArrowRight>", ""), ("C-u", MinibufferApi.deleteToStartName),
+                ("<ArrowUp>", MinibufferApi.historyOlderName),
+                ("<ArrowDown>", MinibufferApi.historyNewerName),
+                ("S-<ArrowUp>", MinibufferApi.previousName),
+                ("S-<ArrowDown>", MinibufferApi.nextName), ("<PageUp>", MinibufferApi.previousName),
+                ("<PageDown>", MinibufferApi.nextName)] },
     { name :=
         "insert state binds C-k to kill-line, kill-ring-api's name, changing no text for the grammar, entering no state and restarting the last change as i once something is typed after it"
       run :=
@@ -474,7 +479,7 @@ def vimDefaultChecks : List Check :=
             | (_, .command command) => some command.name
             | _ => none
         pure
-          (bound.length == 7 &&
+          (bound.length == 13 &&
             (bound ++ [Vim.askCommand, Completion.candidatesCommand]).all
               Test.Minibuffer.names.contains &&
             Vim.askCommand == Test.Minibuffer.askName &&

@@ -461,7 +461,10 @@ def vimGrammarChecks : List Check :=
         let (asked, yields) := vimFed "/" active
         let (operated, _) := vimFed "\" a 2 d 3 /" active
         pure
-          (yields == [some { command := Vim.askCommand, arguments := [.str "/"] }] &&
+          (yields ==
+              [some {
+                    command := Vim.askCommand
+                    arguments := [.str "/", .str Prompt.searchHistory, .str "/"] }] &&
             asked.asking == some { view := ⟨0⟩, motion := "search" } &&
             asked.typed == [] &&
             asked.lastChange == none &&

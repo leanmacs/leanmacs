@@ -336,6 +336,11 @@ structure To where
   highlight"); `none` to keep the one there was. `n` and `N` hand back the
   last search as it was. -/
   search : Option Search := none
+  /-- A line for its caller to add to the searches' history
+  (`Prompt.searchHistory`, `Editor/State.lean`, "Histories"), as Vim's `*`
+  and `#` add their pattern; `none` to add nothing. A search typed in the
+  minibuffer is added by its prompt. -/
+  history : Option HistoryEntry := none
   /-- A place in another buffer or in a closed file the motion leads to,
   which no head of this text is: a global mark's (`'A`). Its caller goes
   there as a jump; `none` for a motion that stays in its text. -/
@@ -368,6 +373,8 @@ structure Taken where
   find : Option Find := none
   /-- The search the motion made, as `To.search`. -/
   search : Option Search := none
+  /-- The line to add to the searches' history, as `To.history`. -/
+  history : Option HistoryEntry := none
   deriving DecidableEq, Repr
 
 /-- A motion: its name, by which an input scheme's binding names it, and
@@ -390,7 +397,7 @@ structure Motion where
     let to ← target text origin
     return {
         head := to.head, reach, failed := to.failed, said := to.said, find := to.find
-        search := to.search }
+        search := to.search, history := to.history }
   /-- Whether the motion is a jump (Vim's `jump-motions`): the command that
   makes it records the place it starts from in the window's jump list,
   unless it failed, with an operator or without. -/

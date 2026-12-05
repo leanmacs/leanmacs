@@ -33,6 +33,7 @@ import Editor.SyntaxTree.Model
 import Editor.SyntaxTree.Registration
 import Editor.SyntaxTree.Registration.Model
 import Editor.Test.Driver
+import Editor.Test.Editing
 import Editor.Test.Jobs
 import Editor.Test.Keys
 import Editor.Test.Loop
@@ -820,12 +821,87 @@ def echoPromptChecks : List Check :=
               promptEcho closed == "loaded" &&
               sceneEcho closed == some "loaded" }]
 
+/-- What a step of the history checks is handed: the prompt checks'
+commands, with `ask-search` (`C-c s`), which asks with the searches'
+history (`Prompt.searchHistory`, typed after `/`), and three that recall
+from the open prompt's (`recallHistory`): an older line with the prefix
+(`C-c u`), a newer one with it (`C-c d`) and an older one without
+(`C-c p`); `C-c a` asks with no history, and `C-c y` and `C-c n` accept and
+cancel. -/
+def historyKeys : Loop.Keys TestScheme.scheme :=
+  let ran (run : EditorM Unit) : Dispatched := fun _ => do
+    run
+    return none
+  dispatchKeys
+    [("C-c a", invoke "ask"), ("C-c s", invoke "ask-search"), ("C-c y", invoke "accept"),
+      ("C-c n", invoke "cancel"), ("C-c u", invoke "older"), ("C-c d", invoke "newer"),
+      ("C-c p", invoke "older-any")]
+    (promptCommands ++
+      [("ask-search",
+          ran
+            (discard <|
+              prompt "/" asked (history :=
+                some { name := Prompt.searchHistory, separator := some '/' }))),
+        ("older", ran (discard <| recallHistory true true)),
+        ("newer", ran (discard <| recallHistory false true)),
+        ("older-any", ran (discard <| recallHistory true false))])
+
+/-- The checks of a prompt's history through the API (`Editor/Api.lean`,
+"Prompts"; `Editor/State.lean`, "Histories"), on the loop's driver over
+the editor's models and the test scheme. The rules of recalling are the
+plain data's, pinned by `historyChecks`. -/
+def historyPromptChecks : List Check :=
+  let drive (events : List Event) : Option TestDriver :=
+    (Loop.Driver.over historyKeys driverJobs (EditorState.initial ⟨640, 480⟩)
+          editorModel).toOption.map
+      fun driver => (fedTo driver events).1
+  let kept (driver : TestDriver) : List String :=
+    (driver.loop.state.history Prompt.searchHistory).entries.toList.map (·.text)
+  let typed : List Event :=
+    presses "C-c s" ++ [.commit "foo"] ++ presses "C-c y" ++ presses "C-c s" ++ [.commit "fob"] ++
+      presses "C-c n" ++
+      presses "C-c s C-c y"
+  [{  name :=
+        "a prompt that keeps a history adds the line typed when it is accepted and when it is cancelled, and not an empty one; a prompt that keeps none adds nothing"
+      run :=
+        pure <|
+          (drive typed).map kept == some ["foo", "fob"] &&
+            ((drive typed).map fun driver =>
+                (driver.loop.state.history Prompt.searchHistory).entries.toList.map
+                  (·.separator)) ==
+              some [some '/', some '/'] &&
+            (drive (typed ++ presses "C-c a" ++ [.commit "bar"] ++ presses "C-c y")).map kept ==
+              some ["foo", "fob"] },
+    { name :=
+        "recallHistory puts an older or a newer line of the history in the minibuffer, the bar at its end, with the text before the bar as the prefix or without; where nothing is recalled, and in a prompt that keeps no history, the minibuffer is as it was"
+      run :=
+        let shown (keys : String) (commit : String := "") : Option (Option String × Option Nat) :=
+          (drive
+                (typed ++ presses "C-c s" ++ (if commit.isEmpty then [] else [.commit commit]) ++
+                  presses keys)).map
+            fun driver =>
+            (minibufferText driver,
+              (driver.loop.state.minibufferView?.bind fun view =>
+                (selectionOf driver view).bind fun selection =>
+                  selection.ranges[selection.primary]?.map (·.head)))
+        pure <|
+          shown "C-c u" == some (some "fob", some 3) &&
+            shown "C-c u C-c u" == some (some "foo", some 3) &&
+            shown "C-c u C-c u C-c d" == some (some "fob", some 3) &&
+            shown "C-c u C-c d" == some (some "", some 0) &&
+            shown "C-c u" "foo" == some (some "foo", some 3) &&
+            shown "C-c p" "foo" == some (some "fob", some 3) &&
+            shown "C-c u" "x" == some (some "x", some 1) &&
+            ((drive (typed ++ presses "C-c a" ++ [.commit "b"] ++ presses "C-c u")).map
+                minibufferText) ==
+              some (some "b") }]
+
 /-- The checks of prompts on the loop's driver: the loop's part and its
 host's (`promptLoopChecks`), then the echo an open prompt clears
-(`echoPromptChecks`). The checks of the minibuffer's commands and its mode
+(`echoPromptChecks`), then a prompt's history (`historyPromptChecks`). The checks of the minibuffer's commands and its mode
 (`MinibufferTest.promptModeChecks`) are the package `minibuffer`'s own
 (`packages/minibuffer/`). -/
 def promptChecks : List Check :=
-  promptLoopChecks ++ echoPromptChecks
+  promptLoopChecks ++ echoPromptChecks ++ historyPromptChecks
 
 end ModelTest

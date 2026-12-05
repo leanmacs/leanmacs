@@ -8,6 +8,7 @@ import Editor.File
 import Editor.Floating
 import Editor.Fold
 import Editor.GeneratedView
+import Editor.History
 import Editor.InputMethod.Composing
 import Editor.Invocation
 import Editor.JumpList
@@ -856,6 +857,27 @@ A prompt is a request for one string, with a text to show beside the input
     it was before there were candidates.
   - They are fields of the state, so a command that does not run to its
     end leaves the listing and the choice as they were.
+
+### Histories
+
+A prompt may keep a history of the lines typed at it (`Prompt.history`, a
+`PromptHistory`: the history's name and the separator its lines are typed
+after), as Vim keeps its `cmdline-history`; the rules are the plain data's
+(`Editor/History.lean`).
+
+- **The histories are remembered by name** (`EditorState.Remembered.histories`,
+  read by `EditorState.history`): `rememberHistory` adds a line to the
+  history of a name (`LineHistory.add`). They last until the editor stops;
+  keeping them across a restart is not built
+  (`rdm:task/session-restore-search-history`). The searches' is
+  `Prompt.searchHistory`, which `/`, `?`, `*` and `#` share.
+- **Where a recall has got to is the open prompt's** (`Prompt.recalled`), set
+  by `recallInPrompt`, and goes with the prompt. Each refuses `notOpen`,
+  with the state as it was, when no prompt is open.
+- **Adding and recalling are the API's** (`acceptPrompt`, `cancelPrompt`
+  and `recallHistory`, `Editor/Api.lean`): the line typed is added when the
+  prompt is accepted or cancelled, an empty one not, as Vim adds a line
+  abandoned with `<Esc>`.
 
 ## A session at point
 
@@ -2375,6 +2397,31 @@ def chosenOrigin? (candidates : Candidates) : Option (Nat × Nat) := do
 
 end Candidates
 
+/-- The history a prompt keeps ("Histories", in the module docs): its
+name, and the separator its lines are typed after, if the prompt has
+one. -/
+structure PromptHistory where
+  /-- The name the history is kept under (`EditorState.history`). -/
+  name : String
+  /-- The separator its lines are typed after: `/` or `?` for a search. -/
+  separator : Option Char := none
+  deriving DecidableEq, Repr
+
+/-- The history `arguments` name, as a command that asks for an input
+scheme is handed it after the label: the history's name, a string, then
+its separator, a string whose first character it is; none when they name
+none. -/
+def PromptHistory.ofArguments : List Argument → Option PromptHistory
+  | .str name :: .str separator :: _ => some { name, separator := separator.toList.head? }
+  | .str name :: _ => some { name }
+  | _ => none
+
+/-- Whether a recall command's `arguments` ask for the prefix: all but a
+leading `false` do. -/
+def PromptHistory.prefixedOf : List Argument → Bool
+  | .bool false :: _ => false
+  | _ => true
+
 /-- An open prompt: a request for one string ("Prompts", in the module
 docs). It is plain data: the command that receives the answer is named. -/
 structure Prompt where
@@ -2401,6 +2448,12 @@ structure Prompt where
   never shrinks while the prompt is open (`EditorState.listRows`). It is
   data only, and goes with the prompt. -/
   tallest : Nat := 0
+  /-- The history the prompt keeps, if any ("Histories", in the module
+  docs). -/
+  history : Option PromptHistory := none
+  /-- Where a recall through the history has got to; none before the
+  first. -/
+  recalled : Option Recall := none
   deriving DecidableEq, Repr
 
 /-- The name of the major mode the minibuffer's buffer is made with. A mode
@@ -2411,6 +2464,11 @@ with none registered it contributes nothing. The interface package
 (`MinibufferApi.modeName`). -/
 def Prompt.mode : String :=
   "minibuffer"
+
+/-- The name of the history the searches keep, which `/`, `?`, `*` and `#`
+share ("Histories", in the module docs). -/
+def Prompt.searchHistory : String :=
+  "search"
 
 /-- What the minibuffer's buffer is called, unless a buffer already has the
 name (`EditorState.freeName`). -/
@@ -2612,6 +2670,9 @@ structure EditorState.Remembered where
   it is at, in whichever buffer or file ("The jump list and marks", in the
   module docs). No letter is here twice. -/
   globalMarks : Array (Char × Place) := #[]
+  /-- The histories of typed lines, each under its name ("Histories", in the
+  module docs). No name is here twice. -/
+  histories : Array (String × LineHistory) := #[]
   deriving DecidableEq, Repr
 
 /-- Everything the editor is showing and editing. -/
@@ -5749,6 +5810,40 @@ def closePrompt (answer : Option String) (state : EditorState) :
             state.outbox.answered.push
               { asked.continuation with arguments := .str answer :: asked.continuation.arguments }
           | none => state.outbox.answered })
+
+/-- The history kept under `name`, empty when none is ("Histories", in the
+module docs). -/
+def history (state : EditorState) (name : String) : LineHistory :=
+  ((state.remembered.histories.find? (·.1 == name)).map (·.2)).getD {}
+
+/-- `state` with `entry` added to the history kept under `name`
+(`LineHistory.add`; "Histories", in the module docs). It is never refused. -/
+def rememberHistory (name : String) (entry : HistoryEntry) (state : EditorState) : EditorState :=
+  let histories := state.remembered.histories
+  let added := (state.history name).add entry
+  { state with
+    remembered.histories :=
+      if histories.any (·.1 == name) then
+        histories.map fun (kept, history) => (kept, if kept == name then added else history)
+      else histories.push (name, added) }
+
+/-- `state` with the open prompt keeping `history` ("Histories", in the
+module docs). Refused, with the state unchanged, with `notOpen` when no
+prompt is open. -/
+def setPromptHistory (history : PromptHistory) (state : EditorState) :
+    Except PromptRefusal Unit × EditorState :=
+  match state.prompt with
+  | none => (.error .notOpen, state)
+  | some asked => (.ok (), { state with prompt := some { asked with history := some history } })
+
+/-- `state` with the open prompt's recall at `recall` ("Histories", in the
+module docs). Refused, with the state unchanged, with `notOpen` when no
+prompt is open. -/
+def recallInPrompt (reached : Recall) (state : EditorState) :
+    Except PromptRefusal Unit × EditorState :=
+  match state.prompt with
+  | none => (.error .notOpen, state)
+  | some asked => (.ok (), { state with prompt := some { asked with recalled := some reached } })
 
 /-- The state with the open prompt's candidates changed by `change`.
 Refused, with the state unchanged, with `notOpen` when no prompt is

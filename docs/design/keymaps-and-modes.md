@@ -2874,9 +2874,29 @@ options (`cpoptions` with `c`, `wrapscan`, `magic`, `noignorecase`):
   `nosmartcase` and `smartcase!`, with no short names (`ic`, `scs`). A
   plain `nohlsearch` is Vim's `:noh`, so it cannot also turn the option
   off: `hlsearch!` from on, or `search-highlight-mode` with `false`, does.
-- **Not built**: search offsets (`/foo/e`), search history, `incsearch`;
-  `:set`; and `:s`, `:g` and `gn`, which in Vim also show hidden matches
-  again.
+- **The search history** (`:help cmdline-history`, `:help c_<Up>`;
+  `lean/Editor/History.lean`; `lean/Editor/State.lean`, "Histories"). `/`
+  and `?` share one history of the lines typed (`Prompt.searchHistory`),
+  at most 200, oldest dropped. A line is added when it is accepted, also
+  when the search fails or runs under an operator, and when it is
+  cancelled with `<Escape>`, as Vim adds a line abandoned so; an empty
+  line is not, nor are `n` and `N`. A line typed again moves to the
+  newest place; one typed after the other separator is another entry. `*`
+  and `#` add their pattern (`\<word\>`), as typed after `/` and `?`. In
+  the minibuffer `<ArrowUp>` and `<ArrowDown>` recall an older and a newer
+  line that starts with the text before the bar, which is taken again
+  after an edit while the place in the history is kept; `S-<ArrowUp>`,
+  `<PageUp>` and `C-p` recall any older line and `S-<ArrowDown>`,
+  `<PageDown>` and `C-n` any newer one. Older than the oldest it stays;
+  newer than the newest puts back the text typed. A line recalled after
+  the other separator has its separators turned (`?q/r?e` after `/` is
+  `q\/r/e`). The history lasts until the editor stops: Vim keeps it in
+  viminfo, and keeping it across a restart is
+  `rdm:task/session-restore-search-history`. Pinned by
+  `ModelTest.historyChecks`, `ModelTest.promptChecks` and
+  `EvilTest.evilSearchChecks` (`searchHistoryRows`).
+- **Not built**: search offsets (`/foo/e`), `incsearch`; `:set`; and
+  `:s`, `:g` and `gn`, which in Vim also show hidden matches again.
 
 **The character finds** (`:help f`, `:help t`, `:help ;`):
 
@@ -4585,7 +4605,7 @@ Which names have something behind them:
 | The forty-six motion keys of `motions` | Built: entries of `Evil.motions`, run by the command `move`. One check presses every key of the table and holds that none says `no such motion`, without restating either table |
 | `insert`, `append`, `insert-line-start`, `append-line-end`; `visual`, `visual-line`; `normal` | Built and registered (the `evil` package) |
 | `self-insert`, which no table names: typed text | Built and registered |
-| `minibuffer-accept`, `minibuffer-cancel`, `minibuffer-next`, `minibuffer-previous`, `minibuffer-insert`, `minibuffer-delete-backward`, `minibuffer-delete-to-start` | Built and registered (the `minibuffer` package) |
+| `minibuffer-accept`, `minibuffer-cancel`, `minibuffer-next`, `minibuffer-previous`, `minibuffer-insert`, `minibuffer-delete-backward`, `minibuffer-delete-to-start`, `minibuffer-history-older`, `minibuffer-history-newer` | Built and registered (the `minibuffer` package) |
 | `insert-delete-backward`, `insert-delete-word-backward`, `insert-newline`, `insert-tab`, `insert-left`, `insert-right`, `insert-up`, `insert-down` | Built and registered (the `evil` package; "Insert state") |
 | The operators (`delete`, `change`, `yank`, `indent`, `join`, `join-raw`, `upcase`, `downcase`, `invert-case`, `shift-right`, `shift-left`, `format`, `format-keep`, `filter`; `g q`, `g w` and `!` bind the last three; `d`, `c`, `y` and `=` bind the first four, `J` and `g J` bind `join` and `join-raw` through `Bound.composed`, `g U`, `g u` and `g ~`, and in the visual states and after the operator `U`, `u` and `~`, bind the case operators, and `>` and `<` the shift operators) | Built: entries of `Evil.operators`, run by the command `operate`, which is registered (the `evil` package) |
 | The thirty text objects of `objects` | Built: entries of `Evil.objects`, Vim's twenty-four and the syntax tree's six, run by the command `operate` after an operator and by `select-object` in a visual state, both registered (the `evil` package; "Text objects as built") |
@@ -4626,7 +4646,7 @@ Which names have something behind them:
 | `replaceCommands` | `<Backspace>` replace-delete-backward (enters no state; adds the backspace character to the recording, as insert state's does). Replace state walks `insertCommands` after it, so every other key is insert state's |
 | `visualCommands` | `<Escape>` and `v` normal, `V` visual-line, `"`, `<PrimaryPress>` pointer-set-cursor (enters normal) |
 | `visualLineCommands` | `<Escape>` and `V` normal, `v` visual, `"`, `<PrimaryPress>` pointer-set-cursor (enters normal) |
-| `minibufferCommands` | `RET` minibuffer-accept, `<Escape>` minibuffer-cancel, `TAB` minibuffer-insert, `C-n` minibuffer-next, `C-p` minibuffer-previous (`S-TAB` is not bound), `<Backspace>` minibuffer-delete-backward, which deletes the character before the bar and, on an empty minibuffer, cancels the prompt as Vim's `<BS>` does, `C-u` minibuffer-delete-to-start, which deletes from the bar to the input's start (each enters no state, and none is a change dot repeat replays); `<ArrowLeft>` the motion left, `<ArrowRight>` the motion right |
+| `minibufferCommands` | `RET` minibuffer-accept, `<Escape>` minibuffer-cancel, `TAB` minibuffer-insert, `C-n` minibuffer-next, `C-p` minibuffer-previous (`S-TAB` is not bound), `<Backspace>` minibuffer-delete-backward, which deletes the character before the bar and, on an empty minibuffer, cancels the prompt as Vim's `<BS>` does, `C-u` minibuffer-delete-to-start, which deletes from the bar to the input's start (each enters no state, and none is a change dot repeat replays); `<ArrowLeft>` the motion left, `<ArrowRight>` the motion right; `<ArrowUp>` minibuffer-history-older and `<ArrowDown>` minibuffer-history-newer, which recall from the prompt's history with the text before the bar as a prefix, and `S-<ArrowUp>`/`<PageUp>` minibuffer-previous and `S-<ArrowDown>`/`<PageDown>` minibuffer-next, which recall without it in a prompt that lists no candidates, as `C-p` and `C-n` do there ("The searches", the search history) |
 | `scrollCommands` | `C-d` scroll-down, `C-u` scroll-up, `C-f` scroll-page-down, `C-b` scroll-page-up, `z t` scroll-line-to-top, `z z` scroll-line-to-center, `z b` scroll-line-to-bottom, `z RET` scroll-line-to-top-first-non-blank, `z .` scroll-line-to-center-first-non-blank, `z -` scroll-line-to-bottom-first-non-blank, `C-e` scroll-line-down, `C-y` scroll-line-up, `<WheelDown>` wheel-scroll-down, `<WheelUp>` wheel-scroll-up (each changes no text and enters no state) |
 | `windowCommands` | `windowKeys` as normal state's table, each key running its window command, which changes no text and enters no state: the table under "Window commands as built", `C-w H`, `J`, `K` and `L` among them (window management's phase 3), and `C-w F` (phase 4). It is not in normal state's pending keymaps, so `d C-w s` resets |
 | `tabCommands` | `tabKeys` as normal state's table, tmux's tab keys under `C-w`, each running its tab command, which changes no text and enters no state: the table under "Tab commands as built" (window management's phase 5) |

@@ -71,6 +71,7 @@ import ModelTest.Editor.Headless.Journal.Contract
 import ModelTest.Editor.Headless.Queue
 import ModelTest.Editor.Headless.Wait
 import ModelTest.Editor.Highlight
+import ModelTest.Editor.History
 import ModelTest.Editor.Indent
 import ModelTest.Editor.InputMethod
 import ModelTest.Editor.InputMethod.Composing
@@ -374,6 +375,15 @@ registration, the override of the compiled-in `json`, the default policy,
 and each refusal leaving the registry unchanged; given none, the
 unsupported refusal; and the name rule.
 
+A prompt's history as plain data (`Editor/History.lean`) is checked pure
+(`historyChecks`), on Table H of the vim-search roadmap's phase 5: an add
+drops an empty line, moves a line typed again to the newest place, keeps a
+line typed after the other separator apart and keeps the newest 200; a
+recall goes older and newer with the prefix or without, stays where
+nothing older matches, puts the typed text back past the newest, takes
+the prefix again after an edit, and turns the separators of a line typed
+after the other one.
+
 A window's jump list as plain data (`Editor/JumpList.lean`) is checked
 pure, over line numbers (`jumpListChecks`): a record appends and drops the
 oldest past the limit, a filter-map changes and drops entries and carries
@@ -647,6 +657,10 @@ editor's models and the job model (`Editor/Loop/Driver.lean`):
   again; and rollback and the interrupt around an open prompt.
   `echoPromptChecks`: a command that says something and then asks leaves
   no echo, and what a job's command says while the prompt is open is kept;
+  `historyPromptChecks`: a prompt that keeps a history adds the line typed
+  when accepted and when cancelled, not an empty one, and
+  `recallHistory` puts an older or newer line in the minibuffer with the
+  bar at its end;
 - `candidateChecks`: a prompt's candidates on that driver, with commands
   written here: first, that a prompt matched by a style and drawn by a
   display written here, neither shipped, registered in a registry the loop
@@ -2152,6 +2166,7 @@ def checks : List Check :=
     heightChecks ++
     layoutChecks ++
     floatChecks ++
+    historyChecks ++
     jumpListChecks ++
     killRingChecks ++
     markRuleChecks ++

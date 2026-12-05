@@ -138,12 +138,19 @@ def promptEcho (driver : TestDriver) : String :=
 /-- The commands of the minibuffer checks that `promptCommands` does not
 have, by name: `ask-ada` asks as `ask` does, with the initial value `Ada`;
 `to-window` focuses view 0, and `to-minibuffer` the minibuffer's view;
-`close-asker` closes the view the open prompt was asked from. -/
+`close-asker` closes the view the open prompt was asked from; `ask-search`
+asks as `ask` does, keeping the searches' history (`Prompt.searchHistory`),
+each line typed after `/`. -/
 def minibufferCommands : List (String × Dispatched) :=
   let ran (run : EditorM Unit) : Dispatched := fun _ => do
     run
     return none
   [("ask-ada", ran (discard <| prompt "Name: " asked "Ada")),
+    ("ask-search",
+      ran
+        (discard <|
+          prompt "Name: " asked (history :=
+            some { name := Prompt.searchHistory, separator := some '/' }))),
     ("to-window", ran (discard <| (⟨0⟩ : ViewId).focus)),
     ("to-minibuffer",
       ran do
@@ -155,14 +162,16 @@ def minibufferCommands : List (String × Dispatched) :=
           discard asking.asker.close)]
 
 /-- The global bindings of the minibuffer checks: a key sequence under `C-c`
-and the name of the command it runs. The last two run the minibuffer's own
+and the name of the command it runs. The last five run the minibuffer's own
 commands by their names, from any view: the kit's names
 (`Editor/Test/Minibuffer.lean`), which are the ones a minibuffer package
 registers them under. -/
 def minibufferBindings : List (String × String) :=
   [("C-c a", "ask"), ("C-c i", "ask-ada"), ("C-c s", "start"), ("C-c w", "to-window"),
-    ("C-c v", "to-minibuffer"), ("C-c k", "close-asker"), ("C-c 1", Minibuffer.acceptName),
-    ("C-c 2", Minibuffer.cancelName)]
+    ("C-c v", "to-minibuffer"), ("C-c k", "close-asker"), ("C-c h", "ask-search"),
+    ("C-c 1", Minibuffer.acceptName), ("C-c 2", Minibuffer.cancelName),
+    ("C-c 3", Minibuffer.historyOlderName), ("C-c 4", Minibuffer.historyNewerName),
+    ("C-c 5", Minibuffer.previousName)]
 
 /-- The registry of the minibuffer checks: the commands and the modes of
 `package`, by default the kit's minibuffer (`Minibuffer.package`,

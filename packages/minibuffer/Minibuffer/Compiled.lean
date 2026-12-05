@@ -16,8 +16,9 @@ load, and a reload does not replace them.
 - **The commands**: `minibuffer-accept`, `minibuffer-cancel`,
   `minibuffer-next`, `minibuffer-previous`, `minibuffer-insert`,
   `minibuffer-delete-backward`,
-  `minibuffer-delete-to-start`, `minibuffer-ask` and
-  `minibuffer-candidates`, in that order,
+  `minibuffer-delete-to-start`, `minibuffer-ask`,
+  `minibuffer-candidates`, `minibuffer-history-older` and
+  `minibuffer-history-newer`, in that order,
   each a command that is given what it was called with (`commandWith`):
   each acts on the open prompt, and the last two read their arguments.
 - **The mode**: the one mode, `minibuffer`, which the minibuffer's buffer
@@ -56,6 +57,8 @@ def package : Package :=
       commandWith deleteToStartName deleteToStartCommand
       commandWith askName askCommand
       commandWith candidatesName candidatesCommandOf
+      commandWith historyOlderName historyOlderCommand
+      commandWith historyNewerName historyNewerCommand
       defineMode mode }
 
 end Editor.Minibuffer

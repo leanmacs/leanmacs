@@ -1040,6 +1040,8 @@ def operate (operators : Array Vocabulary.Operator) (motions : Array Vocabulary.
         setLastFind find
       if let some search := taken.search then
         setLastSearch search
+      if let some entry := taken.history then
+        rememberHistory Prompt.searchHistory entry
       if taken.failed then
         -- Vim cancels the operator and leaves the cursor where the motion
         -- got to, as the state the view was in before the key has it: the
