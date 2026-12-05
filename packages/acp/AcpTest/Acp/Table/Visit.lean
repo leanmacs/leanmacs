@@ -6,7 +6,9 @@ import AcpTest.Acp.Table.List
 
 `visitChecks`: a visit shows a conversation's buffer, resumes a session no
 conversation holds, retries one whose load was refused in its buffer, and
-refuses a record that never opened a session. The test driver's root,
+refuses a record that never opened a session; an archived session no
+conversation holds is resumed all the same (agent-launcher-and-list phase
+2: archiving hides nothing from a visit). The test driver's root,
 `AcpTest/Model.lean`, runs them.
 -/
 
@@ -42,6 +44,13 @@ def visitChecks : List Check :=
                 .resume "sess-0001" none,
                 .refuse "claude-code 2 never opened a session, so there is nothing to resume",
                 .show 5])
-            s!"{repr decided}" }]
+            s!"{repr decided}" },
+    { name :=
+        "a visit resumes an archived session no conversation holds, as any other: it does not read the archived mark"
+      run := do
+        let record := { agentRecord 1 with sessionId := some "sess-0001" }
+        let archived := (record.apply (.stopped "session stopped")).apply .archived
+        let decided := Visit.decide archived none
+        saw (decided == .resume "sess-0001" none) s!"{repr decided}" }]
 
 end AcpTest

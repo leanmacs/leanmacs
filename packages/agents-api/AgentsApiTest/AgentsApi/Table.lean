@@ -14,12 +14,20 @@ deadline; the list's order; the minted id; the display name; a record
 kept across a restart; and the table's tree, read back through the
 store's codec and refused when it is not one. A session's item: kept
 through the codec and across a restart, kept by every change, read as
-none from a hand-written tree of the store's previous version, migrated,
+none from a hand-written tree of the store's version 1, migrated,
 and found by its reference alone, compared exactly. A user's name: the
 display name while it is set, a title never overwriting it, kept by every
-change, `quiet`, `fresh` and a restart and through the codec, and read as
-none from a hand-written version-2 tree without it, the store still at
-version 2. The test driver's root,
+change but a rename, `quiet`, `fresh` and a restart and through the codec.
+The agents list's facts (agent-launcher-and-list phase 2): a batch's time
+as the last activity, kept by a stop and cleared by a restart; the first
+line of the agent's last message, built from its chunks and cut at
+`lineLimit`, begun again by a new message, never set by the user's and
+kept by a stop and a restart; a rename that sets or clears the user's
+name; an archive refused while the session runs and taken once it ended,
+kept by a restart and cleared when the session runs again; none of them
+changing attention; and a hand-written tree of the store's version 2 read
+back migrated with none of them, keeping a user's name it holds, the store
+at version 3. The test driver's root,
 `AgentsApiTest/Model.lean`, runs them.
 -/
 
@@ -181,7 +189,20 @@ def everyChange : List Change :=
   [.prompted, .sent (some 1), .sent none, .event (.permission 1 (some 1) (bash "pending") #[]),
     .event (.withdrawn 1), .event (.toolCall (bash "in_progress")), .event (.title "T"),
     .event (.turnEnded 1 "end_turn"), .event (.ended (.exited 0)), .heardAt 1500, .answered 1,
-    .opened "sess-0001", .resumed "sess-0001", .resuming, .seen, .stalled 0, .stopped "stop"]
+    .opened "sess-0001", .resumed "sess-0001", .resuming, .seen, .stalled 0, .stopped "stop",
+    .renamed "R", .archived]
+
+/-- A chunk of the agent's message `messageId?`. -/
+def chunk (messageId? : Option String) (text : String) : Change :=
+  .event (.chunk messageId? text)
+
+/-- `count` characters `x`. -/
+def xs (count : Nat) : String :=
+  String.ofList (List.replicate count 'x')
+
+/-- `rowG`'s record stopped: its session ended, so it may be archived. -/
+def stoppedRecord : AgentRecord :=
+  after r0 (rowG ++ [.stopped "session stopped"])
 
 /-- `r0`'s tree as the store's version 1 wrote it, field by field, with no
 item: written out by hand, never by `encode`. -/
@@ -199,6 +220,13 @@ name was added, field by field: written out by hand, never by
 def versionTwoRecord : Editor.Value :=
   match versionOneRecord with
   | .record fields => .record (fields ++ [("item", AgentRecord.encodeItem exampleItem)])
+  | other => other
+
+/-- `versionTwoRecord` with a user's name, as the store's version 2 wrote it
+once the name was added: written out by hand, never by `encode`. -/
+def versionTwoNamedRecord : Editor.Value :=
+  match versionTwoRecord with
+  | .record fields => .record (fields ++ [("userName", .str "Launcher check")])
   | other => other
 
 /-- The checks of `AgentsApi/Table.lean`. -/
@@ -324,7 +352,14 @@ def tableChecks : List Check :=
             sessionId := some "sess-0001",
             heardAt := some 1500, stalled := true, replaying := true
             ended := some "x", location := .reachable "ssh" "example" "/work/example" }
-        let records := #[full, r0]
+        let facts : AgentRecord :=
+          { stoppedRecord with
+            lastActivity := some 2500, lastLine := some "Done.", userName := some "Mine"
+            archived := true, line := .complete (some "msg-1") }
+        let building : AgentRecord :=
+          { r0 with
+            id := 3, lastLine := some "Do", line := .building none }
+        let records := #[full, r0, facts, building]
         let codec := Table.store.codec Table.keep
         let tree := Table.store.encode records
         let kept := codec.keep tree
@@ -356,14 +391,16 @@ def tableChecks : List Check :=
         let all := after itemRecord everyChange
         saw (lost.isEmpty && all.item == some exampleItem) s!"{repr lost}" },
     { name :=
-        "the store is at version 2, and a record its version 1 wrote reads back migrated with no item; nothing else migrates"
+        "the store is at version 3, and a record its version 1 wrote reads back migrated with no item and none of the list's facts; nothing else migrates"
       run := do
         let v1 := Editor.Value.list [versionOneRecord]
         let read := (Table.store.migrate 1 v1).bind Table.store.decode
         saw
-            (Table.store.version == 2 && read == some #[{ r0 with item := none }] &&
+            (Table.store.version == 3 && read == some #[{ r0 with item := none }] &&
               (Table.store.migrate 1 (.str "agents")).isNone &&
-              (Table.store.migrate 2 v1).isNone)
+              (Table.store.migrate 2 (.str "agents")).isNone &&
+              (Table.store.migrate 3 v1).isNone &&
+              (Table.store.migrate 4 v1).isNone)
             s!"{repr read}" },
     { name :=
         "a user's name is the display name, and a title the agent sets never overwrites it; with none the name is the title's, as before"
@@ -377,13 +414,18 @@ def tableChecks : List Check :=
               r0.userName.isNone &&
               r0.name == "claude-code 1")
             s!"{titled.name}, {plain.name}" },
-    { name := "every change, quiet, fresh and a restart keep a user's name, and so does the codec"
+    { name :=
+        "every change but a rename, quiet, fresh and a restart keep a user's name, and so does the codec"
       run := do
+        let others :=
+          everyChange.filter fun
+            | .renamed _ => false
+            | _ => true
         let lost :=
-          everyChange.filter fun change =>
+          others.filter fun change =>
             (namedRecord.apply change).userName != namedRecord.userName ||
               (namedRecord.apply change).afterRestart.userName != namedRecord.userName
-        let all := after namedRecord everyChange
+        let all := after namedRecord others
         let records := #[namedRecord, after namedRecord rowG]
         let tree := Table.store.encode records
         saw
@@ -393,11 +435,146 @@ def tableChecks : List Check :=
               Table.store.decode tree == some records)
             s!"{repr lost}; {repr (Table.store.decode tree)}" },
     { name :=
-        "a record the store's version 2 wrote before a user's name was added reads back with none, and the store stays at version 2"
+        "AC4 (agent-launcher-and-list phase 2): a record the store's version 2 wrote reads back migrated with no last activity, no last line, no user's name and not archived, and one with a user's name keeps it"
       run := do
-        let read := Table.store.decode (.list [versionTwoRecord])
-        saw (Table.store.version == 2 && read == some #[itemRecord] && itemRecord.userName.isNone)
-            s!"{repr read}" },
+        let migrated (record : Editor.Value) :=
+          (Table.store.migrate 2 (.list [record])).bind Table.store.decode
+        let read := migrated versionTwoRecord
+        let named := migrated versionTwoNamedRecord
+        let userNames : List Nat :=
+          match Table.store.migrate 2 (.list [versionTwoRecord, versionTwoNamedRecord]) with
+          | some (.list trees) =>
+            trees.map fun
+              | .record fields => (fields.filter (·.1 == "userName")).length
+              | _ => 0
+          | _ => []
+        let facts (record : AgentRecord) :=
+          record.lastActivity.isNone && record.lastLine.isNone && !record.archived &&
+            record.line == .closed
+        saw
+            (read == some #[itemRecord] && itemRecord.userName.isNone &&
+              (read.map (·.all facts)) == some true &&
+              named == some #[{ itemRecord with userName := some "Launcher check" }] &&
+              (named.map (·.all facts)) == some true &&
+              userNames == [1, 1] &&
+              (Table.store.decode (.list [versionTwoRecord])).isNone)
+            s!"{repr read}; {repr named}" },
+    { name :=
+        "AC1 (agent-launcher-and-list phase 2): a batch sets the last activity to its time on the job clock; a stop keeps it, a replayed history's batch leaves it, and a restart clears it"
+      run := do
+        let first := heardAt 1500
+        let later := first.apply (.heardAt 2500)
+        let stopped := later.apply (.stopped "x")
+        let replayed := after later [.resumed "sess-0001", .heardAt 3000]
+        saw
+            (r0.lastActivity.isNone && first.lastActivity == some 1500 &&
+              later.lastActivity == some 2500 &&
+              stopped.lastActivity == some 2500 &&
+              stopped.heardAt.isNone &&
+              later.afterRestart.lastActivity.isNone &&
+              replayed.lastActivity == some 2500)
+            s!"{repr [first.lastActivity, later.lastActivity, stopped.lastActivity, replayed.lastActivity]}" },
+    { name :=
+        "AC1 (agent-launcher-and-list phase 2): an agent message sets the last line to its first line, built from its chunks, trimmed and cut at eighty characters"
+      run := do
+        let done := after r0 [chunk (some "msg-1") "Do", chunk (some "msg-1") "ne. More\nSecond"]
+        let further := done.apply (chunk (some "msg-1") " Third")
+        let long := after r0 [chunk (some "msg-1") (xs 50), chunk (some "msg-1") (xs 50)]
+        let leading := after r0 [chunk (some "msg-1") "\n  ", chunk (some "msg-1") "Hello  \nx"]
+        let lines := [done.lastLine, further.lastLine, long.lastLine, leading.lastLine]
+        saw
+            (lines ==
+                [some "Done. More", some "Done. More", some (xs AgentRecord.lineLimit),
+                  some "Hello"] &&
+              AgentRecord.lineLimit == 80 &&
+              r0.lastLine.isNone)
+            s!"{lines}" },
+    { name :=
+        "AC1 (agent-launcher-and-list phase 2): a new message replaces the last line: after a tool call, a turn's end, a prompt or under another id; id-less chunks build one line; a user's message never sets it, and usage in the middle of a reply does not break it"
+      run := do
+        let first := after r0 [chunk (some "msg-1") "First"]
+        let afterCall :=
+          after first [.event (.toolCall (bash "in_progress")), chunk (some "msg-1") "Second"]
+        let otherId := after first [chunk (some "msg-2") "Second"]
+        let idless := after r0 [chunk none "One ", chunk none "line"]
+        let afterTurn := after idless [.event (.turnEnded 1 "end_turn"), chunk none "Next"]
+        let afterPrompt := after idless [.prompted, chunk none "Asked"]
+        let user := after r0 [.event (.userChunk (some "msg-u1") "Mine")]
+        let usage :=
+          after r0
+            [chunk (some "msg-1") "Half ", .event (.usage 10 100 none),
+              chunk (some "msg-1") "whole"]
+        let lines :=
+          [afterCall.lastLine, otherId.lastLine, idless.lastLine, afterTurn.lastLine,
+            afterPrompt.lastLine, user.lastLine, usage.lastLine]
+        saw
+            (lines ==
+                [some "Second", some "Second", some "One line", some "Next", some "Asked", none,
+                  some "Half whole"] &&
+              (first.apply (.event (.userChunk (some "msg-u1") "Mine"))).lastLine == some "First")
+            s!"{lines}" },
+    { name :=
+        "AC1 (agent-launcher-and-list phase 2): the last line is kept by a stop, quiet, fresh and a restart, and none of them leaves a message open"
+      run := do
+        let heard := after r0 [chunk (some "msg-1") "Kept"]
+        let kept := [heard.apply (.stopped "x"), heard.quiet, heard.fresh, heard.afterRestart]
+        saw
+            (heard.line == .building (some "msg-1") &&
+              kept.all fun record => record.lastLine == some "Kept" && record.line == .closed)
+            s!"{repr (kept.map (·.lastLine))}" },
+    { name :=
+        "AC2 (agent-launcher-and-list phase 2): a rename sets the user's name, trimmed, and a title the agent sets later leaves it shown; a blank rename clears it, and the name is the title's again"
+      run := do
+        let renamed := r0.apply (.renamed "Mine")
+        let titled := renamed.apply (.event (.title "Example title"))
+        let trimmed := r0.apply (.renamed "  Theirs ")
+        let cleared := titled.apply (.renamed "  ")
+        let replaced := namedRecord.apply (.renamed "New")
+        saw
+            (renamed.userName == some "Mine" && renamed.name == "Mine" && titled.name == "Mine" &&
+              titled.title == some "Example title" &&
+              trimmed.userName == some "Theirs" &&
+              cleared.userName.isNone &&
+              cleared.name == "Example title" &&
+              replaced.name == "New")
+            s!"{renamed.name}, {titled.name}, {trimmed.name}, {cleared.name}, {replaced.name}" },
+    { name :=
+        "AC3 (agent-launcher-and-list phase 2): archiving is refused while a session runs and taken once it ended, changing nothing else; an archived session keeps its id across a restart and runs again, no longer archived, when resumed"
+      run := do
+        let running := after r0 rowG
+        let ended := after r0 (rowG ++ [.event (.ended (.exited 0))])
+        let restarted := running.afterRestart
+        let endedOnes := [stoppedRecord, ended, restarted]
+        let archived := { stoppedRecord with sessionId := some "sess-0001" }.apply .archived
+        let resumed := after archived.afterRestart [.resuming, .resumed "sess-0001"]
+        saw
+            (!running.archivable && running.apply .archived == running &&
+              endedOnes.all (·.archivable) &&
+              endedOnes.all
+                (fun record => record.apply .archived == { record with archived := true }) &&
+              archived.afterRestart.archived &&
+              archived.afterRestart.sessionId == some "sess-0001" &&
+              resumed.ended.isNone &&
+              !resumed.archivable &&
+              !resumed.archived &&
+              !(after archived [.opened "sess-0002"]).archived &&
+              !(archived.apply (.resumed "sess-0001")).archived &&
+              !(archived.apply .resuming).archived)
+            s!"{repr resumed}" },
+    { name :=
+        "AC5 (agent-launcher-and-list phase 2): none of the list's facts, nor a rename, an archive or a batch's time, changes a record's attention"
+      run := do
+        let wrong :=
+          rows.filter fun row =>
+            let set :=
+              { row.record with
+                lastActivity := some 9, lastLine := some "L", userName := some "N"
+                archived := true, line := .building (some "m") }
+            let changed :=
+              [row.record.apply (.renamed "N"), row.record.apply .archived,
+                row.record.apply (.heardAt 9)]
+            set.attention != row.attention || changed.any (·.attention != row.attention)
+        saw wrong.isEmpty s!"{wrong.map (·.name)}" },
     { name :=
         "the records with an item reference are those whose item's reference is exactly it, in table order; one with no item never matches"
       run := do

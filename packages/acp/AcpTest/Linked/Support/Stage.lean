@@ -183,6 +183,23 @@ store holds it. -/
 def tableName : String :=
   "test-table"
 
+/-- The name of the check's command that renames the agent its first word
+names to the rest of its words, as a rename command would
+(`Acp.Table.change` with `Change.renamed`). -/
+def renameName : String :=
+  "test-rename"
+
+/-- The name of the check's command that archives the agent its words name,
+as an archive command would (`Acp.Table.change` with `Change.archived`). -/
+def archiveName : String :=
+  "test-archive"
+
+/-- The name of the check's command that says, in the echo area, the facts
+the agents list reads of each record of the focused buffer's project's
+agent table (`factsLine`). -/
+def factsName : String :=
+  "test-facts"
+
 /-- The name of the check's command that puts the focused view's cursor on
 the first row of the agent its words name, in the focused agents list. -/
 def cursorToAgent : String :=
@@ -418,6 +435,11 @@ def recordLine (record : AgentRecord) : String :=
     [toString record.id, record.sessionId.getD "-", record.name, record.agent, root, attention,
       activity, record.ended.getD "-"]
 
+/-- A record as `test-facts` says it: `<id>|<name>|<user's name>|archived
+<bool>`, with `-` for no user's name. -/
+def factsLine (record : AgentRecord) : String :=
+  s!"{record.id}|{record.name}|{record.userName.getD "-"}|archived {record.archived}"
+
 /-- The words of a command's text argument, split at spaces. -/
 def wordsOf (call : Call) : List String :=
   match call.arguments with
@@ -511,7 +533,10 @@ conversation `n` keeps (`settingsLine`); `test-show-conversation <n>`, which sho
 buffer is read-only; `test-store`, which says the number of every conversation in the
 store, of every queue buffer in acp's queue store, of every agents list in its list
 store and the id of every agent whose stall watchdog is armed; `test-table`, which says each record of the focused buffer's project's agent
-table (`recordLine`); `test-cursor-to-agent <id>`, which places the cursor on the
+table (`recordLine`); `test-facts`, which says the facts the agents list
+reads of each of those records (`factsLine`); `test-rename <id> <name>` and
+`test-archive <id>`, which rename and archive an agent through
+`Acp.Table.change`, as the list's commands will; `test-cursor-to-agent <id>`, which places the cursor on the
 agent's first row of the focused agents list (`Acp.Table.rowOf`); and
 `test-to-reachable`, which gives the focused buffer a workspace
 where commands cannot run; `test-jump-back`, which moves the focused view
@@ -774,6 +799,20 @@ def probePackage : Package :=
             | message "table: none"
           let held ← Acp.Table.records project.identity
           message s!"table: {" ; ".intercalate (held.toList.map recordLine)}"
+      commandWith factsName fun call => do
+          let some (_, project) := (← editorState).workspaceOf? call.target.window.buffer
+            | message "facts: none"
+          let held ← Acp.Table.records project.identity
+          message s!"facts: {" ; ".intercalate (held.toList.map factsLine)}"
+      commandWith renameName fun call => do
+          let id :: words := wordsOf call | return
+          let some id := id.toNat? | return
+          Acp.Table.change id #[.renamed (" ".intercalate words)]
+      exCommand renameName renameName (takes := .text)
+      commandWith archiveName fun call => do
+          let some [id] := (wordsOf call).mapM String.toNat? | return
+          Acp.Table.change id #[.archived]
+      exCommand archiveName archiveName (takes := .text)
       commandWith cursorToAgent fun call => do
           let some [id] := (wordsOf call).mapM String.toNat? | return
           let some (project, held) ← Acp.Table.listOf? call.target.window.buffer | return

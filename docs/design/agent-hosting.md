@@ -1014,11 +1014,11 @@ the agent's id:
 `TableEvent`, a mandatory agent id and a `Change`: one of the session's
 typed events, or a step of the client's (prompted, the prompt's reply, an
 answer taken, opened, resumed, resuming, seen, the watchdog's verdict,
-stopped). Identity is the minted `id`, the provider's `sessionId`, and
-`AgentRecord.name`: the user's name given at the start
-(`AgentRecord.userName`, agent-launcher-and-list phase 1) when there is
-one, which a title never overwrites; otherwise the title's first line cut
-at 60 characters, or `<agent> <id>`.
+stopped, renamed, archived). Identity is the minted `id`, the provider's
+`sessionId`, and `AgentRecord.name`: the user's name given at the start
+or by a rename (`AgentRecord.userName`, agent-launcher-and-list phases 1
+and 2) when there is one, which a title never overwrites; otherwise the
+title's first line cut at 60 characters, or `<agent> <id>`.
 
 - **Attention** reads only the pending tickets, the prompt on its way, the
   turn in flight and the unread mark: `waiting`, else `working`, else
@@ -1207,11 +1207,13 @@ items.
   The conversation holds a copy (`Conversation.item`), from the request,
   or from the record on a resume; its unscoped store gained the field,
   read as none when missing, at the same version, since it is never kept.
-- **The store is at version 2.** Version 1 had no item. Its `migrate`
+- **The store moved to version 2.** Version 1 had no item. Its `migrate`
   rewrites a version-1 tree as version 2, each record's `item` null
   (`Table.migrateFirst`), as `VersionControl.reviewStore` migrates its
   first version; the restore applies it to the kept index, so a table kept
-  by an older build survives the upgrade.
+  by an older build survives the upgrade. The store is now at version 3
+  ("A session's record for the list, as built", below), and a version-1
+  tree migrates through both steps.
 - **Finding the sessions of an item**: `Table.withItem` keeps the records
   whose item's reference equals the one given; a record with no item never
   matches. `AgentsApi.sessionsWithItem` (`AgentsApi/Sessions.lean`) runs it
@@ -1291,9 +1293,11 @@ starts it through the start request
   model, effort and mode rows without changing these. A new worktree and
   its branch row are not built.
 - **The name** is kept in the record's `userName`, set once from the
-  request when `agent-start` adds the record, as the item is; no `Change`
-  alters it and a restart keeps it. The table's store stays at version 2:
-  a missing field reads as none. The conversation holds a copy
+  request when `agent-start` adds the record, as the item is, and a restart
+  keeps it. This phase added no `Change` for it and kept the store at
+  version 2, a missing field read as none; phase 2 added the rename and
+  moved the store to version 3 ("A session's record for the list, as
+  built", below). The conversation holds a copy
   (`Conversation.name`, from the request, or from the record on a resume)
   and its header a row `name: <name>` after the title's
   (`Header.name`), in no face of its own; the agents list shows it as the
@@ -1311,6 +1315,85 @@ starts it through the start request
   `AgentsApi.start` runs it, is seen, with the cursor in the input region
   and no order sent; `s` leaving the focused buffer and cursor as they
   were; and a given name in the header and in `agent-list`.
+
+### A session's record for the list, as built (agent-launcher-and-list phase 2)
+
+The agents list (`docs/design/agent-sessions-and-usage.md`, "The agents
+list") reads four facts of a session that the record now keeps, all in
+`agents-api` (`packages/agents-api/AgentsApi/Table.lean`). None of them
+feeds attention, and the record still holds no transcript.
+
+- **The last activity** (`AgentRecord.lastActivity`) is the job clock's
+  time of the session's last batch of events: `.heardAt` sets it beside
+  `heardAt`, except while a loaded history is replayed, which is no new
+  activity. A stop or an end keeps it. `afterRestart` clears it: the job
+  clock (`timers::Monotonic` in editor-ffi) begins at each process's first
+  read, so a time kept from a dead process compares to nothing on the new
+  clock, and an age shown from it would be wrong. Across a restart an age
+  needs a wall clock, which the job port does not have:
+  rdm:task/agent-activity-wall-clock.
+- **The last line** (`AgentRecord.lastLine`) is the first line of the
+  agent's last message, trimmed and at most `AgentRecord.lineLimit` (80)
+  characters. A reply comes as many chunks, so the record keeps where the
+  line stands (`line`, a `MessageLine`: `closed`, `building` or
+  `complete`, each with the message's id), never the message's text.
+  `AgentRecord.heardChunk` grows the line while a chunk of the same message
+  (an id-less chunk continues an id-less message) comes and the line is not
+  done; whitespace is skipped while the line is empty, and the line is done
+  at the first line break or at the limit. Any other chunk begins a new
+  message, whose line becomes the last line (none while it has no text).
+  A tool call, a permission request, a turn's end, the session's end, a
+  message of the user's and a prompt end the message; usage, the mode,
+  the settings, the title and a withdrawn request do not, since they can
+  come in the middle of a reply. A user's message never sets the line. A
+  replayed history sets it as a live reply does. A stop, `quiet`, `fresh`
+  and a restart keep it.
+- **A rename** (`Change.renamed name`) sets `userName` to the trimmed name,
+  or none when it is blank, so the name is derived from the title again,
+  as the launcher's empty name row does. It is not cut at `nameLimit`: a
+  user's name is shown whole. No other change alters the name, and a title
+  never overwrites it.
+- **Archive** (`Change.archived`) sets `archived` only while the record is
+  `AgentRecord.archivable`, once its session ended (`ended` is set: after a
+  stop, the session's end or a restart); on a running record it is a no-op,
+  and `archivable` is public so a command can say why it refused. A session
+  that runs again (`.opened`, `.resumed`, `.resuming`) is no longer
+  archived, so an archived session is never one that runs. An archived
+  record stays in the table, is kept by a restart, and is still visited
+  and resumed: `Acp.Table.Visit.decide` does not read the flag. Nothing
+  is deleted, and there is no unarchive change yet.
+- **The store is at version 3.** `Table.migrateSecond` gives each record of
+  a version-2 tree a null last activity, last line and line and `archived`
+  false, and a null user's name only when the record holds none, so a
+  version-2 user's name is kept; a version-1 tree migrates through
+  `migrateFirst` and then `migrateSecond`. A version-3 tree always carries
+  `archived` and `line`, and `decode` requires them.
+- **Nothing crosses to Rust**: the session job's arguments, the `agents`
+  service's requests and replies and acp's C interface are unchanged, and
+  no production module of acp changed: `Acp.Table.change` folds any
+  `Change`, and the conversation's batches already feed `.heardAt` and the
+  events.
+- **Not yet built**: the user's commands for rename and archive and the
+  list's keys for them (phase 4), and hiding archived rows and the new
+  columns (phase 3). A rename does not refresh an open conversation's
+  header copy of the name (`Conversation.name`); phase 4 must, since only
+  then can a running session be renamed by the user.
+- **Tests.** In `agents-api-test` (`AgentsApiTest/AgentsApi/Table.lean`):
+  a batch's time as the last activity, kept by a stop, left by a replayed
+  batch and cleared by a restart; the last line built from chunks, cut at
+  the limit, begun again by a new message and kept by a stop and a
+  restart; a rename and a blank one; archive refused while running and
+  taken once ended, kept by a restart and cleared by a resume; none of the
+  facts changing attention over every row of the attention table; and
+  hand-written version-2 trees migrated, with and without a user's name.
+  `session_facts_keep_attention` is proved beside the table's other
+  theorems (`AgentsApiTest/AgentsApi/Table/Theorems.lean`). In `acp-test`,
+  an archived session decided resumed by a visit
+  (`AcpTest/Acp/Table/Visit.lean`). On the stepped host
+  (`AcpTest/Linked/Acp/Table.lean`), through the check's `test-rename`,
+  `test-archive` and `test-facts`: a renamed session not archived while it
+  runs, then stopped and archived, keeps its name and stays archived across
+  a restart over the journal's recording fake, and the list shows the name.
 
 ### The agent's settings, as kept (agent-model-control phase 1)
 
@@ -1778,7 +1861,7 @@ buffer name, so it could not change.
 |---|---|---|
 | Agent id | The editor mints it | Never |
 | Provider session id | The agent | Yes (for Claude Code, on `/clear`) |
-| Display name | The user's name given at the start, otherwise derived from the title the agent writes | Freely; a title never overwrites a user's name |
+| Display name | The user, at the start or by a rename; otherwise derived from the title the agent writes | Freely, by the user alone: a rename (`Change.renamed`) sets or clears the user's name; a title never overwrites it |
 
 **State is two axes.** One status field conflated two questions.
 
@@ -1803,7 +1886,12 @@ dropped updates when two sessions shared a directory.
 canonical path, set once), where the workspace is (a local worktree, or a
 remote and branch), and the item being worked on if there is one: a
 package's opaque reference and label, set once by a start request ("A
-package's item on a session, as built", above).
+package's item on a session, as built", above). For the agents list: the
+last activity, the job clock's time of the last batch, cleared by a
+restart; the last line, the first line of the agent's last message; and
+whether the user archived it, only once it ended, kept and still
+resumable. None of them feeds attention ("A session's record for the
+list, as built", above).
 
 ## Permissions
 

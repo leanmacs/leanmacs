@@ -29,6 +29,11 @@ rest.
   naming an item (agents-for-packages phase 3) keeps it across the
   restart: the list shows its label, and `AgentsApi.sessionsWithItem`
   finds it by its reference alone.
+- **AC6 (agent-launcher-and-list phase 2)**: a session renamed and, once
+  stopped, archived through `Acp.Table.change` (the check's `test-rename`
+  and `test-archive`, as the list's commands will) keeps its name and
+  stays archived across a restart (`test-facts`); archiving it while it
+  ran changed nothing.
 - **AC5**: a session from before a restart is resumed by `session/load`
   when it is first visited, with its history shown; a second visit loads
   nothing, and the resumed session is live: working while its new
@@ -67,6 +72,11 @@ def tableText (session : Session) : IO String := do
     return String.ofList ((said.toList.drop label.length).dropLast)
   else
     return said
+
+/-- What `test-facts` says. -/
+def factsText (session : Session) : IO String := do
+  session.ask [.run factsName]
+  session.echo
 
 /-- The lines of the agents list the scene shows. -/
 def listLines (session : Session) : IO (Array String) :=
@@ -278,6 +288,34 @@ def beforeItemRestart (context : HostContext) (packages : Array Package)
     settledAfter session
     stepIndexed session
 
+/-- Host 1 of a restart whose session the user renamed and archived:
+restores nothing, opens the lakefile, starts a session prompted `done`
+(whose turn ends with the title `Example title`), renames it `Renamed
+session`, tries to archive it while it runs, stops it, archives it, and
+writes the session index. `running` is set to what `test-facts` said after
+the archive tried while the session ran. -/
+def beforeRenamedRestart (context : HostContext) (packages : Array Package)
+    (model : IO.Ref FileModel) (running : IO.Ref String) : IO Bool :=
+  withStateHost context packages Fake.table model fun session _ _ => do
+    session.send (.restore none)
+    session.step
+    session.ask [.reload]
+    session.ask [.open opened]
+    session.step
+    unless ← startedWith session "done" do
+      return false
+    settledAfter session
+    unless ← exStepped session s!"{renameName} 1 Renamed session" do
+      return false
+    unless ← exStepped session s!"{archiveName} 1" do
+      return false
+    running.set (← factsText session)
+    unless ← stopped session do
+      return false
+    unless ← exStepped session s!"{archiveName} 1" do
+      return false
+    stepIndexed session
+
 /-- Host 2 of a restart: restores the index, steps to rest and opens the
 lakefile. -/
 def restored (session : Session) : IO Unit := do
@@ -358,7 +396,26 @@ def restartChecks (context : HostContext) (packages : Array Package) : List Chec
                     "1 Example title: finished, unread, nothing in flight — claude-code in /work/example, item Example task, session sess-0001, not running; ended: the editor restarted" &&
                   says found "sessions: [1 Example task]" &&
                   says other "sessions: []")
-                s!"rows {rows}; found {found}; other {other}" }]
+                s!"rows {rows}; found {found}; other {other}" },
+    { name :=
+        "AC6 (agent-launcher-and-list phase 2): a renamed session is not archived while it runs, and once stopped and archived keeps its name and stays archived after a restart, the title the agent set not replacing the name"
+      run := do
+        let model ← IO.mkRef files
+        let running ← IO.mkRef ""
+        unless ← beforeRenamedRestart context packages model running do
+          return false
+        let running ← running.get
+        withStateHost context packages Fake.table model fun session _ _ => do
+            restored session
+            let facts ← factsText session
+            unless ← exStepped session Acp.Conversation.listName do
+              return false
+            let rows ← listLines session
+            saw
+                (says running "facts: 1|Renamed session|Renamed session|archived false" &&
+                  says facts "facts: 1|Renamed session|Renamed session|archived true" &&
+                  (rows[3]?.any (·.startsWith "1 Renamed session:")))
+                s!"running {running}; facts {facts}; rows {rows}" }]
 
 /-- The conversation's lines of the resumed session: its note and its
 replayed history, in order. -/

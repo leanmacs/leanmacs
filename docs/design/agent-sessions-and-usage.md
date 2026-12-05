@@ -241,7 +241,11 @@ Idle
   The record gains `lastActivity` (the job clock's time of the last batch,
   which the stall watchdog already stamps as `heardAt`) and
   `lastLine` (the first line of the last message, cut at 80 characters).
-  It still holds no transcript.
+  It still holds no transcript. Built in the record (agent-launcher-and-list
+  phase 2; agent-hosting.md, "A session's record for the list, as
+  built"); the columns are not. The last activity is on the job clock, so
+  a restart clears it, and an age shown across a restart waits on a wall
+  clock reaching jobs (rdm:task/agent-activity-wall-clock).
 - **Groups** come from the attention order the list already uses; a group
   header is a fold, so idle sessions can be folded away.
 - **Keys** (localleader in the list's mode): `o` or RET visit, `n`/`p`
@@ -250,10 +254,13 @@ Idle
   narrow by name, `N` new session (`agent-new`), `g` refresh.
 - **Rename** sets a user name on the record that the derived name never
   overwrites. The identity table already says the display name "changes
-  freely"; this adds who may change it.
+  freely"; this adds who may change it. Built in the record
+  (`Change.renamed`, agent-launcher-and-list phase 2); the key is not.
 - **Archive** marks an ended session archived: hidden from the list unless
   `agent-list-all`, kept in the table so it can still be visited and
-  resumed. Nothing is deleted.
+  resumed. Nothing is deleted. Built in the record (`Change.archived`,
+  taken only once the session ended, agent-launcher-and-list phase 2);
+  hiding archived rows and the key are not.
 - **Preview**, optional: with `agent-list-preview` on, moving the cursor
   shows the conversation of the row in the other window without marking
   it seen, as dired's and magit's previews do.
@@ -277,7 +284,8 @@ Idle
 (pure, `acp-test`), its order and grouping, the record's new fields in
 `agents-api`'s reducer with its existing theorems kept
 (`attention_ignores_activity`, `stalled_keeps_attention`), rename and
-archive surviving a restart through the codec, and the launcher's
+archive surviving a restart on the stepped host (built:
+`AcpTest/Linked/Acp/Table.lean`), and the launcher's
 transient driving the start API on the stepped host with the scripted
 agent.
 
