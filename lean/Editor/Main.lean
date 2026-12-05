@@ -4,6 +4,7 @@ import Editor.Executable
 import Editor.Executable.Refusal
 import Editor.Headless
 import Editor.Package
+import Editor.PackageSet.Installer
 import Editor.RealHost
 import Editor.Version
 import Editor.Window.Real
@@ -55,12 +56,20 @@ line after `headless`, and the headless mode reads that itself.
 (`Editor/WindowCheck.lean`): it opens a window and reports what of the
 keyboard reached a Lean loop. A person runs it; nothing in the gate does.
 
+`editor require-package <config> <core> <name> <directory>` is the install
+script's mode (`tools/install-app.sh`): it requires the package `name` from
+`directory` in the config directory's `lakefile.toml` as `:package-install`
+would place it, the core's require by `core` last
+(`Editor/PackageSet/Installer.lean`). It prints what it did and returns 0,
+or prints why it did nothing on stderr and returns 1. It runs no input
+scheme and opens nothing.
+
 Any other command line is the window mode's,
 `editor [--config <dir>] [--sysroot <dir>] [--oleans <dir>] [--no-ime] [<file>]`
 (`Editor/Window.lean`, `Editor/Window/Real.lean`): the editor in a window,
 on a file, or on its one empty buffer when none is given. An empty command
 line is that, which is how Finder starts the app. So a file called `demo`,
-`headless` or `window-check` is opened as `./demo`. A command line the
+`headless`, `window-check` or `require-package` is opened as `./demo`. A command line the
 window mode does not take, an option it does not know or two files, is
 reported with its usage, with the exit status 2.
 
@@ -200,6 +209,9 @@ script ran to its end, 1 when it could not, and 2 for a command line it does
 not take. With `window-check`, the keyboard check, which opens a window and
 exits with its own status: 0 when the window ran and at least one key event
 reached its loop, and 1 when it could not be opened or no key reached it.
+With `require-package`, the install script's edit of a config's lakefile:
+what it did on stdout and status 0, or why it did nothing on stderr and
+status 1.
 Any other command line, an empty one too, is the window mode's, which opens a
 window, on a file when one is given, and exits 0 when the window ran, 1 when
 it could not be opened, and 2, with its usage, for a command line it does not
@@ -248,6 +260,14 @@ def run (packages : Array Package) (schemes : Array SchemePackage) (base : Array
     Editor.Headless.main supplied.scheme packages base origin launch rest
   | .windowCheck options =>
     Editor.WindowCheck.main options
+  | .requirePackage config core name directory =>
+    match ← PackageSet.requirePackage config core name directory with
+    | .ok line =>
+      IO.println line
+      pure 0
+    | .error why =>
+      IO.eprintln s!"editor: {why}"
+      pure 1
   | .window launch arguments =>
     let some supplied := chosen | return 1
     let launch := { launch with running := some (← IO.appPath) }

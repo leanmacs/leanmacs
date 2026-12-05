@@ -30,7 +30,8 @@ and last bytes of each stream (`saidKept`, `saidBytes`), and past the
 guard once it is cancelled. And a
 config's lakefile as `install` leaves one that had none
 (`installedConfigLakefile`), made by the editor's own generator and
-`:package-install`'s core-last edit, with the names of its requires
+`:package-install`'s edit, which places a package ahead of the requires it
+shares and the core last, or, hand-ordered, each package after the last, with the names of its requires
 (`requireNames`, `lastRequireName?`), so no package module imports the
 config session. And a repository standing for this one, published at a
 nightly's tag (`publishRepository`, at `publishedTag`), for a set whose
@@ -444,33 +445,56 @@ def cargoOnUserPath? : IO (Option String) := do
           s!"{cargo} is on the PATH the check builds with ({userSetPath}), so this machine cannot show a build with no Cargo"
   return none
 
+/-- The text of the file at `path`, or none when there is none. -/
+def textIfAny (path : System.FilePath) : IO (Option String) := do
+  if ← path.pathExists then
+    return some (← IO.FS.readFile path)
+  return none
+
 /-- The lakefile of the config directory `config` as `install`
 leaves one that had none: the editor's generated lakefile for the set at
 `set` and the core at `core` (`Config.LakePackage.lakefile`), then each
 package of `added`, a name and a directory, required by path through the
-edit `:package-install` makes (`PackageSet.withCoreEdit` over
-`PackageSet.install`), which takes the core's table out, adds the package
-after the last remaining require, and puts the core back last. So each
-lands ahead of `editor-core`, as the install script's edit leaves it. The
-requires handed to each edit are the lakefile's, in its order (the set,
-those added so far, the core last), as Lake would read them. The edit's
-refusal, if any, in its words. -/
+edit `:package-install` makes and the install script's `require-package`
+mode makes (`PackageSet.installEdit`), each package's own
+`<directory>/lake-manifest.json` read if it has one: it is placed just
+ahead of the first require whose name it itself requires, else after the
+last, and the core's table is put back last. With `placed` false, each is
+added after the last require whatever it requires (`PackageSet.install`
+through `PackageSet.withCoreEdit`, with no manifest), as a lakefile edited
+by hand or written by an older editor has them. The requires handed to
+each edit are the lakefile's, in its order, as Lake's loader reads them
+(`Config.Lakefile.Toml.requireEntries`). The edit's refusal, if any, in its
+words. -/
 def installedConfigLakefile (config set core : System.FilePath)
-    (added : List (String × System.FilePath)) : Except String String := do
-  let start :=
+    (added : List (String × System.FilePath)) (placed : Bool := true) : IO (Except String String) :=
+  do
+  let mut text :=
     Config.LakePackage.lakefile
       { name := "default-set", directory := set.toString, core := core.toString }
-  let own : PackageSet.Require := { name := "editor-core", source := .path core.toString }
-  let (text, _) ←
-    added.foldlM
-        (fun (text, others) (name, directory) => do
-          let require : PackageSet.Require := { name, source := .path directory.toString }
-          let edited ←
-            PackageSet.withCoreEdit config.toString (some core.toString) text (others.push own)
-                fun text required => PackageSet.install text required require
-          return (edited, others.push require))
-        (start, #[{ name := "default-set", source := .path set.toString }])
-  return text
+  let mut required : Array PackageSet.Require :=
+    #[{ name := "default-set", source := .path set.toString },
+      { name := "editor-core", source := .path core.toString }]
+  for (name, directory) in added do
+    let require : PackageSet.Require := { name, source := .path directory.toString }
+    let manifest ←
+      if placed then
+        textIfAny (directory / "lake-manifest.json")
+      else
+        pure none
+    match
+      PackageSet.installEdit config.toString (some core.toString) text required require
+        manifest with
+    | .error how =>
+      return .error how
+    | .ok edited =>
+      text := edited
+      match ← Config.Lakefile.Toml.requireEntries edited with
+      | .ok read =>
+        required := read
+      | .error how =>
+        return .error s!"the edited lakefile cannot be read: {how}"
+  return .ok text
 
 /-- The `name` of each `[[require]]` table of a lakefile's text, in order:
 the first `name = "<n>"` line after each `[[require]]` line. -/
@@ -492,12 +516,6 @@ def requireNames (text : String) : List String :=
 /-- The `name` of the last `[[require]]` table of a lakefile's text. -/
 def lastRequireName? (text : String) : Option String :=
   (requireNames text).getLast?
-
-/-- The text of the file at `path`, or none when there is none. -/
-def textIfAny (path : System.FilePath) : IO (Option String) := do
-  if ← path.pathExists then
-    return some (← IO.FS.readFile path)
-  return none
 
 /-- What the package-set build says of the set in the config directory
 `config` for the running core at `core`, once a resolve has written its

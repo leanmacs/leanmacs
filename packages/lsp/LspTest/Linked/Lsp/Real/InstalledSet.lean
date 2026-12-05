@@ -36,11 +36,12 @@ port, in a temporary directory of its own, with no `cargo` on the child's
    (`Editor.Test.Linked.repointRequires`).
 3. It writes `<tmp>/config/lakefile.toml` as the install leaves a config
    that had none, for lsp's part: the editor's generated lakefile with
-   `lsp-api` and the copy of lsp added through `:package-install`'s
-   core-last edit (`Editor.Test.Linked.installedConfigLakefile`), the
-   checkout's default set and core standing in for the bundle's. It
-   asserts, on the written text, that the requires are `default-set`,
-   `lsp-api`, `lsp`, `editor-core` in that order, the core last, as
+   `lsp-api` and the copy of lsp added through `:package-install`'s edit
+   (`Editor.Test.Linked.installedConfigLakefile`), the checkout's default
+   set and core standing in for the bundle's. The copy's manifest pins
+   `lsp-api`, so the edit places lsp just ahead of it. It asserts, on the
+   written text, that the requires are `default-set`, `lsp`, `lsp-api`,
+   `editor-core` in that order, the core last, as
    `coreRefusal?` and the install require. The agents packages, which the
    install adds too, are left out: acp's own check builds them, and this
    one shows lsp's library alone.
@@ -91,10 +92,10 @@ def lspLibraryFile : String :=
   s!"liblsp_service.{if System.Platform.isOSX then "dylib" else "so"}"
 
 /-- The requires of the config's lakefile, in order, as the install leaves
-them for lsp's part: the set, the two language-session packages, and the
-core last. -/
+them for lsp's part: the set, the two language-session packages, lsp
+ahead of the `lsp-api` it requires, and the core last. -/
 def installedRequires : List String :=
-  ["default-set", "lsp-api", "lsp", "editor-core"]
+  ["default-set", "lsp", "lsp-api", "editor-core"]
 
 /-- Copies lsp, from the working directory, into the package directory of
 a checkout at `checkout` (`<checkout>/packages/lsp`, beside a stub
@@ -140,8 +141,9 @@ def lspInstalledSetChecks (sysroot : String) (services : Editor.Test.Linked.Serv
           IO.FS.createDirAll config
           let text ←
             match
-              installedConfigLakefile config (repo / "packages") (repo / "lean")
-                [("lsp-api", repo / "packages" / "lsp-api"), ("lsp", lsp)] with
+              ←
+                installedConfigLakefile config (repo / "packages") (repo / "lean")
+                    [("lsp-api", repo / "packages" / "lsp-api"), ("lsp", lsp)] with
             | .ok text =>
               pure text
             | .error how =>

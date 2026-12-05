@@ -22,6 +22,7 @@ import ConfigTest.Editor.Keymap
 import ConfigTest.Editor.Loop
 import ConfigTest.Editor.Minibuffer
 import ConfigTest.Editor.PackageSet.Edit
+import ConfigTest.Editor.PackageSet.Installer
 import ConfigTest.Editor.Setup
 import ConfigTest.Editor.SyntaxTree.Real
 import ConfigTest.Editor.Test.Fixture.Stepped
@@ -101,7 +102,15 @@ show:
   fields, and the generated lakefile read back as one path require;
 - `packageSetEditChecks`: each text the lakefile's edits make
   (`Editor/PackageSet/Edit.lean`) read back with Lake's TOML loader as
-  requiring exactly what the edit meant;
+  requiring exactly what the edit meant, a package installed ahead of a
+  require it shares among them;
+- `packageSetInstallerChecks`: the install script's edit of a config's
+  lakefile (`Editor/PackageSet/Installer.lean`, the executable's
+  `require-package` mode) on real files in a temporary directory: the
+  agents and language-session packages added to a lakefile holding a
+  package that requires `agents-api` after that package, each ahead of the
+  API it requires, the core last, a second run changing nothing; and a
+  lakefile that is not TOML refused in one line;
 - `directoryChecks`: the directory as a source of config files (the root, a
   config file by exactly its module name, also on a file system that
   ignores case, the stray files, and a root spelt `Init.lean` rejected as
@@ -525,6 +534,7 @@ def checks : List (CheckGroup Context Check) :=
   [.plain fun context =>
       checkChecks () ++ runChecks context ++ lakefileChecks () ++ lakefileEntryChecks () ++
         packageSetEditChecks () ++
+        packageSetInstallerChecks () ++
         directoryChecks () ++
         migratedConfigChecks context ++
         moduleFilesChecks () ++

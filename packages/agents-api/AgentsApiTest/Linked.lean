@@ -33,9 +33,10 @@ pump, which only the wired group uses, and runs:
   repository published at a nightly tag, resolved and built with the
   toolchain's `lake` under the sysroot it is handed, through the real
   process port: the package's require alone, the user's own `agents-api`
-  after it, which wins and builds, and before it, which loses and the
-  package-set build's require check refuses
-  (`AgentsApiTest.Linked.publishedSetChecks`,
+  after it, which wins and builds, before it, which loses and the
+  package-set build's require check refuses, and installed first and then
+  the package, which `:package-install` places ahead of it, so it wins and
+  builds (`AgentsApiTest.Linked.publishedSetChecks`,
   `AgentsApiTest/Linked/AgentsApi/Real/PublishedSet.lean`);
 
 and says so. Its checks are a check set (`AgentsApiTest.Linked.checks`,
@@ -90,7 +91,7 @@ private def AgentsApiTest.Linked.runSelected (sysroot oleans : String)
     IO.eprintln s!"FAILED: {name}"
   if failed.isEmpty then
     IO.println
-        "agents-api linked test: a session's permission request is answered while its prompt is pending, on the stepped host over the fake, the start fake holds the start contract, and a user's set whose package requires agents-api by git resolves and builds, the user's own agents-api winning when required after the package and the set refused when it is required before"
+        "agents-api linked test: a session's permission request is answered while its prompt is pending, on the stepped host over the fake, the start fake holds the start contract, and a user's set whose package requires agents-api by git resolves and builds, the user's own agents-api winning when required after the package, as :package-install places it when installed first, and the set refused when it is required before"
   (← IO.getStdout).flush
   let stopped ← services.stop
   unless stopped do

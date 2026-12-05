@@ -28,11 +28,17 @@ is pure, so `model-test` pins it (`ModelTest.executableModeChecks`), and
   line (`Editor/Headless.lean`).
 - `editor window-check …` is the keyboard check, handed its options
   (`Editor/WindowCheck.lean`).
+- `editor require-package <config> <core> <name> <directory>`, exactly
+  four arguments, is the install script's mode (`tools/install-app.sh`):
+  it requires the package `name` from `directory` in the config
+  directory's `lakefile.toml` as `:package-install` would place it, the
+  core's require by `core` last (`Editor/PackageSet/Installer.lean`).
 - Any other command line is the window mode's (`Editor/Window.lean`),
   handed whole. An empty one is the window mode on its one empty buffer,
-  which is how Finder starts the app. So a file called `demo`, `headless` or
-  `window-check` is opened as `./demo`, `./headless` or `./window-check`,
-  and `editor demo x` is the window mode's, which refuses two files.
+  which is how Finder starts the app. So a file called `demo`, `headless`,
+  `window-check` or `require-package` is opened as `./demo`, `./headless`,
+  `./window-check` or `./require-package`, and `editor demo x` is the
+  window mode's, which refuses two files.
 
 `Mode.needsScheme` says which modes run an input scheme: the headless
 mode, the window mode and the probe. `Editor.Main.run` refuses those when
@@ -58,6 +64,10 @@ inductive Mode where
   | headless (launch : Restart.Launch) (arguments : List String)
   /-- The keyboard check, with the options after `window-check`. -/
   | windowCheck (options : List String)
+  /-- The install script's mode: require the package `name` from
+  `directory` in the config directory `config`'s lakefile, the core's
+  require by `core`. -/
+  | requirePackage (config core name directory : String)
   /-- The window mode, with the whole command line. -/
   | window (launch : Restart.Launch) (arguments : List String)
   deriving DecidableEq, Repr
@@ -72,15 +82,16 @@ def mode (arguments : List String) : Mode :=
   | ["--probe"] => .probe launch
   | "headless" :: rest => .headless launch rest
   | "window-check" :: options => .windowCheck options
+  | ["require-package", config, core, name, directory] => .requirePackage config core name directory
   | arguments => .window launch arguments
 
 /-- Whether the mode runs an input scheme, so that the executable refuses
 it when its package set supplies none (`Editor.Main.run`): the headless
 mode and the window mode run the loop, and the probe says whether a start
-would succeed. The demonstration, the version and the keyboard check run no
-scheme. -/
+would succeed. The demonstration, the version, the keyboard check and the
+install script's mode run no scheme. -/
 def Mode.needsScheme : Mode → Bool
   | .headless .. | .window .. | .probe .. => true
-  | .demo | .version | .windowCheck .. => false
+  | .demo | .version | .windowCheck .. | .requirePackage .. => false
 
 end Editor.Executable

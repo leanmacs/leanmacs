@@ -34,8 +34,11 @@ directory requires the core and the set"):
    packages.
 4. It writes `<tmp>/config/lakefile.toml` as `install` and
    `:package-install` leave a config
-   (`Editor.Test.Linked.installedConfigLakefile`), installing the packages
-   each check names in its order, the checkout's default set and core
+   (`Editor.Test.Linked.installedConfigLakefile`, through the edit both
+   make, `PackageSet.installEdit`, which places a package ahead of the
+   first require its own manifest shares), installing the packages each
+   check names in its order, or, for the losing order, each after the last
+   as a hand-edited lakefile has them, the checkout's default set and core
    standing in for the bundle's, and asserts the order of its requires on
    the written text.
 
@@ -62,8 +65,9 @@ Then:
   (`refusalOf`, over `Editor.Test.Linked.requireRefusalOf`).
 - **The user's own `agents-api`, before the package, loses and is
   refused** (`userRequireLosesCheck`): the config requires `default-set`,
-  `agents-api`, `dispatcher`, `editor-core`, the order `mise run install`
-  and then `:package-install` of the package leave. After `lake update`
+  `agents-api`, `dispatcher`, `editor-core`, the order of a lakefile
+  edited by hand or written by an older editor (the kit's hand-ordered
+  edit; `:package-install` no longer writes it). After `lake update`
   the manifest's `agents-api` is the package's clone, at the tag's commit,
   and the require check refuses the set with the message naming
   `agents-api`, what it resolved to, `dispatcher`, the user's own require
@@ -71,6 +75,16 @@ Then:
   editor's TOML adapter inside the core's linked kit
   (`Editor.Test.Linked.requireRefusalOf`), so this module imports no
   `Editor.Config` module.
+- **Installed in the usual order, the user's own `agents-api` wins**
+  (`installAheadCheck`): `agents-api` is installed first and then
+  `dispatcher`, as `mise run install` and then `:package-install` of the
+  package do. The edit reads `dispatcher`'s manifest, which pins
+  `agents-api`, and places it ahead: the config requires `default-set`,
+  `dispatcher`, `agents-api`, `editor-core`. After `lake update` the
+  manifest's `agents-api` and `editor-core` are the user's, nothing is
+  cloned under `<config>/.lake/packages/agents-api`, the require check
+  passes the set, and `lake build -v :editor` exits 0, registering each
+  job once.
 
 **The child's environment** is the build job's shape, over the fixture
 set's build record, with `PATH=/usr/bin:/bin` and a `HOME` of the check's
@@ -167,11 +181,13 @@ structure PublishedSet where
 
 /-- Sets a published set up in `tmp` (steps 1 to 4 of the module docs),
 with the config requiring `added`, handed the repository and the directory
-of `dispatcher`, in its order, as `:package-install` adds each, and checks
-its requires are `expected`: the set up, or what went wrong. -/
+of `dispatcher`, in its order, as `:package-install` adds each (or,
+with `placed` false, each after the last require, as a lakefile edited by
+hand has them), and checks its requires are `expected`: the set up, or what
+went wrong. -/
 def setUp (services : Services) (tmp : System.FilePath)
     (added : System.FilePath → System.FilePath → List (String × System.FilePath))
-    (expected : List String) : IO (Except String PublishedSet) := do
+    (expected : List String) (placed : Bool := true) : IO (Except String PublishedSet) := do
   if let some reason← cargoOnUserPath? then
     return .error reason
   let repo ← IO.FS.realPath (".." / "..")
@@ -191,8 +207,9 @@ def setUp (services : Services) (tmp : System.FilePath)
   IO.FS.createDirAll config
   let text ←
     match
-      installedConfigLakefile config (repo / "packages") (repo / "lean")
-        (added repo dispatcher) with
+      ←
+        installedConfigLakefile config (repo / "packages") (repo / "lean") (added repo dispatcher)
+            placed with
     | .ok text =>
       pure text
     | .error how =>
@@ -305,8 +322,9 @@ def userRequireWinsCheck (sysroot : String) (services : Services) : Check :=
         return true }
 
 /-- The check of the refusal: the user's own `agents-api`, required before
-the package that requires it by git, as `mise run install` and then
-`:package-install` leave a config, loses to the package's clone, and the
+the package that requires it by git, as a lakefile edited by hand or
+written by an older editor has them (`:package-install` now places the
+package ahead, `installAheadCheck`), loses to the package's clone, and the
 package-set build's require check refuses the set, naming `agents-api`,
 `dispatcher` and the config's lakefile. -/
 def userRequireLosesCheck (sysroot : String) (services : Services) : Check :=
@@ -321,7 +339,7 @@ def userRequireLosesCheck (sysroot : String) (services : Services) : Check :=
               setUp services tmp
                   (fun repo dispatcher =>
                     [("agents-api", repo / "packages" / "agents-api"), ("dispatcher", dispatcher)])
-                  ["default-set", "agents-api", "dispatcher", "editor-core"] with
+                  ["default-set", "agents-api", "dispatcher", "editor-core"] (placed := false) with
           | .ok set =>
             pure set
           | .error how =>
@@ -344,11 +362,64 @@ def userRequireLosesCheck (sysroot : String) (services : Services) : Check :=
           return ← saw false s!"the build's require check says {repr refusal}, not {expected}"
         return true }
 
+/-- The check of phase 2's placement: with the agents package installed
+first, `:package-install` of a package requiring `agents-api` by git places
+it ahead of the user's `agents-api`, read from the package's own manifest
+(`Editor.Test.Linked.installedConfigLakefile`, through
+`PackageSet.installEdit`), so the user's own wins, nothing is cloned, the
+build's require check passes the set, and it builds. -/
+def installAheadCheck (sysroot : String) (services : Services) : Check :=
+  let lake := (System.FilePath.mk sysroot / "bin" / "lake").toString
+  { name :=
+      "with agents-api installed first, :package-install of a package requiring it by git places the package ahead of the user's agents-api, which wins: nothing is cloned, the require check passes, and the set builds"
+    run :=
+      withFlushedBase services.jobs fun tmp => do
+        let set ←
+          match
+            ←
+              setUp services tmp
+                  (fun repo dispatcher =>
+                    [("agents-api", repo / "packages" / "agents-api"), ("dispatcher", dispatcher)])
+                  ["default-set", "dispatcher", "agents-api", "editor-core"] with
+          | .ok set =>
+            pure set
+          | .error how =>
+            return ← saw false how
+        if let .error how←
+            lakeSucceeds services lake set.environment set.config
+              #["update", "--keep-toolchain"] then
+          return ← saw false how
+        let manifest ← manifestOf set.config
+        let own := (set.repo / "packages" / "agents-api").toString
+        let agents := PackageSet.Fingerprint.entry? "agents-api" manifest
+        unless
+          agents.any fun
+            | .path directory => PackageSet.namesCore set.config.toString own directory
+            | .git .. => false do
+          return ←
+              saw false s!"the manifest resolves agents-api as {repr agents}, not the user's {own}"
+        let core := PackageSet.Fingerprint.coreEntry? manifest
+        unless
+          core.any fun
+            | .path directory =>
+              PackageSet.namesCore set.config.toString (set.repo / "lean").toString directory
+            | .git .. => false do
+          return ← saw false s!"the manifest resolves editor-core as {repr core}, not the user's"
+        let clone := set.config / ".lake" / "packages" / "agents-api"
+        if ← clone.pathExists then
+          return ← saw false s!"{clone} exists: the package's git require was cloned"
+        if let some refusal← refusalOf set then
+          return ← saw false s!"the build's require check refuses the placed order: {refusal}"
+        if let .error how←
+            lakeBuildsOnce services lake set.environment set.config #["build", "-v", ":editor"] then
+          return ← saw false how
+        return true }
+
 /-- The checks of a user's set whose package requires `agents-api` by git,
 with the toolchain's `lake` under `sysroot` through `services`' real
 process port. -/
 def publishedSetChecks (sysroot : String) (services : Services) : List Check :=
   [publishedRequireCheck sysroot services, userRequireWinsCheck sysroot services,
-    userRequireLosesCheck sysroot services]
+    userRequireLosesCheck sysroot services, installAheadCheck sysroot services]
 
 end AgentsApiTest.Linked

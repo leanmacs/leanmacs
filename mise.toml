@@ -613,10 +613,12 @@ run = "cargo run --quiet --locked -p editor-config-migrate-std --bin config-migr
 # libraries with the developer's Cargo into packages/acp/lib/ and
 # packages/lsp/lib/ (gitignored), before the app is replaced, and after
 # installing the app requires agents-api, acp, lsp-api and lsp from this
-# checkout in the config's lakefile, so the installed app's `:reload` builds
-# that config with no Cargo. `LEANMACS_APPLICATIONS` and `LEANMACS_CONFIG_DIR` point it
-# at a scratch prefix, for testing only. It keeps no backups and opens,
-# registers or runs nothing.
+# checkout in the config's lakefile, each placed as `:package-install`
+# places a package (ahead of any require whose name it itself requires) by
+# the installed editor's `require-package` mode, so the installed app's
+# `:reload` builds that config with no Cargo. `LEANMACS_APPLICATIONS` and
+# `LEANMACS_CONFIG_DIR` point it at a scratch prefix, for testing only. It
+# keeps no backups, and opens or registers nothing.
 [tasks.install]
 description = "Opt-in, never part of ci; macOS on arm64 only: build Leanmacs.app and install it to /Applications, replacing the old one and deleting leftover backups (tools/install-app.sh); also builds acp's and lsp's libraries with the developer's Cargo into packages/acp/lib/ and packages/lsp/lib/ and adds agents-api, acp, lsp-api and lsp to ~/.config/leanmacs/lakefile.toml, whose :reload then runs no Cargo"
 depends = ["app"]

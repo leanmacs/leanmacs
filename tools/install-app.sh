@@ -27,10 +27,18 @@
 #    config is never touched;
 # 5. adds the opt-in packages, the agent packages `agents-api` and `acp`
 #    and the language-session packages `lsp-api` and `lsp`, by this
-#    checkout's paths, to the config's `lakefile.toml`, in that order, just
-#    ahead of its `editor-core` require, skipping any already there, so an
-#    existing config without them gains them and running the install again
-#    changes nothing. With no lakefile (a fresh default config has none) it
+#    checkout's paths, to the config's `lakefile.toml`, in that order,
+#    skipping any already there, so an existing config without them gains
+#    them and running the install again changes nothing. Each is placed as
+#    `:package-install` places a package: just ahead of the first require
+#    whose name it itself requires (read from its own `lake-manifest.json`),
+#    else after the last require, `editor-core` always last. So `acp` goes
+#    ahead of `agents-api` and `lsp` ahead of `lsp-api`, and a set that
+#    already holds a package requiring `agents-api` keeps that package ahead
+#    of them. The placement is the installed editor's own: the script runs
+#    its `require-package` mode for each (lean/Editor/PackageSet/Installer.lean,
+#    lean/Editor/Executable.lean), which refuses, and so stops the install,
+#    on a lakefile it cannot read. With no lakefile (a fresh default config has none) it
 #    writes the one the editor would generate
 #    (`lean/Editor/Config/LakePackage.lean`) with the four added, and the
 #    editor still writes `lean-toolchain` itself. A `lakefile.lean` is never
@@ -50,7 +58,8 @@
 #    the earlier install script left beside them.
 #
 # It keeps no backups: the app is rebuilt from any commit with `mise run app`.
-# It uses no `sudo`, and opens, registers or runs nothing.
+# It uses no `sudo`, and opens or registers nothing; it runs only the
+# installed editor's `require-package` mode.
 #
 # `$1` is the default package set's directory, `packages/`, whose build
 # directory holds the bundle. The script takes no flags. There is no opt-out
@@ -148,26 +157,12 @@ globs = ["Config.+"]
 EOF
     echo "install: wrote $lakefile, the lakefile the editor would generate"
   fi
+  # Placed as `:package-install` places a package, by the installed
+  # editor's own edit (`require-package`, lean/Editor/PackageSet/Installer.lean);
+  # `set -e` stops on its refusal.
   for pkg in agents-api acp lsp-api lsp; do
-    if grep -Eq "^name *= *\"$pkg\"" "$lakefile"; then
-      echo "install: $lakefile already requires $pkg"
-      continue
-    fi
-    table=$(printf '[[require]]\nname = "%s"\npath = "%s"\n' "$pkg" "$repo/packages/$pkg")
-    # Ahead of the `[[require]]` table naming editor-core, which stays last;
-    # appended when there is none.
-    TABLE="$table" awk '
-      { lines[NR] = $0 }
-      /^name *= *"editor-core"/ && lines[NR-1] ~ /^\[\[require\]\]/ { core = NR - 1 }
-      END {
-        for (i = 1; i <= NR; i++) {
-          if (i == core) print ENVIRON["TABLE"] "\n"
-          print lines[i]
-        }
-        if (!core) print "\n" ENVIRON["TABLE"]
-      }' "$lakefile" >"$lakefile.new"
-    mv "$lakefile.new" "$lakefile"
-    echo "install: $lakefile now requires $pkg from $repo/packages/$pkg"
+    line=$("$app/Contents/MacOS/editor" require-package "$cfg" "$app/Contents/Resources/lean/lean" "$pkg" "$repo/packages/$pkg")
+    echo "install: $line"
   done
   echo "install: :reload in the editor builds the set with acp's and lsp's libraries, built now from this checkout, and runs no Cargo; after updating the checkout, run \`mise run install\` again"
 fi

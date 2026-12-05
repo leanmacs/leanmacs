@@ -113,7 +113,7 @@ internal = { select = [
   "mod:Editor.Main!", "mod:Editor.Headless!", "mod:Editor.Headless.CommandLine!", "mod:Editor.Headless.Queue!",
   "mod:Editor.Headless.Stepped!", "mod:Editor.Headless.Wait!", "mod:Editor.Job.Activity!", "mod:Editor.Window!",
   "mod:Editor.Window.Real!", "mod:Editor.WindowCheck!", "mod:Editor.WindowCheck.Real!", "mod:Editor.Executable!",
-  "mod:Editor.Version!", "mod:Editor.ModuleLookup!",
+  "mod:Editor.Version!", "mod:Editor.ModuleLookup!", "mod:Editor.PackageSet.Installer!",
   "mod:Editor.Loop!", "mod:Editor.Command.Dispatch!", "mod:Editor.Event.Queue!", "mod:Editor.State.Outbox!",
   "mod:Editor.Config",
   "mod:Editor.Ffi",

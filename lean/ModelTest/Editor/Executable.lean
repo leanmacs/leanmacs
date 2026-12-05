@@ -54,6 +54,20 @@ def executableModeChecks : List Check :=
             Executable.mode ["--probe", "x"] == .window {} ["--probe", "x"] &&
             Executable.mode ["x", "--probe"] == .window {} ["x", "--probe"]) },
     { name :=
+        "require-package with exactly a config directory, a core directory, a name and a package directory selects the install script's mode, after the launch flags too; with fewer or more it is the window mode's"
+      run :=
+        let flags := ["--launched-by", "/A.app/Contents/MacOS/leanmacs"]
+        pure
+          (Executable.mode ["require-package", "/c", "/core", "acp", "/r/acp"] ==
+              .requirePackage "/c" "/core" "acp" "/r/acp" &&
+            Executable.mode (flags ++ ["require-package", "/c", "/core", "acp", "/r/acp"]) ==
+              .requirePackage "/c" "/core" "acp" "/r/acp" &&
+            Executable.mode ["require-package", "/c", "/core", "acp"] ==
+              .window {} ["require-package", "/c", "/core", "acp"] &&
+            Executable.mode ["require-package", "/c", "/core", "acp", "/r/acp", "x"] ==
+              .window {} ["require-package", "/c", "/core", "acp", "/r/acp", "x"] &&
+            !(Executable.Mode.requirePackage "/c" "/core" "acp" "/r/acp").needsScheme) },
+    { name :=
         "the headless mode, the window mode and the probe need an input scheme; the demonstration, the version and the keyboard check do not"
       run :=
         pure

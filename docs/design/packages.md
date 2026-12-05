@@ -882,10 +882,26 @@ globs = ["Config.+"]
   (`AgentsApiTest/Linked/AgentsApi/Real/PublishedSet.lean`, a module of
   the wiring set): the package's require alone, the user's after it
   (`userRequireWinsCheck`, which the require check passes), and the user's
-  before it, as `mise run install` and then `:package-install` leave a
-  config (`userRequireLosesCheck`, which it refuses). Phase 2 of the
-  roadmap is to have `:package-install` place a new package ahead of the
-  user's requires it shares, so the losing order is not written.
+  before it, as a lakefile edited by hand or written by an older editor
+  has them (`userRequireLosesCheck`, which it refuses). The normal flow
+  writes the winning order (phase 2 of that roadmap): `:package-install`
+  places a new package just ahead of the first root require whose name the
+  package itself requires, else after the last, the core last
+  (`installEdit`, `lean/Editor/PackageSet/Edit.lean`). What it requires is
+  read from its own `lake-manifest.json`, whose names are exactly those
+  its resolution can win, inherited entries included, and which a job
+  reads as JSON where a lakefile may be a program: a path package's in its
+  directory, a git package's fetched first, one revision into
+  `<config>/.lake/package-install`, read with `git show` and the directory
+  removed (`installedManifest`, `lean/Editor/PackageSet/Fetch.lean`, in
+  the package's job `package-install`). A Reservoir package keeps the last
+  place: its URL is Reservoir's to choose, and only Lake resolves it.
+  `mise run install` makes the same edit through the installed editor's
+  `require-package` mode (`lean/Editor/PackageSet/Installer.lean`), so the
+  agents packages go after a package already requiring `agents-api`.
+  agents-api's `installAheadCheck` installs `agents-api` and then the
+  package through that edit, and the user's own wins, nothing cloned, the
+  set built.
   The core's directory is the one the editor links
   (`lean/Editor/ModuleLookup.lean`, "The core"): the checkout's `lean/`, or
   the app's `Contents/Resources/lean/lean`.
@@ -2640,8 +2656,15 @@ as the last reload read them with Lake's loader:
 - **A table** runs from its `[[require]]` header to its last line before
   the next header that is neither blank nor a comment. A lakefile whose
   requires are not each a `[[require]]` table is refused: edit it by hand.
-- **Install** adds a table after the last require: `path`; `git` with an
-  optional `rev`; or `scope` with an optional `version`.
+- **Install** adds a table: `path`; `git` with an optional `rev`; or
+  `scope` with an optional `version`. It goes just ahead of the first
+  require whose name the package itself requires, as its own
+  `lake-manifest.json` says (`sharedNames`; `editor-core` never counts),
+  after the table before that one so a comment above it stays with it;
+  with none, after the last require. `installEdit` is the whole install,
+  through `withCoreEdit`, which `:package-install` and the executable's
+  `require-package` mode both make ("A config directory requires the core
+  and the set" says how the manifest is read).
 - **Remove** takes a table out. When the lakefile requires the shipped
   set (`default-set`) and the name is one of that set's own requires, the
   set's table is replaced by a table for each of the set's requires but
@@ -4589,8 +4612,13 @@ the developer's Cargo (the same command as the target's Cargo form) and
 places it in `packages/acp/lib/` (gitignored), copied beside it and renamed
 over it, before the app is replaced, and lsp's the same way into
 `packages/lsp/lib/`; then it adds `agents-api`, `acp`, `lsp-api` and `lsp`
-to the config's lakefile, in that order, ahead of `editor-core`, which
-stays at the bundle, as `coreRefusal?` requires. What follows holds for
+to the config's lakefile, in that order, each placed as `:package-install`
+places a package, by the installed editor's `require-package` mode
+(`lean/Editor/PackageSet/Installer.lean`): ahead of the first require
+whose name it itself requires, so `acp` lands ahead of `agents-api`, `lsp`
+ahead of `lsp-api`, and a package already requiring `agents-api` stays
+ahead of them; else after the last, and `editor-core` last, at the bundle,
+as `coreRefusal?` requires. What follows holds for
 lsp's library as for acp's. The installed app's `:reload` copies the library
 into `<data>/editors/staging-<k>/libraries/acp/`, so the editor never loads
 it from the checkout, and runs no Cargo. Each install rebuilds the library
@@ -4943,7 +4971,7 @@ and the core's Lake package registers no `Package`.
 | Modules | Count | Class | A package may import it |
 |---|---|---|---|
 | The core's root: `Editor.Core` | 1 | core | no |
-| The hosts and the executable's modules, with what a host is made of and driven by: the editor queue as a port, the session journal as a port, a host stepped on its caller's thread, a driver's wait judged, and a host's activity count, which the tests' event waits are written on (`docs/design/concurrency.md`, "Stepped hosts in tests", "The idle signal"): `Editor.Executable`, `Editor.Executable.Refusal`, `Editor.Headless`, `Editor.Headless.CommandLine`, `Editor.Headless.Journal`, `Editor.Headless.Queue`, `Editor.Headless.Stepped`, `Editor.Headless.Wait`, `Editor.Job.Activity`, `Editor.Main`, `Editor.ModuleLookup`, `Editor.Version`, `Editor.Window`, `Editor.Window.Real`, `Editor.WindowCheck`, `Editor.WindowCheck.Real` | 16 | core | no |
+| The hosts and the executable's modules, with what a host is made of and driven by: the editor queue as a port, the session journal as a port, a host stepped on its caller's thread, a driver's wait judged, and a host's activity count, which the tests' event waits are written on (`docs/design/concurrency.md`, "Stepped hosts in tests", "The idle signal"), and the install script's edit of a config's lakefile, which the executable's `require-package` mode runs: `Editor.Executable`, `Editor.Executable.Refusal`, `Editor.Headless`, `Editor.Headless.CommandLine`, `Editor.Headless.Journal`, `Editor.Headless.Queue`, `Editor.Headless.Stepped`, `Editor.Headless.Wait`, `Editor.Job.Activity`, `Editor.Main`, `Editor.ModuleLookup`, `Editor.PackageSet.Installer`, `Editor.Version`, `Editor.Window`, `Editor.Window.Real`, `Editor.WindowCheck`, `Editor.WindowCheck.Real` | 17 | core | no |
 | The loop and its dispatch: `Editor.Command.Dispatch`, `Editor.Event.Queue`, `Editor.Loop`, `Editor.State.Outbox` | 4 | core | no |
 | The models of the ports: `Editor.Clipboard.Model`, `Editor.Command.Model`, `Editor.Config.Elaborator.Model`, `Editor.Diff.Model`, `Editor.Display.Model`, `Editor.File.Model`, `Editor.FileWatch.Model`, `Editor.Fuzzy.Model`, `Editor.Grep.Model`, `Editor.Job.Model`, `Editor.Process.Model`, `Editor.SyntaxTree.Model`, `Editor.SyntaxTree.Model.Json`, `Editor.SyntaxTree.Model.Query`, `Editor.SyntaxTree.Registration.Model`, `Editor.Text.Model`, `Editor.UrlOpener.Model`, `Editor.Watch.Model` | 18 | core | in tests |
 | The contracts and cases: `Editor.Api.Cases`, `Editor.Clipboard.Contract`, `Editor.Completion.AtPointContract`, `Editor.Completion.Contract`, `Editor.Completion.DisplayContract`, `Editor.Completion.StyleContract`, `Editor.Config.Elaborator.Contract`, `Editor.Display.Contract`, `Editor.File.Cases`, `Editor.Fuzzy.Contract`, `Editor.Headless.Journal.Contract`, `Editor.Headless.Queue.Contract`, `Editor.InputScheme.Contract`, `Editor.Job.Contract`, `Editor.Job.FlushContract`, `Editor.Job.HandleContract`, `Editor.Job.ProtocolContract`, `Editor.Job.PumpContract`, `Editor.Job.SchedulerContract`, `Editor.Markdown.Cases`, `Editor.SyntaxTree.Contract`, `Editor.SyntaxTree.DeliveryContract`, `Editor.Text.Contract`, `Editor.UndoTree.Cases`, `Editor.Watch.Contract` | 25 | core | in tests |

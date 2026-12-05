@@ -37,12 +37,13 @@ directory of its own, with no `cargo` on the child's `PATH`
    (`Editor.Test.Linked.repointRequires`).
 3. It writes `<tmp>/config/lakefile.toml` as the install leaves a config
    that had none: the editor's generated lakefile with `agents-api` and the
-   copy of acp added through `:package-install`'s core-last edit
+   copy of acp added through `:package-install`'s edit
    (`Editor.Test.Linked.installedConfigLakefile`), the checkout's default
-   set and core standing in for the bundle's. It asserts, on the written
-   text, that the requires are `default-set`, `agents-api`, `acp`,
-   `editor-core` in that order, the core last, as `coreRefusal?` and the
-   install require.
+   set and core standing in for the bundle's. The copy's manifest pins
+   `agents-api`, so the edit places acp just ahead of it. It asserts, on
+   the written text, that the requires are `default-set`, `acp`,
+   `agents-api`, `editor-core` in that order, the core last, as
+   `coreRefusal?` and the install require.
 4. It runs `lake update --keep-toolchain`, then `lake build -v :editor`,
    both exiting 0: any Cargo run, for the core's archive, for acp's library
    or for a package's grammars, fails to spawn and fails the build. The
@@ -97,9 +98,10 @@ def acpLibraryFile : String :=
   s!"libacp_service.{if System.Platform.isOSX then "dylib" else "so"}"
 
 /-- The requires of the config's lakefile, in order, as the install leaves
-them: the set, the two agents packages, and the core last. -/
+them: the set, the two agents packages, acp ahead of the `agents-api` it
+requires, and the core last. -/
 def installedRequires : List String :=
-  ["default-set", "agents-api", "acp", "editor-core"]
+  ["default-set", "acp", "agents-api", "editor-core"]
 
 /-- Copies acp, from the working directory, into the package directory of
 a checkout at `checkout` (`<checkout>/packages/acp`, beside a stub
@@ -147,8 +149,9 @@ def acpInstalledSetChecks (sysroot : String) (services : Editor.Test.Linked.Serv
           IO.FS.createDirAll config
           let text ←
             match
-              installedConfigLakefile config (repo / "packages") (repo / "lean")
-                [("agents-api", repo / "packages" / "agents-api"), ("acp", acp)] with
+              ←
+                installedConfigLakefile config (repo / "packages") (repo / "lean")
+                    [("agents-api", repo / "packages" / "agents-api"), ("acp", acp)] with
             | .ok text =>
               pure text
             | .error how =>
