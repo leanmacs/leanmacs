@@ -3,11 +3,14 @@
 A default package: the ex command line. The command `ex` asks for a line
 with a prompt labelled `:` and runs it as the command its name is bound
 to, with the rest of the line as its argument; a line that begins with `!`
-goes to the shell. The package also registers `quit`, `save-and-quit` and
-`reload-config`, binds the ex names that ship for the files, the buffers
-and its own commands (`w`, `w!`, `e`, `e!`, `autoread`, `noautoread`, `q`,
-`wq`, `reload`, `b`, `ls` and `bd`), and registers the ex line's two
-completion sources, the `:!` history and the bound names. An editor
+goes to the shell. The package also registers `quit`, `quit-buffer`,
+`save-and-quit` and `reload-config` and the job `close-after-save`, binds
+the ex names that ship for the files, the buffers and its own commands
+(`w`, `w!`, `e`, `e!`, `autoread`, `noautoread`, `q`, `q!`, `wq`,
+`reload`, `b`, `ls` and `bd`), and registers the ex line's two completion
+sources, the `:!` history and the bound names. `q`, `q!` and `wq` close
+the window's buffer, as Doom Emacs's do, and quit the editor only when no
+other open buffer holds a file (`buffers-api`'s `isLast`). An editor
 without it has no ex line: `:` runs nothing, the ex names other packages
 bind are bound to no line that could run them, and `quit` is no command,
 so Command-Q, the system's quit and `window-quit` on the last window say
@@ -38,8 +41,8 @@ command line".
 3. [`Ex.lean`](Ex.lean): the commands, each over the core's editor API,
    and the two sources.
 4. [`Ex/Compiled.lean`](Ex/Compiled.lean): the `Package` value,
-   `Editor.Ex.package`, named `ex`: the four commands, the twelve ex names
-   and the two sources.
+   `Editor.Ex.package`, named `ex`: the five commands, the job, the thirteen
+   ex names and the two sources.
 
 What an ex line is made of is the core's: its parts, its ranges and a
 name's binding (`lean/Editor/Ex/Line.lean`), which the registry holds for

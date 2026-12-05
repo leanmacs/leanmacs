@@ -29,7 +29,13 @@ they were.
   empty line, a bound command that is not registered or is refused, and a
   cancelled line; `e`, `w`, `q`, `wq` and `reload` over `files-api`'s
   fake, the quit that waits for a save and the one a refused save
-  withdraws; `wq` with no files implementation; the prompt's candidates,
+  withdraws; `wq` with no files implementation; `q`, `q!` and `wq` on a
+  buffer that is not the last, over `buffers-api`'s fake: `q` closes it
+  and the editor goes on, and a second `q` on the last quits, the scratch
+  buffer not counting; `q` refused for unsaved changes and for a save in
+  flight; `q!` closing discarding; `wq` closing once the save is written,
+  refused for an edit made while it ran, closing nothing for a refused
+  save; and `q` with no buffers implementation; the prompt's candidates,
   the `:!` history then the bound names; a bang line, on `shell-api`'s
   fake: what it hands `shell-command` and `shell-filter`, a range that
   resolves to no lines, and `:!` with nothing after it; that the package
@@ -37,8 +43,8 @@ they were.
   contract over the ex line's two sources;
 - `exPackageChecks`: the `Package` value (`Ex/Compiled.lean`): the ex
   names it binds, the files', its own and the buffers', in order, and no
-  other; what it registers, its four commands, twelve ex names and two
-  sources, and nothing else; and the package held to the contract of
+  other; what it registers, its five commands, thirteen ex names, its job
+  `close-after-save` and two sources, and nothing else; and the package held to the contract of
   `ex-api` (`ExApiTest.contractChecks`), with a check that it bites.
 
 The ex line through the headless host over the real elaborator is the

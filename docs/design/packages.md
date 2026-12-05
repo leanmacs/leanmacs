@@ -5094,8 +5094,8 @@ points it registers at and reads, and the names it declares or reaches.
 |---|---|---|---|---|---|
 | `shell-api` | interface | none | none | none | declares `shell-command`, `shell-filter` and `keyboard-quit`, and the history of the lines run (`Shell.history`, its store and its rule) |
 | `ex-api` | interface | `shell-api` | none | none | declares `ex` and `quit`, which is the core's quit name; its contract names `shell-api`'s `shell-command` |
-| `buffers-api` | interface | none | none | none | declares the points `BuffersApi.Closing` and `BuffersApi.Buffers`, and `switch-buffer`, `list-buffers` and `close-buffer` |
-| `ex` | implementation | `ex-api`, `buffers-api`, `shell-api` | none | `FilesApi.Files` | registers `ex-api`'s two names; its ex names reach the files' commands by `files-api`'s constants, the buffers' by `buffers-api`'s and the shell's by `shell-api`'s |
+| `buffers-api` | interface | none | none | none | declares the points `BuffersApi.Closing` and `BuffersApi.Buffers`, and `switch-buffer`, `list-buffers` and `close-buffer`; owns the rule of which buffers count as open (`BuffersApi.counts`, `BuffersApi.isLast`) |
+| `ex` | implementation | `ex-api`, `buffers-api`, `shell-api` | none | `FilesApi.Files`, `BuffersApi.Buffers` | registers `ex-api`'s two names; its ex names reach the files' commands by `files-api`'s constants, the buffers' by `buffers-api`'s and the shell's by `shell-api`'s; its `quit-buffer` (`q`, `q!`) closes through `BuffersApi.Buffers` and quits on the last buffer (`BuffersApi.isLast`), and its job `close-after-save` closes a buffer `wq` saved |
 | `frame-commands-api` | interface | none | none | none | declares `toggle-fullscreen` and `minimise-window` |
 | `frame-commands` | implementation | `frame-commands-api` | none | none | registers `frame-commands-api`'s two names; binds `s-q` to the core's `quit` |
 | `evil-api` | interface | none | none | none | declares `insert-newline`, `insert-tab`, `undo` and `redo`, and the point `EvilApi.TextWidth`; its setting, `EvilApi.textWidth`, registers at that point |

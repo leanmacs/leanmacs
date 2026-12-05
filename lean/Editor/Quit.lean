@@ -16,15 +16,16 @@ package registers a command (`Editor/Loop.lean`, "Quit"):
   Command-Q to that name, and `window-quit` runs it on the last window.
   Each calls it with no arguments.
 - **The quit command reads its call** (`command`): with `true` first it
-  asks the editor to quit discarding (`forceQuit`, `Editor/Api.lean`), the
-  ex name `q!`'s fixed argument; with anything else it runs the rule
-  (`closeRequested`). So nothing that does not pass `true` can force a
+  asks the editor to quit discarding (`forceQuit`, `Editor/Api.lean`);
+  with anything else it runs the rule (`closeRequested`). So nothing that does not pass `true` can force a
   quit, and the ex package and the test kit's `quitPackage` share the one
   rule.
 
 The command registered under the name is a package's: the ex line's
-(`packages/ex/Ex.lean`, "Quit"), whose `quit` is `command` and which binds
-the ex names `q` and `q!` to it. A set with no such package has no
+(`packages/ex/Ex.lean`, "Quit"), whose `quit` is `command`. Its ex names
+`q` and `q!` run its own `quit-buffer` instead, which closes the window's
+buffer and runs this rule (or `forceQuit`, for `q!`) only when that buffer
+is the last open one (`packages/ex/Ex.lean`, "Quit a buffer"). A set with no such package has no
 command `quit`: the system's quit then says so, and the close button still
 quits. This is a
 name the core itself must offer every implementation
@@ -56,8 +57,7 @@ def closeRequested : EditorM Unit := do
     message (notQuitting refusal)
 
 /-- The quit command as it is called: with `true` first it asks the editor
-to quit discarding (`forceQuit`, `Editor/Api.lean`), as the ex name `q!`
-calls it; with anything else, no arguments among them, it runs the rule a
+to quit discarding (`forceQuit`, `Editor/Api.lean`); with anything else, no arguments among them, it runs the rule a
 close request runs (`closeRequested`). -/
 def command (call : Call) : EditorM Unit :=
   match call.arguments with

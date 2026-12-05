@@ -1,3 +1,4 @@
+import BuffersApi
 import Editor.Api
 import Editor.Command.Call
 import Editor.Ex.Line
@@ -13,7 +14,8 @@ The ex line is a prompt whose answer is run as a named ex command
 (`docs/design/keymaps-and-modes.md`, "The ex command line"). It is one
 command, `ex`, written over the editor API (`lean/Editor/Api.lean`): it asks for
 a line and then runs it. The commands the shipped ex names run that are the
-ex line's own are here too: `quit`, `save-and-quit` and `reload-config`.
+ex line's own are here too: `quit`, `quit-buffer`, `save-and-quit` and
+`reload-config`.
 The commands as compiled code registers them, and the ex names that ship,
 are in `Ex/Compiled.lean`.
 
@@ -111,11 +113,13 @@ made of, its parts, its ranges and a name's binding, stays the core's
 ## Quit
 
 - **`quit`** (`quitName`, `quitCommand`) asks the editor to quit (`quit`,
-  `lean/Editor/Api.lean`; `docs/design/concurrency.md`, "Quit"). The ex names
-  `q` and `q!` are bound to it. The name, the rule and the command are the
-  core's (`lean/Editor/Quit.lean`), since the loop runs the name and the
-  rule; `quitName`, `notQuitting`, `closeRequested` and `quitCommand` here
-  are defined from them.
+  `lean/Editor/Api.lean`; `docs/design/concurrency.md`, "Quit"). The ex
+  names `q` and `q!` are not bound to it: they run `quit-buffer` ("Quit a
+  buffer", below), which runs this rule only when the buffer it closes is
+  the last. The name, the rule and the command are the core's
+  (`lean/Editor/Quit.lean`), since the loop runs the name and the rule;
+  `quitName`, `notQuitting`, `closeRequested` and `quitCommand` here are
+  defined from them. Config can bind `qa` and `qa!` to it.
 - **It is refused while a buffer that holds a file has unsaved changes**,
   and says so in the echo area (`notQuitting`): `quit: <name> has unsaved
   changes`, with the first such buffer's name. The editor goes on.
@@ -130,25 +134,59 @@ made of, its parts, its ranges and a name's binding, stays the core's
   refusal is what the echo area says, whether or not the buffer was
   modified: the editor never leaves on a save that did not write the
   file.
-- **It quits the editor, not a window.** Vim's `q` closes the current
-  window and quits when it is the last.
 - **The system's quit runs it.** Command-Q, Quit from the Dock's menu, a
   logout, restart or shutdown reach the loop as `Event.quitRequested`,
-  which runs the command named `quit` by these rules (`lean/Editor/Loop.lean`,
+  which runs the command named `quit`, not `quit-buffer`, by these rules (`lean/Editor/Loop.lean`,
   "Quit"). When it does not quit, the system is told to keep the editor
   running.
-- **`q!` quits at once, discarding.** It calls `quit` with `true` first,
-  which asks the editor to quit discarding (`forceQuit`,
-  `lean/Editor/Api.lean`): never refused, it leaves with unsaved changes and
-  without waiting for a save in flight, and the session restore ends the
-  run, so nothing is restored at the next start. It is the way out of a
-  quit that waits for ever. Only a call with `true` first forces: `q`, the
-  close button and the system's quit call `quit` with no arguments and
-  keep the rules above. Since `q` quits the editor, `q!` is Vim's `qa!`.
+- **A quit discarding.** Called with `true` first, `quit` asks the
+  editor to quit discarding (`forceQuit`, `lean/Editor/Api.lean`): never
+  refused, it leaves with unsaved changes and without waiting for a save
+  in flight, and the session restore ends the run, so nothing is restored
+  at the next start. It is the way out of a quit that waits for ever, and
+  what `q!` runs on the last buffer. Only a call with `true` first forces:
+  the close button and the system's quit call `quit` with no arguments and
+  keep the rules above.
+
+## Quit a buffer
+
+- **`quit-buffer`** (`quitBufferName`, `quitBufferCommand`) closes the
+  buffer of the window it was called with, as Doom Emacs's `:q` does, and
+  quits the editor only when that buffer is the last (`closeOrQuit`). The
+  ex name `q` is bound to it, and `q!` binds it with `true` first.
+- **Which buffer is the last is `buffers-api`'s rule** (`BuffersApi.isLast`,
+  "Which buffers count as open" in its module docs): no other open buffer
+  holds a file. So `q` in the scratch buffer with a file's buffer open
+  closes the scratch buffer, and `q` in the only file's buffer quits
+  however many special buffers are open.
+- **On the last buffer it is the quit**: the quit rule (`closeRequested`)
+  without `true`, with its refusal, its wait for a save in flight and its
+  withdrawal on a refused save ("Quit", above), and `forceQuit` with
+  `true`. So `w` then `q` on the last buffer writes the file and quits.
+- **On another buffer it closes it** through the buffers implementation
+  (`BuffersApi.buffers?`'s `close`): every window that showed it shows
+  another, by `close`'s rule. With no implementation it says
+  `BuffersApi.noImplementation quitBufferName`. It says nothing when it
+  closes, as `bd` does not.
+  - **Unsaved changes refuse it** (without `true`), in the quit rule's
+    words, `quit: <name> has unsaved changes` (`notQuitting`), so `q`
+    says the same thing whether or not the buffer is the last. Nothing
+    closes.
+  - **A save in flight refuses it** (without `true`), as `bd` is refused:
+    `quit: <name> is being saved; try again when it is written`
+    (`beingSaved`). A close has nothing to wait in, and the save may yet
+    be refused.
+  - **With `true`** (`q!`) it closes the buffer whatever its changes and
+    whatever save is in flight; the files feature handles a buffer removed
+    while its save runs.
+- **The refusals are checked here**, not by `close-buffer`, so the rule is
+  this package's and its tests see it on `buffers-api`'s fake, whose close
+  refuses nothing.
 
 ## A window's close request
 
-- **A close request is a quit by `q`'s rule.** The rule is one program,
+- **A close request is a quit by `quit`'s rule**, the one `q` runs on the
+  last buffer. The rule is one program,
   `closeRequested`, which `quitCommand` runs when not called with `true`,
   and which the loop runs itself for a window's close request
   (`lean/Editor/Loop.lean`, "Quit"): refused with
@@ -163,10 +201,24 @@ made of, its parts, its ranges and a name's binding, stays the core's
 - **`save-and-quit`** (`saveQuitName`, `saveQuitCommand`) is one command:
   it starts the save of the buffer of the window it was called with,
   through the files implementation's `save` (the interface library
-  `files-api`, `FilesApi.files?`), reads the state again, and asks the
-  editor to quit only if that buffer then has a save in flight. The ex
-  name `wq` is bound to it. With no files implementation it says
-  `FilesApi.noImplementation saveQuitName` and does not quit.
+  `files-api`, `FilesApi.files?`), and then closes that buffer, or quits
+  when it is the last (`BuffersApi.isLast`, "Quit a buffer"). The ex name
+  `wq` is bound to it. With no files implementation it says
+  `FilesApi.noImplementation saveQuitName`, and neither closes nor quits.
+- **On a buffer that is not the last, it closes it once the file is
+  written.** The save is started with a follow-up job, `close-after-save`
+  (`closeAfterSaveJob`), which the files implementation starts only after
+  the write succeeded and never for a save that was refused; the job does
+  no work, and its finishing command (`closeAfterSave`) runs `q`'s step
+  (`closeOrQuit`) on the buffer if it is still there. So an edit made
+  while the save ran refuses the close with `notQuitting`, and a buffer
+  that has become the last by then quits by the rule. A save that did not
+  start (no file, or an earlier save in flight), or was refused, says its
+  own message and closes nothing.
+  Closing at once would lose the edits if the save were then refused.
+- **On the last buffer**, it reads the state again after starting the
+  save, and asks the editor to quit only if that buffer then has a save in
+  flight. The rest of this section is that path.
 - **What the save says is the files implementation's.** The texts below
   (no file, a refusal, a save in flight) are its, the files feature's
   (`packages/files/Files.lean`) in the default set.
@@ -180,9 +232,11 @@ made of, its parts, its ranges and a name's binding, stays the core's
   is withdrawn and the echo area says the save's refusal
   (the files feature's `Files.notSaved`). That holds for a buffer that is not modified too:
   its save is refused all the same, and the editor goes on.
-- **When another buffer has unsaved changes**, the save starts and the
-  quit is refused with that buffer's name (`notQuitting`): the file is
-  written and the editor goes on. Vim does the same.
+- **Another buffer's unsaved changes do not stop it.** Only a buffer
+  that holds a file can have them, and such a buffer counts, so the one
+  saved is then not the last: it is closed once written and the other
+  stays open. On the last buffer every other buffer has no file, and the
+  quit rule finds none unsaved.
 - **It saves a buffer that is not modified too**, as Vim's `wq` does.
 - **While an earlier save of the buffer is in flight** the save command
   says so (the files feature's `Files.beingSaved`) and starts none; the buffer has a save in
@@ -366,20 +420,90 @@ echo area (`notQuitting`), by the rule a close request runs
 def quitCommand (call : Call) : EditorM Unit :=
   Quit.command call
 
+/-- The name the command that closes the window's buffer, and quits the
+editor on the last, is registered under ("Quit a buffer", in the module
+docs). -/
+def quitBufferName : String :=
+  "quit-buffer"
+
+/-- What the echo area says when the buffer called `name`, which is not the
+last, was not closed because a save of it is in flight. -/
+def beingSaved (name : String) : String :=
+  s!"{quitName}: {name} is being saved; try again when it is written"
+
+/-- Closes the buffer `id`, or quits the editor when it is the last
+(`BuffersApi.isLast`; "Quit a buffer", in the module docs). On the last it
+asks the editor to quit, discarding (`forceQuit`) when `discarding`, and by
+the quit rule (`closeRequested`) otherwise. On another, unless
+`discarding`, a save in flight (`beingSaved`) and unsaved changes
+(`notQuitting`) refuse it; then it is closed through the buffers
+implementation (`BuffersApi.buffers?`'s `close`), and with none that is
+said (`BuffersApi.noImplementation`). It says nothing when it closes. -/
+def closeOrQuit (id : BufferId) (discarding : Bool) : EditorM Unit := do
+  let state ← editorState
+  if BuffersApi.isLast state id then
+    if discarding then
+      forceQuit
+    else
+      closeRequested
+    return
+  unless discarding do
+    let name := ((state.buffer? id).map (·.name)).getD ""
+    if (state.buffer? id).any (·.file.any (·.saving.isSome)) then
+      message (beingSaved name)
+      return
+    if let .ok true← id.hasUnsavedChanges then
+      message (notQuitting (.unsaved name))
+      return
+  let some buffers ← BuffersApi.buffers? | message (BuffersApi.noImplementation quitBufferName)
+  buffers.close id
+
+/-- The quit-buffer command as it is called: closes the buffer of the window
+it was called with, or quits on the last (`closeOrQuit`), discarding
+exactly when its first argument is `true`, as `q!` calls it. -/
+def quitBufferCommand (call : Call) : EditorM Unit :=
+  closeOrQuit call.target.window.buffer
+    (match call.arguments with
+    | .bool true :: _ => true
+    | _ => false)
+
+/-- The name of the job a `wq` on a buffer that is not the last has its
+save start once the file is written ("Save and quit", in the module
+docs). -/
+def closeAfterSaveJob : String :=
+  "close-after-save"
+
+/-- What the job `close-after-save` finishes with, given the arguments it
+was started with: for the index of a buffer that is still there, the
+close-or-quit step of `q` (`closeOrQuit`, not discarding); nothing for a
+buffer that is gone or for any other arguments. -/
+def closeAfterSave : List Argument → EditorM Unit
+  | [.nat index] => do
+    let id : BufferId := ⟨index⟩
+    if ((← editorState).buffer? id).isSome then
+      closeOrQuit id false
+  | _ => pure ()
+
 /-- The name the save-and-quit command is registered under. -/
 def saveQuitName : String :=
   "save-and-quit"
 
-/-- The save-and-quit command as it is called: saves the buffer of the
-window it was called with (`FilesApi.files?`'s `save`), and, when that buffer then has a
-save in flight, asks the editor to quit, which waits for the save ("Save
-and quit", in the module docs). When the save did not start, the save
+/-- The save-and-quit command as it is called ("Save and quit", in the
+module docs). On a buffer that is not the last (`BuffersApi.isLast`) it
+saves the buffer of the window it was called with (`FilesApi.files?`'s
+`save`) with the job `close-after-save` as the save's follow-up, which
+closes it once the file is written, and does nothing else. On the last it
+saves the buffer, and, when that buffer then has a save in flight, asks
+the editor to quit, which waits for the save. When the save did not start, the save
 command's message stays and the editor is not asked. A quit that is
 refused, for another buffer, is said in the echo area (`notQuitting`), and
 the save goes on. -/
 def saveQuitCommand (call : Call) : EditorM Unit := do
   let id := call.target.window.buffer
   let some files ← FilesApi.files? | message (FilesApi.noImplementation saveQuitName)
+  unless BuffersApi.isLast (← editorState) id do
+    files.save id false (some { name := closeAfterSaveJob, arguments := [.nat id.index] })
+    return
   files.save id false none
   -- The state is read again: the save is in flight only if it started.
   if ((← editorState).buffer? id).any (·.file.any (·.saving.isSome)) then
