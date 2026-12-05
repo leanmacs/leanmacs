@@ -2882,16 +2882,20 @@ options (`cpoptions` with `c`, `wrapscan`, `magic`, `noignorecase`):
   cancelled with `<Escape>`, as Vim adds a line abandoned so; an empty
   line is not, nor are `n` and `N`. A line typed again moves to the
   newest place; one typed after the other separator is another entry. `*`
-  and `#` add their pattern (`\<word\>`), as typed after `/` and `?`. In
-  the minibuffer `<ArrowUp>` and `<ArrowDown>` recall an older and a newer
+  and `#` add their pattern (`\<word\>`) with no separator, as Vim's
+  `nv_ident` adds it, `#`'s with each `?` escaped: so `* #` leaves one
+  entry, and `\<word\>` typed after `/` or `?` is another. In the
+  minibuffer `<ArrowUp>` and `<ArrowDown>` recall an older and a newer
   line that starts with the text before the bar, which is taken again
   after an edit while the place in the history is kept; `S-<ArrowUp>`,
   `<PageUp>` and `C-p` recall any older line and `S-<ArrowDown>`,
   `<PageDown>` and `C-n` any newer one. Older than the oldest it stays;
   newer than the newest puts back the text typed. A line recalled after
   the other separator has its separators turned (`?q/r?e` after `/` is
-  `q\/r/e`). The history lasts until the editor stops: Vim keeps it in
-  viminfo, and keeping it across a restart is
+  `q\/r/e`); one `*` or `#` added has the prompt's separator escaped
+  where it is not already (`?\/` after `?` is `\?\/`). The history lasts
+  until the editor stops: Vim keeps it in viminfo, and keeping it across
+  a restart is
   `rdm:task/session-restore-search-history`. Pinned by
   `ModelTest.historyChecks`, `ModelTest.promptChecks` and
   `EvilTest.evilSearchChecks` (`searchHistoryRows`).

@@ -13,7 +13,8 @@ that names one adds to it and recalls from it (`Editor/Api.lean`).
   and the new one appended, so a line typed again is the newest; the
   oldest is dropped past `LineHistory.limit` (Vim's default `'history'`, 200).
   An entry remembers the separator it was typed after (`/` or `?` for a
-  search), and two entries equal in text but not in separator are two.
+  search), or none, as `*` and `#` add theirs (Vim's `nv_ident` adds with
+  `NUL`), and two entries equal in text but not in separator are two.
 - **Recall** (`LineHistory.recallFrom`, the loop of Vim's `getcmdline` over
   `hiscnt` and `lookfor`): a step older or newer from the place the last
   recall left (`Recall.position`; none is the line as typed). With
@@ -31,7 +32,10 @@ that names one adds to it and recalls from it (`Editor/Api.lean`).
 - **The separator** (`HistoryEntry.as`, Vim's rewrite in `getcmdline`): an
   entry typed after the other separator has its unescaped old separators
   turned into the new one, and the new one escaped where it is not
-  already, so `?q/r?e` recalled after `/` is `q\/r/e`.
+  already, so `?q/r?e` recalled after `/` is `q\/r/e`. An entry with no
+  separator has none to turn but has the new one escaped, so `?\/` added
+  by `*` is `\?\/` recalled after `?`; at a prompt with no separator an
+  entry is as added.
 
 Pinned by `ModelTest.historyChecks`.
 -/
@@ -39,11 +43,13 @@ Pinned by `ModelTest.historyChecks`.
 namespace Editor
 
 /-- A line in a history: its text, and the separator it was typed after
-(`/` or `?` for a search; none for a prompt that has none). -/
+(`/` or `?` for a search; none for a prompt that has none, and for a
+line added by `*` or `#`). -/
 structure HistoryEntry where
   /-- The line, as typed. -/
   text : String
-  /-- The separator it was typed after, if the prompt has one. -/
+  /-- The separator it was typed after, if the prompt has one; none for a
+  line `*` or `#` added. -/
   separator : Option Char := none
   deriving DecidableEq, Repr, Inhabited
 
@@ -96,17 +102,18 @@ end LineHistory
 /-- `entry`'s text as it is put in a minibuffer whose prompt's separator is
 `separator` ("The separator", in the module docs). -/
 def HistoryEntry.as (entry : HistoryEntry) (separator : Option Char) : String :=
-  match entry.separator, separator with
-  | some old, some new =>
-    if old == new then entry.text
+  match separator with
+  | some new =>
+    -- An entry with no separator has no old one to turn.
+    if entry.separator == some new then entry.text
     else
       let chars := entry.text.toList
       let escaped (index : Nat) : Bool := index > 0 && chars[index - 1]? == some '\\'
       String.join
         ((chars.zip (List.range chars.length)).map fun (char, index) =>
-          if char == old && !escaped index then new.toString
+          if some char == entry.separator && !escaped index then new.toString
           else if char == new && !escaped index then "\\" ++ char.toString else char.toString)
-  | _, _ => entry.text
+  | none => entry.text
 
 namespace LineHistory
 

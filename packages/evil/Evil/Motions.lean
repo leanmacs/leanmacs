@@ -1015,6 +1015,14 @@ def starWord (cells : Array (Nat × String)) (head : Nat) : Option (Nat × Strin
 def starPattern (word : String) : String :=
   Text.Word.wholePattern word
 
+/-- The line `*` (when `forward`) or `#` adds to the searches' history for
+`pattern`, the pattern it searches for (`starPattern`), as Vim 9.1's
+`nv_ident` adds it: with no separator, Vim's `NUL`, so it is apart from the
+same line typed after `/` or `?`, and for `#` with each `?` escaped, as Vim
+builds the line for `?` (its search finds `pattern` as it is). -/
+def starHistory (pattern : String) (forward : Bool) : HistoryEntry :=
+  { text := if forward then pattern else pattern.replace "?" "\\?" }
+
 /-- The motion called `name` to the next whole-word occurrence of the word
 under the cursor (`starWord`), forward when `forward` and back otherwise,
 `count` times: Vim's `*` and `#`. The search starts from the word's start,
@@ -1022,9 +1030,8 @@ as Vim moves the cursor there first, so `*` passes over the word under the
 cursor and `#` finds the occurrence before it; an operator still takes what
 lies from the cursor. It hands back the pattern (`starPattern`) and the
 direction as the last search, one `smartcase` does not apply to, as Vim's
-`no_scs`, and the pattern to add to the searches' history, typed after `/`
-for `*` and `?` for `#`, as Vim adds it. With no word it fails where it is
-(`noStringUnderCursor`). -/
+`no_scs`, and the line to add to the searches' history (`starHistory`).
+With no word it fails where it is (`noStringUnderCursor`). -/
 def wordSearch (name : String) (forward : Bool) : Vocabulary.Motion :=
   { name
     jumps := true
@@ -1037,9 +1044,7 @@ def wordSearch (name : String) (forward : Bool) : Vocabulary.Motion :=
       let to ←
         searchSteps text search (← searchCaseOf search) (origin.count.getD 1) origin.head start
             (some search)
-      return { to with
-          history :=
-            some { text := search.pattern, separator := some (if forward then '/' else '?') } } }
+      return { to with history := some (starHistory search.pattern forward) } }
 
 /-- To the next occurrence of the word under the cursor, Vim's `*`. -/
 def wordSearchForward : Vocabulary.Motion :=

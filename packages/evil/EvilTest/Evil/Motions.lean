@@ -1795,7 +1795,7 @@ def evilSearchChecks : List Check :=
         "/ and ? share one history of the lines typed, as Vim 9.1's: <ArrowUp> and <ArrowDown> recall with the text before the bar as a prefix, S-<ArrowUp>, <PageUp> and C-p without, a line cancelled with <Escape> is added, and * and # add their pattern, also under an operator"
       run := evilRows searchHistoryRows },
     { name :=
-        "the searches' history holds each line typed once, newest last, with the separator it was typed after, and * and # add their pattern as typed after / and ?, under an operator the entry they add alone; an empty line and n add nothing; a line typed after ? is recalled after / with its separators turned"
+        "the searches' history holds each line typed once, newest last, with the separator it was typed after, and * and # add their pattern with none, as Vim 9.1's nv_ident does, # with its ? escaped, so * then # leave one entry and a line typed after / or ? is another; under an operator the entry they add alone; an empty line and n add nothing; a line typed after ? is recalled after / with its separators turned, and one * or # added with / or ? escaped where it is not already"
       run :=
         let entriesIn (text typed : String) : Option (List (String × Option Char)) :=
           (evilDriver text).map fun driver =>
@@ -1812,7 +1812,26 @@ def evilSearchChecks : List Check :=
             (entriesIn words "#").map (·.map (·.1)) == some ["\\<fab\\>"] &&
             entries "/ f a b RET / f a r RET / f a b RET n / RET" ==
               some [("far", some '/'), ("fab", some '/')] &&
-            entries "w * #" == some [("\\<fab\\>", some '/'), ("\\<fab\\>", some '?')] &&
+            entries "w * #" == some [("\\<fab\\>", none)] &&
+            entries "w * *" == some [("\\<fab\\>", none)] &&
+            entriesIn words "y #" == some [("\\<fab\\>", none)] &&
+            entries "w * / \\ < f a b \\ > RET" ==
+              some [("\\<fab\\>", none), ("\\<fab\\>", some '/')] &&
+            entries "w # ? \\ < f a b \\ > RET" ==
+              some [("\\<fab\\>", none), ("\\<fab\\>", some '?')] &&
+            -- `#` escapes `?` in the line it adds, not in its search;
+            -- recalled after `/` it is as added, `*`'s after `?` has the
+            -- `?` escaped.
+            entriesIn "x ?/ ?/ ?/" "w #" == some [("\\?\\/", none)] &&
+            ((evilDriver "x ?/ ?/ ?/").map fun driver =>
+                evilMinibufferText (evilFed driver "w # / <ArrowUp>")) ==
+              some (some "\\?\\/") &&
+            ((evilDriver "x ?/ ?/ ?/").map fun driver =>
+                evilMinibufferText (evilFed driver "w * ? <ArrowUp>")) ==
+              some (some "\\?\\/") &&
+            ((evilDriver "x ?/ ?/ ?/").map fun driver =>
+                evilMinibufferText (evilFed driver "w * / <ArrowUp>")) ==
+              some (some "?\\/") &&
             ((evilDriver "|x q?e").map fun driver =>
                 evilMinibufferText (evilFed driver "? q ? e RET / <ArrowUp>")) ==
               some (some "q/e") },

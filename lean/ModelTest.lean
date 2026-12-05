@@ -378,11 +378,12 @@ unsupported refusal; and the name rule.
 A prompt's history as plain data (`Editor/History.lean`) is checked pure
 (`historyChecks`), on Table H of the vim-search roadmap's phase 5: an add
 drops an empty line, moves a line typed again to the newest place, keeps a
-line typed after the other separator apart and keeps the newest 200; a
-recall goes older and newer with the prefix or without, stays where
-nothing older matches, puts the typed text back past the newest, takes
-the prefix again after an edit, and turns the separators of a line typed
-after the other one.
+line typed after the other separator, or with none, apart and keeps the
+newest 200; a recall goes older and newer with the prefix or without,
+stays where nothing older matches, puts the typed text back past the
+newest, takes the prefix again after an edit, turns the separators of a
+line typed after the other one, and escapes the prompt's separator in a
+line added with none, as `*` and `#` add theirs.
 
 A window's jump list as plain data (`Editor/JumpList.lean`) is checked
 pure, over line numbers (`jumpListChecks`): a record appends and drops the

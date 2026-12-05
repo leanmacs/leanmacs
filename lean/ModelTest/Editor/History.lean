@@ -64,6 +64,13 @@ def historyChecks : List Check :=
             historyTexts (searchTyped ["fab", ""]) == ["fab"] &&
             historyTexts (searchTyped ["ab", "xy", "ab"]) == ["xy", "ab"] &&
             ((searchTyped ["ab"]).add { text := "ab", separator := some '?' }).entries.size == 2 &&
+            -- `*` and `#` add with no separator, Vim's `NUL`: apart from a
+            -- line typed after `/`, and one again moves to the newest place.
+            ((searchTyped ["ab"]).add { text := "ab" }).entries.size == 2 &&
+            ((searchTyped ["ab", "xy"]).add { text := "ab" } |>.add { text := "xy" } |>.add
+                  { text := "ab" }).entries.toList ==
+              [{ text := "ab", separator := some '/' }, { text := "xy", separator := some '/' },
+                { text := "xy" }, { text := "ab" }] &&
             LineHistory.limit == 200 &&
             historyTexts (searchTyped ((List.range 205).map toString)) ==
               (List.range 200).map fun index => toString (index + 5) },
@@ -106,6 +113,17 @@ def historyChecks : List Check :=
             after "q/r?e" '?' '/' == "q\\/r/e" &&
             after "f\\?b" '?' '/' == "f\\?b" &&
             after "f/b" '?' '/' == "f\\/b" &&
-            after "q/e" '/' '/' == "q/e" }]
+            after "q/e" '/' '/' == "q/e" },
+    { name :=
+        "an entry with no separator, as * and # add it, is recalled with the prompt's separator escaped where it is not already and nothing else turned: \\<fab\\> after / and ? is \\<fab\\>, ?\\/ after / is ?\\/ and after ? is \\?\\/; at a prompt with no separator it is as added"
+      run :=
+        let bare (text : String) (now : Option Char) : String := ({ text } : HistoryEntry).as now
+        pure <|
+          bare "\\<fab\\>" (some '/') == "\\<fab\\>" &&
+            bare "\\<fab\\>" (some '?') == "\\<fab\\>" &&
+            bare "?\\/" (some '/') == "?\\/" &&
+            bare "?\\/" (some '?') == "\\?\\/" &&
+            bare "\\?\\/" (some '?') == "\\?\\/" &&
+            bare "a?b/c" none == "a?b/c" }]
 
 end ModelTest
