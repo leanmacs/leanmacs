@@ -466,7 +466,8 @@ signature. When
 never touched, and the script only says where the default config is. It
 keeps no backups, since any commit's app can be rebuilt, and deletes the
 `Leanmacs.app.backup-*` and `~/.config/leanmacs.backup-*` directories the
-earlier install script left. It opens, registers or runs nothing.
+earlier install script left. It opens or registers nothing, and runs only
+the installed editor's `require-package` mode, below.
 
 Before replacing the app, it builds `acp`'s and `lsp`'s libraries from
 this checkout with your own Cargo (`cargo build --release --locked --lib
@@ -480,9 +481,17 @@ installing the app and the config, it adds the agent packages,
 and the language-session packages, `lsp-api` and `lsp`
 ([language-servers.md](../design/language-servers.md)), to
 `~/.config/leanmacs/lakefile.toml` by this checkout's `packages/` paths,
-in that order, ahead of its `editor-core` require, skipping any already
-required, so an existing config without them gains them and running the
-install again changes nothing. With no lakefile, as in a freshly installed
+in that order, skipping any already required, so an existing config
+without them gains them and running the install again changes nothing.
+Each is placed as `:package-install` places a package: just ahead of the
+first require whose name it itself requires, read from its own
+`lake-manifest.json`, else after the last, `editor-core` last. So `acp`
+goes ahead of `agents-api`, `lsp` ahead of `lsp-api`, and a package
+already requiring `agents-api` stays ahead of them. The script runs the
+installed editor's `require-package` mode for each
+(`lean/Editor/PackageSet/Installer.lean`), so the placement is the
+editor's own code, pinned by `config-test`'s
+`packageSetInstallerChecks`. With no lakefile, as in a freshly installed
 default config, it writes the one the editor would generate
 (`lean/Editor/Config/LakePackage.lean`) with the four added. A
 `lakefile.lean` it never edits, as the package commands never do: it
@@ -520,7 +529,8 @@ and `packages/lsp/lib/liblsp_service.dylib`; both `lake` runs exit 0, with
 the bundle's own `lake`, `clang` and link stubs, as the app's build job
 runs them, and no cargo on the `PATH`; and the probe, which loads both
 libraries, prints `probe: ok`. Run the install a second time: it says the
-config already requires each of the four packages and adds nothing. It
+config already requires each of the four packages and adds nothing. This
+recipe is also the check of the bundle's own run of `require-package`. It
 covers what the gate does not: the app's own `clang` and link stubs
 compiling acp's and lsp's glue, and the script's real builds, placement
 and edit of the config. The gate's `AcpTest.Linked.acpInstalledSetChecks`

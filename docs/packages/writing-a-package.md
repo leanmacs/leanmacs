@@ -1003,15 +1003,17 @@ rev = "nightly-<build id>"
 
 - **Pin the same tag as the core's**, and commit the `lake-manifest.json`
   that `lake update` writes, as for any published package.
-- **In a user's set it is only a name when the user's set requires
-  `agents-api` after your package.** Lake resolves a set's requires last
-  first and takes your package's manifest with it, so the first of the
-  two to be resolved wins, as for the core. With the user's `agents-api`
-  after your package, your package builds against theirs and nothing is
-  cloned. With it before, Lake clones `agents-api` from the tag and the
-  user's `acp` builds against that clone
-  ([installing-packages.md](installing-packages.md), "A package that
-  starts agent sessions", says how a user orders them).
+- **In a user's set it is only a name: your package builds against the
+  user's own `agents-api`, and nothing is cloned.** `:package-install` and
+  `mise run install` place a package ahead of any require of the user's
+  whose name it itself requires, reading what it requires from its
+  committed `lake-manifest.json`. Lake resolves a set's requires last
+  first and takes your package's manifest with it, so the user's
+  `agents-api`, after your package, is resolved first and wins, as the
+  root's core does. This works only if your committed manifest pins
+  `agents-api`, which the bullet above already asks for: with no manifest,
+  your package goes after the user's requires, and the build cannot tell
+  what it shares.
 - **On its own**, `lake build` in your package's directory clones this
   repository at the tag once per require, twice: Lake gives each git
   require its own directory (`.lake/packages/agents-api` and
@@ -1027,8 +1029,10 @@ rev = "nightly-<build id>"
 `agents-api`'s linked test pins both layouts of a user's set
 (`packages/agents-api/AgentsApiTest/Linked/AgentsApi/Real/PublishedSet.lean`):
 a package's git require at a tag resolves to the tag's commit and builds
-against the user's core, and the user's own `agents-api` after the
-package wins.
+against the user's core, the user's own `agents-api` after the package
+wins, and with the agents packages installed first, `:package-install`
+places the package ahead of the user's `agents-api`, so it wins and
+nothing is cloned (`installAheadCheck`).
 
 A command of your package starts a session in one of the calling buffer's
 project's workspaces, with a first prompt, by asking for it with a start

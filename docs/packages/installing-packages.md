@@ -153,9 +153,20 @@ those the running editor was built from, it builds a new editor.
 
 The first form requires a package in a directory on this machine, the
 second a git repository, at `<rev>` if given, and the third a package from
-the Reservoir registry. Each adds a `[[require]]` table after the last
-package's in `lakefile.toml`, ahead of the core's, then reloads. The same by
-hand, before the `editor-core` table:
+the Reservoir registry. Each adds a `[[require]]` table to `lakefile.toml`,
+then reloads. The table goes just ahead of the first require whose name the
+package itself requires, so that your own require of that name wins over
+the package's (Lake resolves your requires last first). What the package
+requires is read from its own `lake-manifest.json`: in its directory for a
+path package, and for a git package from the one revision it is fetched at
+first, into `.lake/package-install` in your config directory, which is
+removed after. A package that requires none of your requires, or has no
+manifest, goes after the last package's. A Reservoir package always goes
+after the last: only Lake knows where Reservoir fetches it from. The core's
+`editor-core` stays last. If a git package cannot be fetched,
+`:package-install` says so and writes nothing. The same by hand, ahead of
+the first table the package shares, or else before the `editor-core`
+table:
 
 ```toml
 [[require]]
@@ -413,8 +424,12 @@ To fix it, run any package command (`:package-remove` of a package and
 the last one, or add it by hand as the message says, and `:reload`.
 
 **A package's require that wins over your own** is refused the same way.
-When a package you install requires a package you also require yourself
-(`agents-api`, say), and the package's table comes after yours, Lake
+`:package-install` and `mise run install` place a package ahead of what it
+shares with you, so this is what remains: a lakefile you edited by hand,
+one an older editor wrote, a Reservoir package, or a package whose
+`:package-update` newly pins a name you require. When a package requires a
+package you also require yourself (`agents-api`, say), and the package's
+table comes after yours, Lake
 resolves the package's require first and takes its copy of the shared
 package: it clones it from the package's source, and your own is never
 built. The build stops after Lake resolves the set, before anything is
@@ -462,9 +477,7 @@ errors in `*package-build*`.
   install` builds acp's and lsp's libraries with your Cargo, there, and
   adds all four to your config (a `lakefile.lean` config gets a note to
   add them by hand), whose `:reload` then needs no Cargo. Run it again
-  after updating the checkout. A package that starts agent sessions needs
-  them in a certain place: see "A package that starts agent sessions"
-  below.
+  after updating the checkout.
 
 ## A package that starts agent sessions
 
@@ -476,36 +489,13 @@ and needs `agents-api` and `acp` in your set:
 - **Add them from a checkout**: `mise run install` adds both, by the
   checkout's paths, and builds acp's library there with your Cargo
   ("What you need installed", above).
-- **Put their tables after the package's, before `editor-core`.** Lake
-  resolves your requires last first, and a package's own pin of
-  `agents-api` wins over yours when your `agents-api` comes before the
-  package: Lake then clones `agents-api` from the package's tag and your
-  `acp` builds against that clone. `:package-install` adds a package
-  after the last require, so if you installed the agents packages first,
-  move the `agents-api` and `acp` tables below the package's by hand, keep
-  `editor-core` last, and `:reload`. The build refuses the set until you
-  do, naming the table to move ("A package's require that wins over your
-  own", under "When a build fails", above):
-
-  ```toml
-  [[require]]
-  name = "dispatching-package"
-  git = "https://example.com/dispatching-package"
-  rev = "v1"
-
-  [[require]]
-  name = "agents-api"
-  path = "/…/leanmacs/packages/agents-api"
-
-  [[require]]
-  name = "acp"
-  path = "/…/leanmacs/packages/acp"
-
-  [[require]]
-  name = "editor-core"
-  path = "/…/lean"
-  ```
-
+- **Either order of installing works, with no table moved.**
+  `:package-install` of the package puts it ahead of your `agents-api`,
+  since the package's manifest pins `agents-api`; and `mise run install`
+  puts the agents packages after a package already in your set that
+  requires `agents-api`. Either way your `agents-api` comes after the
+  package, so the package builds against yours and nothing is cloned
+  ("Installing", above).
 - **Without `acp` the set still builds**, but each session the package
   asks for is refused with `no service agents`: `acp` is what implements
   the service.
