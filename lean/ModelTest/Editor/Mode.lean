@@ -65,6 +65,17 @@ def modeRecordChecks : List Check :=
           (modeLookup listing (roleKeys Role.nextItem) == .bound (invoke "listing-next") &&
             modeLookup listing (roleKeys Role.previousItem) == .bound (invoke "listing-previous") &&
             modeLookup listing (roleKeys Role.quit) == .unbound) },
+    { name :=
+        "a mode's role is bound to what the scheme says a role's key is bound to, and its suffix to what it says a mode's key is bound to"
+      run :=
+        let apart : InputScheme :=
+          { TestScheme.scheme with roleCommand := fun name => { command := name ++ "-role" } }
+        let localLeader := apart.leaders.localLeader
+        pure
+          (modeLookup listing (roleKeys Role.nextItem) apart ==
+              .bound (invoke "listing-next-role") &&
+            modeLookup listing (localLeader ++ keys "x") apart ==
+              .bound (invoke "listing-execute")) },
     { name := "a mode's suffix is bound under the scheme's localleader to the mode's command"
       run :=
         let localLeader := TestScheme.scheme.leaders.localLeader

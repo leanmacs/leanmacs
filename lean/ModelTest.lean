@@ -1517,7 +1517,8 @@ names a scheme's key:
 
 - `modeRecordChecks`: the registered roles (`Editor/Role.lean`), and the
   keymaps a mode makes for a scheme (`Editor/Mode.lean`): its roles at the
-  scheme's keys for them, its suffixes under the localleader, and its
+  scheme's keys for them, bound as the scheme binds a role's key
+  (`InputScheme.roleCommand`), its suffixes under the localleader, and its
   hand-tuned keys for the scheme, by the scheme's name, ahead of both, none
   for another name or a nameless scheme; the problems of a tuned key that
   is not keys or is tuned twice for one scheme; and what `Mode.check`

@@ -85,8 +85,13 @@ here (`packages/input-methods/InputMethods.lean`).
 hand-tuned keys for the scheme (`Mode.tuned`, the tunings that name
 `InputScheme.name`; none for a nameless scheme), then the mode's roles and
 suffixes, each role at the scheme's key for it (`InputScheme.roleKey`) and
-each suffix under the localleader. Every one is bound to what the scheme
-says a mode's key is bound to (`InputScheme.modeCommand`). A role the
+each suffix under the localleader. A role is bound to what the scheme says
+a role's key is bound to (`InputScheme.roleCommand`), and a suffix and a
+tuned key to what it says a mode's key is bound to
+(`InputScheme.modeCommand`): a role's key is one the scheme's own states
+bind too, so the scheme may keep it out of states where it must not
+replace theirs (the Vim scheme's visual states), while a suffix under the
+localleader still holds there. A role the
 scheme's table lacks, an unreadable suffix and an unreadable tuned key bind
 nothing. So a tuned key wins over a role on the same keys. A role or a suffix the mode describes (`roleDescs`,
 `localDescs`, side tables so a mode's literal need not change) carries its
@@ -253,8 +258,8 @@ def tunedFor (mode : Mode) (scheme : InputScheme) : List (List Key × String) :=
 /-- The keymaps of `mode` for `scheme`, in precedence order: the mode's
 hand-tuned keys for the scheme, then the mode's roles, each at the scheme's
 key for it, and its suffixes, each under the localleader of `leaders`, the
-scheme's own by default, each bound to `scheme.modeCommand` of the
-command's name. Each role and suffix carries its description (`roleDescs`,
+scheme's own by default. A role is bound to `scheme.roleCommand` of the
+command's name, a suffix and a tuned key to `scheme.modeCommand`. Each role and suffix carries its description (`roleDescs`,
 `localDescs`), if it has one. -/
 def keymaps (scheme : InputScheme) (mode : Mode) (leaders : Key.Leaders := scheme.leaders) :
     List (Keymap scheme.Binding) :=
@@ -263,7 +268,7 @@ def keymaps (scheme : InputScheme) (mode : Mode) (leaders : Key.Leaders := schem
     (mode.localDescs.find? fun (text, _) => (Key.parse text).toOption == some keys).map (·.2)
   let roles :=
     mode.roles.filterMap fun (role, command) =>
-      (scheme.roleKey role).map fun keys => (keys, scheme.modeCommand command, roleDesc role)
+      (scheme.roleKey role).map fun keys => (keys, scheme.roleCommand command, roleDesc role)
   let suffixes :=
     mode.suffixes.map fun (keys, command) =>
       (leaders.localLeader ++ keys, scheme.modeCommand command, localDesc keys)

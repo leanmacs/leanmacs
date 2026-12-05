@@ -49,7 +49,9 @@ the pending keys the scheme reports. Nothing here knows what a binding is.
   either would make one of them unreachable, and no check of one mode can
   see it.
 - `modeCommandRuns`: as `namedCommandRuns`, for `scheme.modeCommand`, what
-  a key a mode binds (a role, a suffix) is bound to.
+  a key a mode binds (a suffix, a hand-tuned key) is bound to.
+- `roleCommandRuns`: as `namedCommandRuns`, for `scheme.roleCommand`, what
+  a key a mode fills a role on is bound to.
 - `unaskedAnswerYieldsNothing`: an answer to a scheme that asks nothing
   (`InputScheme.answered`), from its initial state and after each strict
   prefix of a complete input, yields nothing and leaves what is pending as
@@ -254,6 +256,20 @@ def modeCommandRuns : Property :=
           subject.scheme.init subject.unbound
       yielded.map (·.command) == some namedCommand && (subject.scheme.pending state).isEmpty }
 
+/-- With the unbound key bound to `scheme.roleCommand` of a name in a keymap
+put before the subject's, that key, typed from the initial state, yields an
+invocation of the command of that name and leaves nothing pending. -/
+def roleCommandRuns : Property :=
+  { name :=
+      "a key bound to what the scheme says a role's key is bound to yields an invocation of the command of that name, and the scheme then reports no pending keys"
+    holds := fun subject =>
+      let bound : Keymap subject.scheme.Binding :=
+        Keymap.ofList [([subject.unbound], subject.scheme.roleCommand namedCommand)]
+      let (state, yielded) :=
+        subject.scheme.step (fun view => bound :: subject.maps view) subject.view
+          subject.scheme.init subject.unbound
+      yielded.map (·.command) == some namedCommand && (subject.scheme.pending state).isEmpty }
+
 /-- Once the scheme is told that the subject's view is the minibuffer's
 (`InputScheme.openMinibuffer`, from the initial state), the key that
 prints, typed for that view, yields an invocation and leaves nothing
@@ -361,9 +377,9 @@ def cursorFacesReported : Property :=
 /-- Every property of the contract. -/
 def properties : List Property :=
   [hasPrefixes, strictPrefixEmitsNothing, strictPrefixIsPending, completeEmits, unboundResets,
-    namedCommandRuns, everyRoleHasKey, leaderAndRolesApart, modeCommandRuns, minibufferTakesText,
-    quietKeyKeepsReport, unaskedAnswerYieldsNothing, invokedKeepsUnknown, continuationsWalk,
-    keyBindingsWalk, cursorFacesReported]
+    namedCommandRuns, everyRoleHasKey, leaderAndRolesApart, modeCommandRuns, roleCommandRuns,
+    minibufferTakesText, quietKeyKeepsReport, unaskedAnswerYieldsNothing, invokedKeepsUnknown,
+    continuationsWalk, keyBindingsWalk, cursorFacesReported]
 
 /-- The names of the properties that do not hold of `subject`; none when the
 scheme keeps the contract. -/

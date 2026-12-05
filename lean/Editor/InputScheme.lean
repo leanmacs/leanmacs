@@ -190,7 +190,13 @@ A scheme also says what a key a mode binds is bound to (`modeCommand`),
 which is `command` unless the scheme treats a mode's keys apart: the Vim
 scheme marks them, so that they do not hold where typing is text. The
 registry binds config's bindings under the leader or the localleader to it
-too, so they do not hold there either. And a scheme says what a key bound
+too, so they do not hold there either. A key a mode fills a role on has a
+binding of its own (`roleCommand`), also `command` by default: a role's
+key is a key the scheme's own states bind too (the Vim scheme's `j` is a
+motion), so a scheme may keep it out of states where it must not replace
+the state's key, as the Vim scheme keeps it out of its visual states,
+where `j` extends a selection. A suffix and a hand-tuned key are bound
+with `modeCommand`, so they still hold there. And a scheme says what a key bound
 to hold only in some of its states is bound to (`stateCommand`, given the
 states' names, `SchemeState`), which is `command` for a scheme with no
 states of its own, so such a binding holds everywhere. A scheme says, too,
@@ -257,7 +263,7 @@ scheme written in the test.
 | Something one scheme remembers between keys | That scheme's `State`; nothing here |
 | A fact about a key that more than one scheme reads | A function of `Key` here, as `Key.printed?` is |
 | A new prefix config's bindings are written under | A field beside `leader` and `localLeader`, a placeholder in `Editor/Key/Notation.lean`, and its keys in `leaders` |
-| A new kind of place a binding may hold in | A field beside `modeCommand` and `stateCommand`, with `command` as its default |
+| A new kind of place a binding may hold in | A field beside `modeCommand`, `roleCommand` and `stateCommand`, with `command` as its default, and a property of the contract, as `roleCommandRuns` is |
 
 Pinned by `ModelTest.schemeChecks`, on the test scheme.
 -/
@@ -336,6 +342,11 @@ structure InputScheme where
   keys apart. Completing a sequence bound to it yields an invocation of
   that command. -/
   modeCommand : String → Binding := command
+  /-- The binding a key a mode fills a role on is bound to, to run the
+  command of this name: `command`, unless the scheme keeps a role's key out
+  of states where it must not replace the state's own key. Completing a
+  sequence bound to it yields an invocation of that command. -/
+  roleCommand : String → Binding := command
   /-- The binding a key bound to run the command of this name only in the
   scheme's states of these names is bound to (`bindKey`'s `states`):
   `command`, which holds everywhere, unless the scheme has states of its

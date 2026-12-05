@@ -145,6 +145,12 @@ def modeMisnaming : InputScheme :=
   { TestScheme.scheme with modeCommand := fun name => { command := name ++ "-not" } }
 
 /-- A scheme written for the test that breaks the contract: the test scheme,
+except that what it says a role's key is bound to runs a command of another
+name. -/
+def roleMisnaming : InputScheme :=
+  { TestScheme.scheme with roleCommand := fun name => { command := name ++ "-not" } }
+
+/-- A scheme written for the test that breaks the contract: the test scheme,
 with the role `previous-item` put on the keys of `next-item` as well. -/
 def crowded : InputScheme :=
   { TestScheme.scheme with
@@ -307,13 +313,14 @@ def schemeContractChecks : List Check :=
             (subject.scheme.pending state).isEmpty &&
             (subject.feedFrom state (keys "C-x C-s")).2 == (subject.feed (keys "C-x C-s")).2) },
     { name :=
-        "the scheme contract reports a scheme that still reports pending keys after the key that completes an input, for a bound sequence, for a key bound to a named command, for a mode's key and for a key typed in the minibuffer's view"
+        "the scheme contract reports a scheme that still reports pending keys after the key that completes an input, for a bound sequence, for a key bound to a named command, for a mode's key, for a role's key and for a key typed in the minibuffer's view"
       run :=
         let subject := subjectOf lingering schemeMaps
         pure
           (failsOnly subject
               [SchemeContract.completeEmits, SchemeContract.namedCommandRuns,
-                SchemeContract.modeCommandRuns, SchemeContract.minibufferTakesText] &&
+                SchemeContract.modeCommandRuns, SchemeContract.roleCommandRuns,
+                SchemeContract.minibufferTakesText] &&
             (subject.feed (keys "C-x C-s")).2.getLast? == some (some (invoke "save"))) },
     { name :=
         "the scheme contract reports a scheme whose binding for a command name runs a command of another name, for that property alone"
@@ -322,6 +329,10 @@ def schemeContractChecks : List Check :=
         "the scheme contract reports a scheme whose binding for a mode's key runs a command of another name, for that property alone"
       run :=
         pure (failsOnly (subjectOf modeMisnaming schemeMaps) [SchemeContract.modeCommandRuns]) },
+    { name :=
+        "the scheme contract reports a scheme whose binding for a role's key runs a command of another name, for that property alone"
+      run :=
+        pure (failsOnly (subjectOf roleMisnaming schemeMaps) [SchemeContract.roleCommandRuns]) },
     { name :=
         "the scheme contract reports a scheme that yields nothing for a key that prints in the minibuffer's view, for that property alone"
       run :=
