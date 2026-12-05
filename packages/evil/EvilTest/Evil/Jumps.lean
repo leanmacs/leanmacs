@@ -89,7 +89,15 @@ def jumpRows : List (String × String × String) :=
     ("/ f o o RET n C-o C-i", searchJumps 2 0, searchJumps 5 2),
     ("? f o o RET C-o", searchJumps 4 0, searchJumps 4 0),
     ("/ f o o RET N ` `", searchJumps 4 0, searchJumps 5 2),
-    ("* ` `", searchJumps 1 2, searchJumps 1 2), ("# ` `", searchJumps 3 2, searchJumps 3 2)]
+    ("* ` `", searchJumps 1 2, searchJumps 1 2), ("# ` `", searchJumps 3 2, searchJumps 3 2),
+    -- With an offset, and a `;` line, one jump (Vim 9.1).
+    ("/ f o o / e RET", searchJumps 2 0, searchJumps 3 4),
+    ("/ f o o / e RET ` `", searchJumps 2 0, searchJumps 2 0),
+    ("/ f o o / + 1 RET", searchJumps 2 0, searchJumps 4 0),
+    ("/ f o o / + 1 RET ` `", searchJumps 2 0, searchJumps 2 0),
+    ("/ f o o / ; / f o o RET", searchJumps 1 0, searchJumps 3 2),
+    ("/ f o o / ; / f o o RET ` `", searchJumps 1 0, searchJumps 1 0),
+    ("/ f o o / ; / f o o RET C-o", searchJumps 1 0, searchJumps 1 0)]
 
 /-- The jump list of the view `view` of `driver`, as the offsets its entries'
 markers are at, and its index; `none` when an entry is no held place. -/
@@ -156,6 +164,12 @@ def evilJumpChecks : List Check :=
         return ((evilDriver (searchJumps 2 0)).map fun driver =>
               evilJumpOffsets (evilFed driver "/ f o o RET")) ==
             some (some ([6], 1)) },
+    { name :=
+        "a search line of two parts joined by ; records one jump, the place it started from, as Vim 9.1's /foo/;/foo from line 1 leaves the jump list [(1,1)] at index 1"
+      run :=
+        return ((evilDriver (searchJumps 1 0)).map fun driver =>
+              evilJumpOffsets (evilFed driver "/ f o o / ; / f o o RET")) ==
+            some (some ([0], 1)) },
     { name :=
         "a split copies the jump list to the new window, and each window then moves through its own"
       run :=

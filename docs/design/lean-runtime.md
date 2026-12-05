@@ -2322,6 +2322,7 @@ text requests. Config sees it through
 | Evil's undo and redo, which place the selection a step hands back | `packages/evil/Evil/Undo.lean` |
 | Evil's search highlight commands: `:nohlsearch` and `:hlsearch` | `packages/evil/Evil/SearchHighlight.lean` |
 | Evil's search case commands: `:ignorecase` and `:smartcase` | `packages/evil/Evil/SearchOptions.lean` |
+| Evil's search line, read: its pattern, offset and the parts `;` joins | `packages/evil/Evil/SearchCommand.lean` |
 | Evil's dot repeat: the repeat command | `packages/evil/Evil/Repeat.lean` |
 | The scroll policy: how a view follows its cursor, the margin, and the anchors a scroll places | `lean/Editor/Scroll.lean` |
 | Evil's scroll commands: by half a view, by a view, and to the cursor's row | `packages/evil/Evil/Scroll.lean` |

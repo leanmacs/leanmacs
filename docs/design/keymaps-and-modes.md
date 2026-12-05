@@ -2895,8 +2895,43 @@ options (`cpoptions` with `c`, `wrapscan`, `magic`, `noignorecase`):
   `rdm:task/session-restore-search-history`. Pinned by
   `ModelTest.historyChecks`, `ModelTest.promptChecks` and
   `EvilTest.evilSearchChecks` (`searchHistoryRows`).
-- **Not built**: search offsets (`/foo/e`), `incsearch`; `:set`; and
-  `:s`, `:g` and `gn`, which in Vim also show hidden matches again.
+- **Offsets and `;`** (`:help search-offset`, `:help //;`;
+  `packages/evil/Evil/SearchCommand.lean`, `Evil/Motions.lean`). After a
+  closing `/` (`?`): `+N`, `-N` or `N` lines from the match, to that
+  line's first column (not its first non-blank), the first and last line
+  at most; `e`, `s` or `b` with an optional `[+-]N` or `N` characters from
+  the match's last character or its start, a bare sign being 1. A step
+  goes over a line break to the next line's start or the line above's last
+  character, rests on an empty line, and stops at the text's ends; steps
+  are characters, not bytes. As Vim's `do_search`, a character offset is
+  first taken from the cursor, so `n` does not stick, and the search starts
+  from outside the text when that runs off it; `e` searches by the
+  matches' ends, so a match under the cursor counts while its end is
+  ahead. `n` and `N` reuse the offset; the empty line keeps the last
+  pattern and offset, `//` the pattern with the offset typed after it,
+  none when none is; a typed pattern, `*` and `#` set none. Anything after
+  the offset but `;` is ignored. `;` and a `/` or `?` run another search
+  from where the last one led, with the count each time and its own
+  `smartcase`; an empty part is the pattern just set; the line is one
+  motion and one jump, and keeps the last part, in the first part's
+  direction. A part that fails (`E486`), or `;` followed by neither
+  separator (`E386: Expected '?' or '/'  after ';'`), leaves the cursor
+  where it was, the last part run kept. The pattern runs to its separator
+  past a backslash's next character and a `[…]` collection, and in a `?`
+  line `\?` is a literal `?`. Under an operator an `e` in any part makes
+  the motion inclusive, a line offset in the last part line-wise, and
+  otherwise it is exclusive, with the column-1 rules; `n` takes the reach
+  of the offset kept. Departure: an `e` offset on an empty match (`/x*/e`)
+  is not pinned. Vim's answer there (`abc` from column 2 lands on column
+  1, from column 1 on column 3; `ab⏎cd` from `(1,1)` on `(2,1)`) follows
+  how its `searchit` skips empty matches by their end; ours takes an empty
+  match's last character to be the one before it. Pinned by
+  `EvilTest.evilSearchCommandChecks`, `EvilTest.evilSearchChecks`
+  (`searchOffsetRows`, `searchOperatorRows`) and `EvilTest.evilJumpChecks`;
+  the search by a match's end and from outside the text by the text port's
+  contract (`TextContract.seekAnswers`).
+- **Not built**: `incsearch`; `:set`; and `:s`, `:g` and `gn`, which in
+  Vim also show hidden matches again.
 
 **The character finds** (`:help f`, `:help t`, `:help ;`):
 

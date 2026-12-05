@@ -3,6 +3,7 @@ import Editor.Text.Word
 import Editor.Vocabulary
 import Evil.Boundaries
 import Evil.Marks
+import Evil.SearchCommand
 
 /-!
 # Evil's motions
@@ -44,8 +45,8 @@ means, and what a motion does when it cannot go the whole way, is Vim's
 | `to-column` | `rowsDown 0 (count - 1)` | The column, in cells, from 1: the line's first with no count, where its content ends past it |
 | `find-forward`, `find-backward`, `till-forward`, `till-backward` | The line's cells (`lineCells`: `slice` from `lineStart` to `lineEnd`), walked from the cursor (`foundIn`) | The `count`th occurrence of the character the argument names. A till stops one cell short, and with the character beside the cursor it does not move |
 | `find-again`, `find-again-reverse` | The last find (`EditorState.lastFind`), and for the second in the other direction | As the find it runs; a till with a count of 1 passes over the character beside the cursor (Vim's `cpo` without `;`) |
-| `search-forward`, `search-backward` | The text port's `search` of the pattern the argument names, or the last search's when it is empty or absent | The `count`th match, each step from the last. Every step must find one |
-| `search-next`, `search-previous` | The same, of the last search (`EditorState.lastSearch`), in its direction and in the other | As above |
+| `search-forward`, `search-backward` | Each part of the search line the argument names (`SearchCommand.parse`): the text port's `search` of its pattern, or the last search's when it is empty or absent, from where the part before led, with its offset (`searchOnce`) | The `count`th match of each part, each step from the last, then the offset. Every step must find one |
+| `search-next`, `search-previous` | The same, of the last search (`EditorState.lastSearch`) with its offset, in its direction and in the other | As above |
 | `word-search-forward`, `word-search-backward` | The same, of the word under the cursor as a whole word (`starWord`, `starPattern`), from the word's start | As above |
 | `matching-bracket` | The first bracket of the line at or after the cursor (`lineCells`), then the text port's `unmatched` walk to its partner, counting only brackets of its escapedness | With a count, Vim's `N%`: the first non-blank of the line `(N * lines + 99) / 100`. A count above 100 fails |
 | `paragraph-forward`, `paragraph-backward` | `findPar` (`Evil/Boundaries.lean`): to the start of the next or previous blank row after a row that is not blank, or on the last line to where its content ends | Repeats. A count past the text stops at its end or start, and does not fail |
@@ -77,7 +78,7 @@ What each says of itself for an operator (`Editor/Vocabulary.lean`,
 | `find-forward`, `till-forward` | inclusive | | With fewer occurrences in the line than the count, and with no argument: where it starts |
 | `find-backward`, `till-backward` | exclusive | | The same |
 | `find-again`, `find-again-reverse` | that of the find it runs: inclusive forward, exclusive back | | As the find it runs, and with no last find |
-| The six searches | exclusive | | With no match (`E486`), a pattern the syntax refuses (its sentence), no last search to repeat (`E35`), and for `*` and `#` no word in the line (`E348`): where it starts, saying why |
+| The six searches | exclusive; for `/`, `?`, `n` and `N` line-wise when the last part has a line offset (`/foo/+1`) and inclusive when any part has an `e` offset (`searchReach`) | | With no match (`E486`), a pattern the syntax refuses (its sentence), no last search to repeat (`E35`), and for `*` and `#` no word in the line (`E348`): where it starts, saying why |
 | `matching-bracket` | inclusive | With a count, the line it goes to, as whole lines | With no bracket on the line at or after the cursor, with no partner, and with a count above 100: where it starts, saying nothing |
 | `paragraph-forward`, `sentence-forward` | exclusive | | On the last line at or past its last cell (`boundaryStuck`, evil's `evil-signal-at-bob-or-eob`): where it starts, saying nothing |
 | `paragraph-backward`, `sentence-backward` | exclusive | | At offset 0: where it starts, saying nothing |
@@ -164,6 +165,19 @@ What each says of itself for an operator (`Editor/Vocabulary.lean`,
   does not change the direction kept, and keeping it shows its matches
   again after `:nohlsearch` (`Evil/SearchHighlight.lean`). A search that wraps says Vim's warning
   (`wrapWarning`), and one that fails says why (`Vocabulary.To.said`).
+- **A search's offset** (`:help search-offset`, Vim 9.1's `do_search`;
+  `searchOnce`): a character offset is first taken from the cursor, so `n`
+  does not stick where the offset led, and the search then starts outside
+  the text if that ran off it; an `e` offset searches by the matches' ends
+  (the port's `byEnd`) and is reckoned from the match's last character; a
+  step (`offsetStep`, Vim's `incl` and `decl`) never rests on the line
+  break of a row with content, rests on an empty row and stops at the
+  text's ends; a line offset goes to that line's start, the first and last
+  line at most. `n` and `N` reuse the offset kept, and an operator takes a
+  search by it (`searchReach`). A line of several parts joined by `;`
+  (`:help //;`) runs each from where the one before led, with the count
+  each time, as one motion and one jump; it keeps the last part run, in the
+  first part's direction.
 - **A search folds case as the settings say when it runs**
   (`searchCaseOf`, the core's `Editor/State.lean`, "The search's case"):
   `ignorecase` and `smartcase` (`Evil/SearchOptions.lean`), and `\c` or
@@ -745,56 +759,196 @@ Vim's E348, the core's (`Text.Word.noneUnderCursor`). -/
 def noStringUnderCursor : String :=
   Text.Word.noneUnderCursor
 
-/-- Where `search` leads in `text` from `start`, `count` times, each step from
-where the last one led: the start of each match the text port answers
-(`TextId.search`), folding case as `case` says. Every step must find a match: one that finds none, or a
-pattern the syntax refuses, fails where the motion was, `head`, saying why
-(`patternNotFound`, or the syntax's sentence). A step that wraps still
-counts, and the warning is said (`wrapWarning`). It hands `kept` back, to
-be kept as the last search, also when it fails, as Vim keeps the
-pattern. -/
-def searchSteps (text : TextId) (search : Search) (case : SearchCase) (count : Nat)
-    (head start : Nat) (kept : Option Search) : TextM Vocabulary.To := do
-  let mut reached := start
-  let mut wrapped := false
+/-- One step of a character offset (`:help search-offset`) from `place` in
+`text`, forward when `forward`: Vim's `incl` and `decl`. Forward it goes to
+the next character, and from a row's last character, or from an empty row,
+to the next row's start, never resting on the line break of a row that has
+content; back, to the character before, and from a row's start to the row
+above's last character, or its start when it is empty. `none` where the
+text ends that way: past its last character, or at its start. -/
+def offsetStep (text : TextId) (forward : Bool) (place : Nat) : TextM (Option Nat) := do
+  if forward then
+    let lineEnd ← text.motion .lineEnd place
+    let textEnd ← text.motion .textEnd place
+    let next ←
+      if place == lineEnd then
+        pure place
+      else
+        text.motion .nextCell place
+    if next == lineEnd then
+      return if next < textEnd then some (next + 1) else none
+    return some next
+  else
+    if place > (← text.motion .lineStart place) then
+      return some (← text.motion .previousCell place)
+    if place == 0 then
+      return none
+    if (← text.motion .lineStart (place - 1)) == place - 1 then
+      return some (place - 1)
+    return some (← text.motion .previousCell (place - 1))
+
+/-- Where `count` steps of `offsetStep` lead from `place`, forward when
+`forward`, and whether they ran off the text's end that way before all were
+taken, where they stop. -/
+def offsetSteps (text : TextId) (forward : Bool) (count : Nat) (place : Nat) : TextM (Nat × Bool) :=
+  do
+  let mut here := place
   for _ in [0:count] do
-    match ← text.search search.pattern search.forward reached case with
-    | .found found _ wraps =>
-      reached := found
+    match ← offsetStep text forward here with
+    | some next =>
+      here := next
+    | none =>
+      return (here, true)
+  return (here, false)
+
+/-- The last character of the match from `start` to `stop` in `text`, which
+an `e` offset is reckoned from: the character before `stop`, the line feed
+before it when it ends at a row's start, and the match itself at the text's
+start (an empty match there). -/
+def lastCharacter (text : TextId) (stop : Nat) : TextM Nat := do
+  if stop == 0 then
+    return 0
+  if (← text.motion .lineStart stop) == stop then
+    return stop - 1
+  text.motion .previousCell stop
+
+/-- Where one search, `search` with its offset, leads in `text` from `head`,
+`count` times, folding case as `case` says (`:help search-offset`, Vim
+9.1's `do_search`), and whether it wrapped; or why it failed
+(`patternNotFound`, or the syntax's sentence).
+
+1. A character offset is first taken back from `head` (forward for a
+   negative one), a step at a time (`offsetStep`), so `n` does not stick
+   on the place the offset led to. Run off the text, the search starts
+   outside it (the port's offset `none`), and it has wrapped when it ran
+   off the end it then searches toward.
+2. Each of the `count` searches goes on from the last one's match: from its
+   last character for an `e` offset, by the matches' ends
+   (`TextId.search`'s `byEnd`), and from its start otherwise.
+3. The offset is applied to the last match: a line offset to the start of
+   that many rows down or up, the first and the last row at most; a
+   character offset that many `offsetStep`s from the match's start, or
+   from its last character for `e`, stopping where the text ends. -/
+def searchOnce (text : TextId) (search : Search) (case : SearchCase) (count : Nat) (head : Nat) :
+    TextM (Except String (Nat × Bool)) := do
+  let offset := search.offset
+  let byEnd := offset.kind == .last
+  let mut searchFrom : Option Nat := some head
+  let mut wrapped := false
+  if offset.kind != .line && offset.count != 0 then
+    let back := offset.count > 0
+    let (start, ranOff) ← offsetSteps text (!back) offset.count.natAbs head
+    searchFrom := if ranOff then none else some start
+    -- Off the start, a search back goes round; off the end, one forward.
+    wrapped := ranOff && back != search.forward
+  let mut reached := head
+  for _ in [0:count] do
+    match ← text.search search.pattern search.forward searchFrom case (byEnd := byEnd) with
+    | .found start stop wraps =>
+      reached ←
+        if byEnd then
+          lastCharacter text stop
+        else
+          pure start
+      searchFrom := some reached
       wrapped := wrapped || wraps
     | .notFound =>
-      return { head, failed := true, said := some (patternNotFound search.pattern), search := kept }
+      return .error (patternNotFound search.pattern)
     | .invalid reason =>
-      return { head, failed := true, said := some reason, search := kept }
-  return {
-      head := reached, said := if wrapped then some (wrapWarning search.forward) else none
-      search := kept }
+      return .error reason
+  match offset.kind with
+  | .line =>
+    let rows :=
+      if offset.count ≥ 0 then Motion.rowsDown offset.count.toNat 0
+      else Motion.rowsUp offset.count.natAbs 0
+    reached ← text.motion rows reached
+  | _ =>
+    if offset.count != 0 then
+      reached := (← offsetSteps text (offset.count > 0) offset.count.natAbs reached).1
+  return .ok (reached, wrapped)
 
-/-- The motion called `name` to the next match of the pattern its argument
-names, forward when `forward` and back otherwise, `count` times: Vim's `/`
-and `?`. An empty pattern, and none, is the last search's pattern, in this
-motion's direction (Vim's `:help last-pattern`), `smartcase` applying to it
-as it did to the last; with no last search it fails where it is
-(`noPreviousPattern`). It hands back the search it made, pattern and
-direction, to be kept as the last search. -/
+/-- Where `search` leads in `text` from `start`, `count` times
+(`searchOnce`): a match that wraps still counts, and the warning is said
+(`wrapWarning`); one that finds none, or a pattern the syntax refuses,
+fails where the motion was, `head`, saying why. It hands `kept` back, to be
+kept as the last search, also when it fails, as Vim keeps the pattern. -/
+def searchSteps (text : TextId) (search : Search) (case : SearchCase) (count : Nat)
+    (head start : Nat) (kept : Option Search) : TextM Vocabulary.To := do
+  match ← searchOnce text search case count start with
+  | .error reason =>
+    return { head, failed := true, said := some reason, search := kept }
+  | .ok (reached, wrapped) =>
+    return {
+        head := reached, said := if wrapped then some (wrapWarning search.forward) else none
+        search := kept }
+
+/-- How an operator takes a search with `offset` as the last of its parts,
+after parts of which `anyEnd` says whether one had an `e` offset: the whole
+lines for a line offset, through the cell it leads to for an `e` offset
+anywhere in it, and up to that cell otherwise (`:help search-offset`). -/
+def searchReach (offset : SearchOffset) (anyEnd : Bool) : Vocabulary.Reach :=
+  if offset.kind == .line then .lines else if anyEnd then .inclusive else .exclusive
+
+/-- Where the search line typed after `/` (`forward`) or `?` leads from
+`origin`, and how an operator takes it: each part of the line
+(`SearchCommand.parse`) from where the one before led, with the count each
+time. An empty pattern is the last search's (`:help last-pattern`), with
+its `smartcase` as it was, an empty part keeps its offset too, and with no
+last search the motion fails (`noPreviousPattern`). A part that fails, and
+an `E386`, fail the motion where it started, saying why. It hands back the
+last part run, in the direction of the first (as Vim's `n` keeps it), to be
+kept as the last search, also when a later part fails. -/
+def searchLineTaken (text : TextId) (origin : Vocabulary.From) (forward : Bool) :
+    EditorM (Vocabulary.To × Vocabulary.Reach) := do
+  let line := SearchCommand.parse (origin.argument.getD "") (if forward then '/' else '?')
+  let count := origin.count.getD 1
+  let mut last? := (← editorState).lastSearch
+  let mut kept : Option Search := none
+  let mut head := origin.head
+  let mut warning : Option String := none
+  let mut anyEnd := false
+  let mut reach : Vocabulary.Reach := .exclusive
+  let failed (said : String) (kept : Option Search) : Vocabulary.To :=
+    { head := origin.head, failed := true, said := some said, search := kept }
+  for part in line.parts do
+    let some pattern :=
+      part.pattern <|> last?.map (·.pattern) | return (failed noPreviousPattern kept, reach)
+    let search : Search :=
+      { pattern, forward := part.forward
+        smartCase := if part.pattern.isSome then true else (last?.map (·.smartCase)).getD true
+        offset := part.offset.getD ((last?.map (·.offset)).getD {}) }
+    let made := { search with forward }
+    anyEnd := anyEnd || search.offset.kind == .last
+    reach := searchReach search.offset anyEnd
+    match ← searchOnce text search (← searchCaseOf search) count head with
+    | .error reason =>
+      return (failed reason (some made), reach)
+    | .ok (reached, wrapped) =>
+      head := reached
+      if wrapped then
+        warning := some (wrapWarning search.forward)
+      last? := some made
+      kept := some made
+  if let some reason := line.error then
+    return (failed reason kept, reach)
+  return ({ head, said := warning, search := kept }, reach)
+
+/-- A motion's `taken` from `to` and `reach`, as `Vocabulary.Motion.taken`
+makes it. -/
+def takenOf (to : Vocabulary.To) (reach : Vocabulary.Reach) : Vocabulary.Taken :=
+  { head := to.head, reach, failed := to.failed, said := to.said, find := to.find
+    search := to.search, history := to.history }
+
+/-- The motion called `name` along the search line its argument holds,
+typed after `/` when `forward` and `?` otherwise, `count` times each part
+(`searchLineTaken`): Vim's `/` and `?`, with their offsets and `;`. An
+operator takes it by its offsets (`searchReach`). -/
 def searchMotion (name : String) (forward : Bool) : Vocabulary.Motion :=
   { name
     jumps := true
-    target := fun text origin => do
-      let typed? :=
-        match origin.argument with
-        | some typed => if typed.isEmpty then none else some typed
-        | none => none
-      let last? := (← editorState).lastSearch
-      let search? : Option Search :=
-        match typed?, last? with
-        | some pattern, _ => some { pattern, forward }
-        | none, some last => some { last with forward }
-        | none, none => none
-      let some search :=
-        search? | return { head := origin.head, failed := true, said := some noPreviousPattern }
-      searchSteps text search (← searchCaseOf search) (origin.count.getD 1) origin.head origin.head
-          (some search) }
+    target := fun text origin => (·.1) <$> searchLineTaken text origin forward
+    taken := fun _ text origin =>
+      (fun (to, reach) => takenOf to reach) <$> searchLineTaken text origin forward }
 
 /-- To the next match forward, Vim's `/`. -/
 def searchForward : Vocabulary.Motion :=
@@ -804,21 +958,32 @@ def searchForward : Vocabulary.Motion :=
 def searchBackward : Vocabulary.Motion :=
   searchMotion "search-backward" false
 
+/-- Where the last search leads from `origin` again, in its direction, or in
+the other when `reverse`, `count` times, with its offset (`searchOnce`), and
+how an operator takes it (`searchReach`). It hands back the last search as
+it was, so `N` does not change the direction kept. With no last search it
+fails where it is (`noPreviousPattern`). -/
+def searchAgainTaken (text : TextId) (origin : Vocabulary.From) (reverse : Bool) :
+    EditorM (Vocabulary.To × Vocabulary.Reach) := do
+  let some last := (← editorState).lastSearch
+    | return ({ head := origin.head, failed := true, said := some noPreviousPattern }, .exclusive)
+  let search := { last with forward := last.forward != reverse }
+  let reach := searchReach last.offset (last.offset.kind == .last)
+  let to ←
+    searchSteps text search (← searchCaseOf search) (origin.count.getD 1) origin.head origin.head
+        (some last)
+  return (to, reach)
+
 /-- The motion called `name` that repeats the last search, in its direction,
-or in the other when `reverse`: Vim's `n` and `N`. It hands back the last
-search as it was, so `N` does not change the direction kept, and keeping it
-shows its matches again, as any Vim search does. With no last search it fails
-where it is (`noPreviousPattern`). -/
+or in the other when `reverse`: Vim's `n` and `N` (`searchAgainTaken`).
+Keeping the search it hands back shows its matches again, as any Vim search
+does. -/
 def searchAgain (name : String) (reverse : Bool) : Vocabulary.Motion :=
   { name
     jumps := true
-    target := fun text origin => do
-      let some last :=
-        (←
-            editorState).lastSearch | return { head := origin.head, failed := true, said := some noPreviousPattern }
-      let search := { last with forward := last.forward != reverse }
-      searchSteps text search (← searchCaseOf search) (origin.count.getD 1) origin.head origin.head
-          (some last) }
+    target := fun text origin => (·.1) <$> searchAgainTaken text origin reverse
+    taken := fun _ text origin =>
+      (fun (to, reach) => takenOf to reach) <$> searchAgainTaken text origin reverse }
 
 /-- Repeats the last search, Vim's `n`. -/
 def searchNext : Vocabulary.Motion :=

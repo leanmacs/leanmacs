@@ -638,7 +638,9 @@ yank-pop after a yank.
 
 The last search (`Search`, `EditorState.Remembered.lastSearch`, read by
 `EditorState.lastSearch`) is what `n` and `N` repeat and what an empty
-pattern reuses: the pattern as it was typed, and whether it went forward.
+pattern reuses: the pattern as it was typed, whether it went forward, and
+its offset (`SearchOffset`, Vim's `:help search-offset`), which `n` and
+`N` reuse and which an empty line keeps.
 It is kept for the whole editor, as Vim keeps it, and set and kept as the
 last find is (below): `setLastSearch` sets it, a motion hands it back as
 data (`Vocabulary.To.search`), the command that ran the motion keeps it,
@@ -2619,6 +2621,31 @@ chose for it draws them (`Completion.Keys.category`, the `key` source's). -/
 def KeyHintList.category : String :=
   "key"
 
+/-- What a search's offset is reckoned from (`:help search-offset`):
+nothing, the match's line, its start or its last character. Plain data:
+how a search applies it is its caller's rule (evil's
+`Evil/Motions.lean`). -/
+inductive SearchOffset.Kind where
+  /-- No offset: the match's start, as `/foo` and `/foo/` land. -/
+  | none
+  /-- Lines down (up when the count is negative) from the match's line, to
+  that line's start: `/foo/+1`. -/
+  | line
+  /-- Characters on from the match's start: `/foo/s+1`, `/foo/b-1`. -/
+  | start
+  /-- Characters on from the match's last character: `/foo/e+1`. -/
+  | last
+  deriving DecidableEq, Repr, Inhabited
+
+/-- A search's offset (`:help search-offset`): what it is reckoned from and
+how far, a negative count back or up. The default is none. -/
+structure SearchOffset where
+  /-- What the offset is reckoned from. -/
+  kind : SearchOffset.Kind := .none
+  /-- How many characters or lines on, back or up when negative. -/
+  count : Int := 0
+  deriving DecidableEq, Repr, Inhabited
+
 /-- A search, as `n` and `N` repeat it ("The last search", in the module
 docs). -/
 structure Search where
@@ -2629,6 +2656,9 @@ structure Search where
   /-- Whether `smartcase` applies to it: false for a search `*` or `#`
   made, as Vim's `no_scs` ("The search's case", in the module docs). -/
   smartCase : Bool := true
+  /-- Its offset, which `n` and `N` reuse: none for `*` and `#` and for a
+  pattern typed with none. -/
+  offset : SearchOffset := {}
   deriving DecidableEq, Repr
 
 /-- A character find, as `;` and `,` repeat it ("The last find", in the

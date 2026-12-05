@@ -1428,6 +1428,7 @@ cursor, not from the word's start, which is where its search begins. The
 two rules for an exclusive motion that ends in column 1 apply. The case and
 shift operators' rows are derived from `y`'s (`derivedFromYank`). -/
 def searchOperatorRows : List OperatorRow :=
+  let offsetText := "|xx foo bar foo\n  foo baz\nend foo"
   let hand : List OperatorRow :=
     [.rests "|foo x foo y foo" "* 0 d n" "|foo y foo" (charwise "foo x "),
       .rests "|foo x foo y foo" "* * d N" "foo x |foo" (charwise "foo y "),
@@ -1457,7 +1458,39 @@ def searchOperatorRows : List OperatorRow :=
       -- `=` re-indents the rows from the cursor to where the search leads, in
       -- a text with indent levels.
       .indents "[\n|1,\n      2,\n 3\n]" "= / 3 RET" "[\n  |1,\n  2,\n  3\n]",
-      .indents "[\n1,\n      2,\n |3\n]" "= ? 1 RET" "[\n  |1,\n  2,\n  3\n]"]
+      .indents "[\n1,\n      2,\n |3\n]" "= ? 1 RET" "[\n  |1,\n  2,\n  3\n]",
+      -- An offset decides the reach (Vim 9.1): `e` inclusive, in any part of
+      -- a `;` line; a line offset, of the last part, whole lines; otherwise
+      -- exclusive; `n` by the offset kept.
+      .rests offsetText "d / f o o RET" "|foo bar foo\n  foo baz\nend foo" (charwise "xx "),
+      .rests offsetText "d / f o o / e RET" "| bar foo\n  foo baz\nend foo" (charwise "xx foo"),
+      .rests offsetText "d / f o o / e - 1 RET" "|o bar foo\n  foo baz\nend foo" (charwise "xx fo"),
+      .rests offsetText "d / f o o / e + 1 RET" "|bar foo\n  foo baz\nend foo" (charwise "xx foo "),
+      .rests offsetText "d / f o o / s + 1 RET" "|oo bar foo\n  foo baz\nend foo" (charwise "xx f"),
+      .rests offsetText "d / f o o / s - 1 RET" "| foo bar foo\n  foo baz\nend foo" (charwise "xx"),
+      .rests offsetText "d / f o o / + 0 RET" "  |foo baz\nend foo" (linewise "xx foo bar foo\n"),
+      .rests offsetText "d / f o o / + 1 RET" "|end foo" (linewise "xx foo bar foo\n  foo baz\n"),
+      .rests "xx f|oo bar foo\n  foo baz\nend foo" "d / b a z / - 1 RET" "  |foo baz\nend foo"
+        (linewise "xx foo bar foo\n"),
+      .rests offsetText "d / f o o / e ; / b a r RET" "|ar foo\n  foo baz\nend foo"
+        (charwise "xx foo b"),
+      .rests offsetText "d / f o o / + 1 ; / b a z RET" "|baz\nend foo"
+        (charwise "xx foo bar foo\n  foo "),
+      .rests offsetText "d / f o o / ; / b a z / + 0 RET" "|end foo"
+        (linewise "xx foo bar foo\n  foo baz\n"),
+      .rests offsetText "/ f o o / e RET 0 d n" "| bar foo\n  foo baz\nend foo" (charwise "xx foo"),
+      .rests offsetText "/ f o o / + 1 RET g g d n" "|end foo"
+        (linewise "xx foo bar foo\n  foo baz\n"),
+      .rests "xx foo bar foo\n  foo baz\nend fo|o" "d ? f o o ? e RET" "xx foo bar foo\n  f|o"
+        (charwise "o baz\nend foo"),
+      .rests "xx foo bar foo\n  foo baz\n|end foo" "d ? f o o ? e RET" "xx foo bar foo\n  fo|nd foo"
+        (charwise "o baz\ne"),
+      .rests "|ab\nfoo" "d / f o o / e RET" "|" (linewise "ab\nfoo\n"),
+      .rests "|ab\ncd" "d / c / s RET" "|cd" (linewise "ab\n"),
+      .rests offsetText "y / f o o / e RET" offsetText (charwise "xx foo"),
+      .rests offsetText "v / f o o / e RET d" "| bar foo\n  foo baz\nend foo" (charwise "xx foo"),
+      .rests "xx |foo bar foo\n  foo baz\nend foo" "v / f o o / + 1 RET d" "xx | foo baz\nend foo"
+        (charwise "foo bar foo\n ")]
   hand ++ derivedFromYank hand
 
 /-- The pairs of an operator's key and a motion's key that asks that the
@@ -1475,6 +1508,155 @@ def searchOperatorPairs : List (String × String) :=
     | some (operator, motion :: _) =>
       if asking.contains motion then some (operator, motion) else none
     | _ => none
+
+/-- `lines` joined with line feeds, with a bar at Vim's `(line, col)`: the
+line from 1 and the column a byte from 1. -/
+def vimAt (lines : List String) (line col : Nat) : String :=
+  "\n".intercalate <|
+    (lines.zip (List.range lines.length)).map fun (text, index) =>
+      if index + 1 == line then
+        let bytes := text.toUTF8
+        String.fromUTF8! (bytes.extract 0 (col - 1)) ++ "|" ++
+          String.fromUTF8! (bytes.extract (col - 1) bytes.size)
+      else text
+
+/-- The rows of Table O of the vim-search roadmap's phase 5, as moves: `/`
+and `?` with an offset (`:help search-offset`), `n` and `N` reusing it, the
+empty pattern, counts and `;` (`:help //;`), the separators, and steps
+across lines and over characters of several bytes, each written from Vim
+9.1's answer. `L` is the three lines `xx foo bar foo`, `  foo baz`, `end
+foo`, and a row starts at its first character unless it says. -/
+def searchOffsetRows : List SearchRow :=
+  let forward (line : String) (count : Nat := 0) := ("search-forward", line, count)
+  let backward (line : String) (count : Nat := 0) := ("search-backward", line, count)
+  let lText := ["xx foo bar foo", "  foo baz", "end foo"]
+  let l (line col : Nat) := vimAt lText line col
+  let bottom := Evil.wrapWarning true
+  let top := Evil.wrapWarning false
+  let moves (before : String) (line : String) (after : String) (keys : String := "")
+    (echo : String := "") : SearchRow := { before, searches := [forward line], keys, after, echo }
+  [ -- A character offset from the match's last character or its start; a
+    -- bare sign is 1, and a number after `e` or `s` is `+N`.
+    moves (l 1 1) "foo/e" (l 1 6), moves (l 1 1) "foo/e+1" (l 1 7), moves (l 1 1) "foo/e-1" (l 1 5),
+    moves (l 1 1) "foo/e2" (l 1 8), moves (l 1 1) "foo/e+" (l 1 7), moves (l 1 1) "foo/e-" (l 1 5),
+    moves (l 1 1) "foo/s" (l 1 4), moves (l 1 1) "foo/s+1" (l 1 5), moves (l 1 1) "foo/s-1" (l 1 3),
+    moves (l 1 1) "foo/b+2" (l 1 6), moves (l 1 1) "foo/b-" (l 1 3), moves (l 1 1) "foo/s2" (l 1 6),
+    -- A line offset: the line's first column, clamped to the first and the
+    -- last line.
+    moves (l 1 1) "foo/+1" (l 2 1), moves (l 1 1) "foo/1" (l 2 1), moves (l 1 1) "foo/+" (l 2 1),
+    moves (l 2 1) "foo/-" (l 1 1), moves (l 2 1) "foo/-1" (l 1 1), moves (l 1 1) "foo/+0" (l 1 1),
+    moves (l 1 1) "baz/+0" (l 2 1), moves (l 1 1) "foo/+9" (l 3 1), moves (l 2 1) "foo/-9" (l 1 1),
+    -- No offset after a closing `/`; junk after the offset is ignored.
+    moves (l 1 1) "foo/" (l 1 4), moves (l 1 1) "foo/x" (l 1 4), moves (l 1 1) "foo/ex" (l 1 6),
+    moves (l 1 1) "foo/e+1x" (l 1 7),
+    -- A step past a line's last character goes to the next line's start,
+    -- rests on an empty line, and stops at the text's last character; back
+    -- over a line's start to the line above's last character, and stops at
+    -- the text's start, where the search, run off its end, wrapped.
+    moves (vimAt ["foo", "bar"] 1 3) "foo/e+1" (vimAt ["foo", "bar"] 2 1),
+    moves (vimAt ["xbar", "zz"] 1 1) "bar/e+1" (vimAt ["xbar", "zz"] 2 1),
+    moves (vimAt ["xbar", "zz"] 1 1) "bar/e+2" (vimAt ["xbar", "zz"] 2 2),
+    moves (vimAt ["xbar", "zz"] 1 1) "bar/e+5" (vimAt ["xbar", "zz"] 2 2),
+    moves (vimAt ["ab", "", "c"] 1 1) "b/e+1" (vimAt ["ab", "", "c"] 2 1),
+    moves (vimAt ["ab", "xc"] 1 1) "x/s-1" (vimAt ["ab", "xc"] 1 2),
+    moves (vimAt ["ab", "xc"] 1 2) "x/s-3" (vimAt ["ab", "xc"] 1 1) (echo := bottom),
+    -- Steps are characters, not bytes.
+    moves (vimAt ["xaé aé"] 1 1) "a/s+1" (vimAt ["xaé aé"] 1 3),
+    moves (vimAt ["xaé aé"] 1 1) "a/e+1" (vimAt ["xaé aé"] 1 7) (keys := "n"),
+    -- The end of a match across lines, and of one that ends on the line
+    -- feed, which rests on the line's last character.
+    moves (vimAt ["ab", "cd"] 1 1) "b\\nc/e" (vimAt ["ab", "cd"] 2 1),
+    moves (vimAt ["ab", "cd", "ab", "cd"] 1 1) "b\\nc/e" (vimAt ["ab", "cd", "ab", "cd"] 4 1)
+      (keys := "n"),
+    moves (vimAt ["ab", "cd"] 1 1) "b\\n/e" (vimAt ["ab", "cd"] 1 2),
+    moves (vimAt ["ab", "cd"] 1 1) "\\n/e" (vimAt ["ab", "cd"] 1 2),
+    -- Backward, the match whose end is before the cursor.
+    { before := l 3 7, searches := [backward "foo?e"], after := l 2 5 },
+    { before := l 3 7, searches := [backward "foo?+1"], after := l 3 1 },
+    { before := l 3 7, searches := [backward "foo?b-1"], after := l 3 4 },
+    -- `n` and `N` reuse the offset, the character offset taken from the
+    -- cursor first.
+    moves (l 1 1) "foo/e" (l 1 14) (keys := "n"), moves (l 1 1) "foo/e" (l 2 5) (keys := "n n"),
+    moves (l 1 1) "foo/e" (l 3 7) (keys := "N") (echo := top),
+    moves (l 1 1) "foo/e" (l 1 6) (keys := "n N"), moves (l 1 1) "foo/e-1" (l 1 13) (keys := "n"),
+    moves (l 1 1) "foo/e+1" (l 2 1) (keys := "n"), moves (l 1 1) "foo/s+1" (l 1 13) (keys := "n"),
+    moves (l 1 1) "foo/s-1" (l 1 11) (keys := "n"), moves (l 1 1) "foo/s+2" (l 2 5) (keys := "n n"),
+    moves (l 1 1) "foo/+1" (l 3 1) (keys := "n"), moves (l 2 1) "foo/-1" (l 1 1) (keys := "n"),
+    { before := l 3 7, searches := [backward "foo?e"], keys := "n", after := l 1 14 },
+    { before := l 1 1, searches := [backward "foo?e"], keys := "N", after := l 1 6,
+      echo := bottom },
+    moves (l 3 1) "foo/e+1" (l 2 6) (keys := "N"),
+    moves (vimAt ["aaaaaa"] 1 1) "aa/e" (vimAt ["aaaaaa"] 1 4) (keys := "n"),
+    moves (vimAt ["aaaaaa"] 1 1) "aa/e" (vimAt ["aaaaaa"] 1 6) (keys := "n n"),
+    moves (vimAt ["aaaaaa"] 1 1) "aa" (vimAt ["aaaaaa"] 1 5) (keys := "n"),
+    -- With `e` a match under the cursor counts, its end being after it; a
+    -- subtraction that runs off the text's start searches from outside it,
+    -- taking the text's first match, and one off its end, backward, the
+    -- last.
+    moves (vimAt ["foo bar foo"] 1 1) "foo/e" (vimAt ["foo bar foo"] 1 3),
+    moves (vimAt ["foo bar foo"] 1 1) "foo/s+1" (vimAt ["foo bar foo"] 1 2),
+    moves (vimAt ["foo bar foo"] 1 1) "foo/s" (vimAt ["foo bar foo"] 1 9),
+    moves (vimAt ["foo bar foo"] 1 1) "foo/e-1" (vimAt ["foo bar foo"] 1 2),
+    moves (vimAt ["foo bar foo"] 1 2) "foo/e+1" (vimAt ["foo bar foo"] 1 4),
+    moves (vimAt ["xfoo bar foo"] 1 2) "foo/s+1" (vimAt ["xfoo bar foo"] 1 3),
+    moves (vimAt ["xfoo bar foo"] 1 3) "foo/s+1" (vimAt ["xfoo bar foo"] 1 11),
+    moves (vimAt ["xfoo bar foo"] 1 1) "foo/b-1" (vimAt ["xfoo bar foo"] 1 9),
+    { before := vimAt ["foo bar foo"] 1 11, searches := [backward "foo?s-1"],
+      after := vimAt ["foo bar foo"] 1 8 },
+    { before := vimAt ["foo bar foo x"] 1 13, searches := [backward "foo?e+1"],
+      after := vimAt ["foo bar foo x"] 1 12 },
+    moves (vimAt ["foo bar foo"] 1 1) "foo/e+1" (vimAt ["foo bar foo"] 1 11) (keys := "n"),
+    moves (vimAt ["foo bar foo", "z"] 1 1) "foo/e+1" (vimAt ["foo bar foo", "z"] 1 4) (keys :=
+      "n n") (echo := bottom),
+    -- The empty line is the last pattern and its offset; `//` the last
+    -- pattern with the offset typed, none when none is; a typed pattern and
+    -- `*` set none.
+    { before := l 1 1, searches := [forward "foo/e", forward ""], after := l 1 14 },
+    { before := l 1 1, searches := [forward "foo/e", forward "/"], after := l 1 12 },
+    { before := l 1 1, searches := [forward "foo/e", forward "/s"], after := l 1 12 },
+    { before := l 3 7, searches := [forward "foo/e", backward ""], after := l 3 7, echo := top },
+    { before := l 1 1, searches := [forward "foo/e", forward "bar"], keys := "n", after := l 1 8,
+      echo := bottom },
+    moves (vimAt ["foo bar foo bar foo"] 1 1) "foo/e" (vimAt ["foo bar foo bar foo"] 1 5) (keys :=
+      "w * n") (echo := bottom),
+    -- A count, to each part.
+    { before := l 1 1, searches := [forward "foo/e" 2], after := l 1 14 },
+    { before := l 1 1, searches := [forward "foo/+1" 2], after := l 2 1 },
+    moves (l 1 1) "foo/e" (l 2 5) (keys := "2 n"),
+    { before := l 1 1, searches := [forward "foo/;/foo" 2], after := l 3 5 },
+    -- `;` runs another search from where the one before led; `n` repeats
+    -- the last part, with its offset, and an empty part is the pattern just
+    -- set.
+    moves (l 1 1) "foo/;/bar" (l 1 8), moves (l 1 1) "bar/;?xx" (l 1 1),
+    moves (l 1 1) "foo/e;/o" (l 1 13), moves (l 1 1) "foo/+1;/baz" (l 2 7),
+    moves (l 1 1) "foo/;/foo" (l 1 12), moves (l 1 1) "foo/;/foo" (l 2 3) (keys := "n"),
+    moves (l 1 1) "bar/e;/foo/" (l 2 3) (keys := "n"), moves (l 1 1) "foo/;/" (l 1 12),
+    moves (l 1 1) "foo/;//e" (l 1 6), moves (l 1 1) "foo/e ;/bar" (l 1 6),
+    -- A part that fails leaves the cursor where it was, its pattern kept;
+    -- `;` and no separator is E386, the part before it kept; `;` before a
+    -- closing separator is part of the pattern.
+    moves (l 1 1) "zzz/;/foo" (l 1 1) (echo := Evil.patternNotFound "zzz"),
+    moves (l 1 1) "foo/;/zzz" (l 1 1) (echo := Evil.patternNotFound "zzz"),
+    moves (l 1 1) "foo/;/zzz" (l 1 1) (keys := "n") (echo := Evil.patternNotFound "zzz"),
+    moves (l 1 1) "foo/;x" (l 1 1) (echo := Evil.noSeparatorAfterSemicolon),
+    moves (l 1 1) "foo/;x" (l 1 4) (keys := "n"),
+    moves (l 1 1) "foo;/bar" (l 1 1) (echo := Evil.patternNotFound "foo;"),
+    -- Separators: escaped, and `\?` a literal `?` after `?`.
+    moves (vimAt ["xx a/b"] 1 1) "a\\/b/e" (vimAt ["xx a/b"] 1 6),
+    moves (vimAt ["xx a?b"] 1 1) "a?b/e" (vimAt ["xx a?b"] 1 6),
+    { before := vimAt ["a?b xx"] 1 6, searches := [backward "a\\?b?e"],
+      after := vimAt ["a?b xx"] 1 3 },
+    { before := vimAt ["a/b xx"] 1 6, searches := [backward "a/b?e"],
+      after := vimAt ["a/b xx"] 1 3 },
+    -- By key, through the minibuffer, and a line recalled after the other
+    -- separator, its separators turned.
+    { before := l 1 1, keys := "/ f o o / e RET", after := l 1 6 },
+    { before := l 1 1, keys := "/ f o o / e - 1 RET", after := l 1 5 },
+    { before := l 1 1, keys := "/ f o o / + 1 RET", after := l 2 1 },
+    { before := l 3 7, keys := "? f o o ? e RET", after := l 2 5 },
+    { before := l 1 1, keys := "/ f o o / ; / b a r RET", after := l 1 8 },
+    { before := vimAt ["a q b q"] 1 1, keys := "? q ? e RET / <ArrowUp> RET",
+      after := vimAt ["a q b q"] 1 3, echo := bottom }]
 
 /-- The rows of Table C of the vim-search roadmap's phase 5, as moves: how
 `/`, `?`, `n`, `*` and `#` fold case under config's `ignorecase` and
@@ -1521,6 +1703,12 @@ def searchCaseRows : List SearchRow :=
     { case := icScs, before := "|Foo foo FOO", keys := "* n", after := "Foo foo |FOO" },
     { case := icScs, before := "Foo foo |FOO", keys := "#", after := "Foo |foo FOO" },
     { case := icScs, before := "|Foo foo FOO", keys := "* / RET", after := "Foo foo |FOO" },
+    { case := icScs, before := "|Foo foo FOO", keys := "* / / RET", after := "Foo foo |FOO" },
+    -- smartcase is each part's of a `;` line.
+    { case := icScs, before := "a |x b B", searches := [forward "a/;/B"], after := "a x b |B",
+      echo := Evil.wrapWarning true },
+    { case := icScs, before := "A |x B b", searches := [forward "A/;/b"], after := "A x |B b",
+      echo := Evil.wrapWarning true },
     { before := "|Foo foo Foo", keys := "*", after := "Foo foo |Foo" }]
 
 /-- The rows of the search history (Table H of the vim-search roadmap's
@@ -1593,6 +1781,9 @@ def evilSearchChecks : List Check :=
     { name :=
         "/, ?, n, * and # fold case as Vim 9.1 does under ignorecase and smartcase and a pattern's \\c and \\C: \\c anywhere folds and wins over \\C, smartcase keeps case for a capital and does nothing alone, and * and # leave smartcase aside, as n and an empty pattern after them do"
       run := searchRows searchCaseRows },
+    { name :=
+        "/ and ? with an offset, and n and N after them, land as Vim 9.1's do: from the match's last character or its start, or a line's start, the offset first taken from the cursor and from outside the text where that runs off it; the empty pattern keeps the offset and // sets its own; a count and ; run each part from where the one before led, a part that fails or an E386 leaving the cursor where it was"
+      run := searchRows searchOffsetRows },
     { name :=
         "/ and ? share one history of the lines typed, as Vim 9.1's: <ArrowUp> and <ArrowDown> recall with the text before the bar as a prefix, S-<ArrowUp>, <PageUp> and C-p without, a line cancelled with <Escape> is added, and * and # add their pattern"
       run := evilRows searchHistoryRows },

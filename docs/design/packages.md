@@ -1919,7 +1919,7 @@ from their names, and `InputScheme.Vim` becomes `Evil.Vim`.
 | Lake package | Library (from `lean/Editor/`) | Entry module | Test driver / linked root | Requires |
 |---|---|---|---|---|
 | `evil-api` (`packages/evil-api/`) | `EvilApi` (new) | none (interface) | `evil-api-test` | the core |
-| `evil` (`packages/evil/`) | `Evil` (`Evil.lean`), the 15 under it (`Evil.Clipboard`, `.Compiled`, `.Jumps`, `.Marks`, `.Motions`, `.Objects`, `.Operators`, `.Registers`, `.Repeat`, `.Scroll`, `.SearchHighlight`, `.SearchOptions`, `.Theorems`, `.TreeObjects`, `.Undo`), `Evil.Vim` (`InputScheme/Vim.lean`), `Evil.Vim.Default` (`InputScheme/Vim/Default.lean`) | `packages := #[Editor.Evil.package]`, `scheme := Editor.Evil.scheme`; the lakefile declares `keywords = ["editor-input-scheme"]` | `evil-test` / `EvilTest.Linked` | `evil-api`, `minibuffer-api`, `at-point-api` |
+| `evil` (`packages/evil/`) | `Evil` (`Evil.lean`), the 16 under it (`Evil.Clipboard`, `.Compiled`, `.Jumps`, `.Marks`, `.Motions`, `.Objects`, `.Operators`, `.Registers`, `.Repeat`, `.Scroll`, `.SearchCommand`, `.SearchHighlight`, `.SearchOptions`, `.Theorems`, `.TreeObjects`, `.Undo`), `Evil.Vim` (`InputScheme/Vim.lean`), `Evil.Vim.Default` (`InputScheme/Vim/Default.lean`) | `packages := #[Editor.Evil.package]`, `scheme := Editor.Evil.scheme`; the lakefile declares `keywords = ["editor-input-scheme"]` | `evil-test` / `EvilTest.Linked` | `evil-api`, `minibuffer-api`, `at-point-api` |
 | `themes-api` (`packages/themes-api/`) | `ThemesApi` (new) | none (interface) | `themes-api-test` | the core |
 | `themes` (`packages/themes/`) | `Themes`, `Themes.Compiled` | `packages := #[Editor.Themes.package]` | `themes-test` / `ThemesTest.Linked` | `themes-api` |
 
