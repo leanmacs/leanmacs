@@ -23,6 +23,21 @@ pub enum Searched {
     NotFound,
 }
 
+/// Where a search starts, which way it goes and what of a match it counts
+/// (the crate docs, "The rule of which match").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Seek {
+    /// Forward when true, backward otherwise.
+    pub forward: bool,
+    /// The byte offset the search starts from; none for outside the text,
+    /// before its start forward and past its end backward, where Vim's
+    /// search starts once an offset's subtraction runs off an end.
+    pub from: Option<usize>,
+    /// Whether a match counts by its last character rather than by its
+    /// start, as Vim's search for an `e` offset does (`SEARCH_END`).
+    pub by_end: bool,
+}
+
 /// Why an offset was refused: it is not a position of the text.
 const NOT_A_POSITION: &str = "the offset is not a position in the text";
 /// Why a range was refused: it is not two positions in order.
@@ -46,16 +61,39 @@ pub fn search(
     forward: bool,
     offset: usize,
 ) -> Result<Searched, Refusal> {
+    let seek = Seek {
+        forward,
+        from: Some(offset),
+        by_end: false,
+    };
+    search_from(engine, pattern, case, pieces, word, seek)
+}
+
+/// The match of `pattern` that a search as `seek` says answers in the text
+/// made of `pieces`: from an offset or from outside the text, forward or
+/// backward, counting a match by its start or by its end (the crate docs'
+/// rule), with case and `word` as for [`search`].
+///
+/// Refused as [`search`] is, the offset being `seek`'s when it has one.
+pub fn search_from(
+    engine: &mut impl Engine,
+    pattern: &str,
+    case: Case,
+    pieces: &[&str],
+    word: &dyn Fn(char) -> bool,
+    seek: Seek,
+) -> Result<Searched, Refusal> {
     let mut compiled = CompiledPattern::with_case(engine, pattern, case)?;
     let haystack = Pieces::new(pieces);
     let mut walk = Walk::new(&mut compiled.branches, &haystack, word);
-    if !haystack.is_position(offset) {
-        return Err(Refusal::new(NOT_A_POSITION));
-    }
-    let answer = if forward {
-        walk.forward(offset)
-    } else {
-        walk.backward(offset)
+    let answer = match seek.from {
+        Some(offset) if !haystack.is_position(offset) => {
+            return Err(Refusal::new(NOT_A_POSITION));
+        }
+        Some(offset) if seek.forward => walk.forward(offset, seek.by_end),
+        Some(offset) if seek.by_end => walk.backward_by_end(offset),
+        Some(offset) => walk.backward(offset),
+        None => walk.outside(seek.forward),
     };
     Ok(match answer {
         Some((found, wrapped)) => Searched::Found {
@@ -255,17 +293,38 @@ impl<'h, 'a, 'b, C: Compiled> Walk<'h, 'a, 'b, C> {
         start > offset
     }
 
-    /// The first search match that starts after `offset`: `offset`'s row
-    /// walked from its start, then the first match of the rows below; or
-    /// else the text's first match, wrapped.
-    fn forward(&mut self, offset: usize) -> Option<(Range<usize>, bool)> {
+    /// Whether `found`, which starts on `offset`'s row, which ends at
+    /// `row_end`, counts as after `offset` for a search forward: by its
+    /// start ([`Walk::after_offset`]), or, `by_end`, when its last character
+    /// is after `offset` or it runs past the row (Vim's `SEARCH_END`, whose
+    /// test is the match's last byte against the end of `offset`'s
+    /// character). An empty match's last character is the one before it.
+    fn counts_after(
+        &self,
+        found: &Range<usize>,
+        offset: usize,
+        row_end: usize,
+        by_end: bool,
+    ) -> bool {
+        if by_end {
+            found.end > next(self.haystack, offset) || found.end > row_end
+        } else {
+            self.after_offset(found.start, offset)
+        }
+    }
+
+    /// The first search match that counts as after `offset`
+    /// ([`Walk::counts_after`]): `offset`'s row walked from its start, then
+    /// the first match of the rows below; or else the text's first match,
+    /// wrapped.
+    fn forward(&mut self, offset: usize, by_end: bool) -> Option<(Range<usize>, bool)> {
         let len = self.haystack.len();
         let row_end = self.haystack.row_end(offset);
         let mut at = self.haystack.row_start(offset);
         while let Some(found) = self.next(at, len) {
             // A match past the row's end is the first match of its row, as
             // the leftmost from `at`.
-            if found.start > row_end || self.after_offset(found.start, offset) {
+            if found.start > row_end || self.counts_after(&found, offset, row_end, by_end) {
                 return Some((found, false));
             }
             match self.goes_on(&found, row_end) {
@@ -282,10 +341,15 @@ impl<'h, 'a, 'b, C: Compiled> Walk<'h, 'a, 'b, C> {
                 }
             }
         }
-        // No match counts as starting after `offset`, so the text's first
-        // match, if any, starts at or before it, or at the end of its row
-        // just after it.
-        self.wrap_forward(offset)
+        // No match counts as after `offset`, so the text's first match, if
+        // any, is on its row or above.
+        if by_end {
+            self.next(0, len).map(|found| (found, true))
+        } else {
+            // It starts at or before `offset`, or at the end of its row just
+            // after it.
+            self.wrap_forward(offset)
+        }
     }
 
     /// The text's first match, wrapped, which starts at or before `offset`,
@@ -316,6 +380,51 @@ impl<'h, 'a, 'b, C: Compiled> Walk<'h, 'a, 'b, C> {
         let floor = self.haystack.row_start(offset);
         self.last(self.haystack.len(), floor)
             .map(|found| (found, true))
+    }
+
+    /// The last search match whose last character is before `offset`
+    /// (its end at or before it, Vim's `SEARCH_END` backward): the rows
+    /// walked from `offset`'s upward, each from its start while its matches
+    /// end at or before `offset`; or else the text's last match, wrapped.
+    fn backward_by_end(&mut self, offset: usize) -> Option<(Range<usize>, bool)> {
+        let mut row = self.haystack.row_start(offset);
+        loop {
+            let row_end = self.haystack.row_end(row);
+            let mut at = Some(row);
+            let mut last = None;
+            while let Some(from) = at {
+                let Some(found) = self.next(from, row_end) else {
+                    break;
+                };
+                if found.end > offset {
+                    break;
+                }
+                at = self.goes_on(&found, row_end);
+                last = Some(found);
+            }
+            if let Some(found) = last {
+                return Some((found, false));
+            }
+            if row == 0 {
+                break;
+            }
+            // The row above ends at the line feed before this one.
+            row = self.haystack.row_start(row - 1);
+        }
+        self.last(self.haystack.len(), 0).map(|found| (found, true))
+    }
+
+    /// A search from outside the text: forward from before its start, the
+    /// text's first match, and backward from past its end, its last; never
+    /// wrapped, by start or by end alike.
+    fn outside(&mut self, forward: bool) -> Option<(Range<usize>, bool)> {
+        let len = self.haystack.len();
+        let found = if forward {
+            self.next(0, len)
+        } else {
+            self.last(len, 0)
+        };
+        found.map(|found| (found, false))
     }
 
     /// The last search match that starts at or before `to`, walking each
@@ -387,7 +496,7 @@ mod tests {
     use std::ops::Range;
     use std::rc::Rc;
 
-    use super::{CompiledPattern, Searched, matches, search};
+    use super::{CompiledPattern, Searched, Seek, matches, search, search_from};
     use crate::{Case, Compiled, Engine, Literal, LiteralRun, Pieces, Refusal, Sequence};
 
     /// The text's word class, as `editor-text` states it: an ASCII letter
@@ -423,6 +532,46 @@ mod tests {
             offset,
         )
         .unwrap()
+    }
+
+    /// A search of `text` as `seek` says, cut into pieces as [`forward`]
+    /// cuts it.
+    fn sought(pattern: &str, text: &str, seek: Seek) -> Searched {
+        search_from(
+            &mut Literal,
+            pattern,
+            Case::default(),
+            &cut(text, 3),
+            &word,
+            seek,
+        )
+        .unwrap()
+    }
+
+    /// A search forward from `offset` by the matches' ends.
+    fn forward_by_end(pattern: &str, text: &str, offset: usize) -> Searched {
+        sought(
+            pattern,
+            text,
+            Seek {
+                forward: true,
+                from: Some(offset),
+                by_end: true,
+            },
+        )
+    }
+
+    /// A search backward from `offset` by the matches' ends.
+    fn backward_by_end(pattern: &str, text: &str, offset: usize) -> Searched {
+        sought(
+            pattern,
+            text,
+            Seek {
+                forward: false,
+                from: Some(offset),
+                by_end: true,
+            },
+        )
     }
 
     /// The matches in `start..stop` of `text`.
@@ -541,6 +690,94 @@ mod tests {
         assert_eq!(backward("foo", "x\nfoo\nfoo foo", 1), wrapped(10, 13));
         assert_eq!(backward("foo", "x foo y", 2), wrapped(2, 5));
         assert_eq!(backward("foo", "x foo y", 1), wrapped(2, 5));
+    }
+
+    #[test]
+    fn forward_by_end_answers_the_first_match_whose_last_character_is_after_the_offset() {
+        // Vim 9.1's `/foo/e` and its `n` in `xx foo bar foo`.
+        let text = "xx foo bar foo";
+        assert_eq!(forward_by_end("foo", text, 2), found(3, 6));
+        // A match under the offset counts by its end.
+        assert_eq!(forward_by_end("foo", text, 3), found(3, 6));
+        assert_eq!(forward_by_end("foo", text, 4), found(3, 6));
+        assert_eq!(forward_by_end("foo", text, 5), found(11, 14));
+        assert_eq!(forward_by_end("foo", "foo bar foo", 0), found(0, 3));
+        // The row's walk goes on from each match's end (`cpo-c`): `/aa/e`
+        // then `n` in `aaaaaa` goes from the second `a` to the fourth.
+        assert_eq!(forward_by_end("aa", "aaaaaa", 1), found(2, 4));
+        assert_eq!(forward_by_end("aa", "aaaaaa", 3), found(4, 6));
+        // The rows below, and a match that runs past its row.
+        assert_eq!(forward_by_end("foo", "foo\nx foo", 2), found(6, 9));
+        assert_eq!(forward_by_end(r"b\nc", "ab\ncd\nab\ncd", 3), found(7, 10));
+        assert_eq!(forward_by_end(r"b\n", "ab\ncd", 0), found(1, 3));
+    }
+
+    #[test]
+    fn forward_by_end_wraps_to_the_texts_first_match() {
+        assert_eq!(forward_by_end("foo", "xx foo bar foo", 13), wrapped(3, 6));
+        assert_eq!(forward_by_end("foo", "foo", 2), wrapped(0, 3));
+        assert_eq!(forward_by_end("foo", "foo\nx", 4), wrapped(0, 3));
+    }
+
+    #[test]
+    fn backward_by_end_answers_the_last_match_whose_last_character_is_before_the_offset() {
+        // Vim 9.1's `?foo?e` from the `o` at 31 of `xx foo bar foo⏎  foo
+        // baz⏎end foo`: that row's match ends after it, so the row above's.
+        let text = "xx foo bar foo\n  foo baz\nend foo";
+        assert_eq!(backward_by_end("foo", text, 31), found(17, 20));
+        assert_eq!(backward_by_end("foo", text, 32), found(29, 32));
+        assert_eq!(backward_by_end("foo", "xx foo bar foo", 13), found(3, 6));
+        assert_eq!(backward_by_end("foo", "xx foo bar foo", 14), found(11, 14));
+        assert_eq!(backward_by_end("foo", "xx foo bar foo", 6), found(3, 6));
+        assert_eq!(backward_by_end("aa", "aaaaaa", 5), found(2, 4));
+        assert_eq!(backward_by_end(r"b\nc", "ab\ncd\nab\ncd", 10), found(7, 10));
+        assert_eq!(backward_by_end(r"b\nc", "ab\ncd\nab\ncd", 9), found(1, 4));
+    }
+
+    #[test]
+    fn backward_by_end_wraps_to_the_texts_last_match() {
+        assert_eq!(backward_by_end("foo", "xx foo bar foo", 5), wrapped(11, 14));
+        assert_eq!(backward_by_end("foo", "foo\nx foo", 1), wrapped(6, 9));
+    }
+
+    #[test]
+    fn a_search_from_outside_the_text_answers_its_first_or_last_match_not_wrapped() {
+        let outside = |forward, by_end| Seek {
+            forward,
+            from: None,
+            by_end,
+        };
+        let text = "foo bar foo";
+        assert_eq!(sought("foo", text, outside(true, false)), found(0, 3));
+        assert_eq!(sought("foo", text, outside(true, true)), found(0, 3));
+        assert_eq!(sought("foo", text, outside(false, false)), found(8, 11));
+        assert_eq!(sought("foo", text, outside(false, true)), found(8, 11));
+        assert_eq!(
+            sought("foo", "foo\nx foo\ny", outside(false, false)),
+            found(6, 9)
+        );
+        assert_eq!(sought("x", text, outside(true, false)), Searched::NotFound);
+        assert_eq!(sought("x", "", outside(false, true)), Searched::NotFound);
+    }
+
+    #[test]
+    fn a_seek_from_an_offset_not_by_end_is_the_plain_search() {
+        let text = "foo\nbar foo baz foo";
+        for offset in [0, 2, 3, 4, 9, 12, 19] {
+            for ahead in [true, false] {
+                let seek = Seek {
+                    forward: ahead,
+                    from: Some(offset),
+                    by_end: false,
+                };
+                let plain = if ahead {
+                    forward("foo", text, offset)
+                } else {
+                    backward("foo", text, offset)
+                };
+                assert_eq!(sought("foo", text, seek), plain, "{ahead} {offset}");
+            }
+        }
     }
 
     #[test]

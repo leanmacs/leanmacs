@@ -803,7 +803,8 @@ lean_obj_res editor_glue_document_drop_inverses(b_lean_obj_arg document,
 void editor_ffi_snapshot_search(const editor_ffi_snapshot *snapshot,
                                 const uint8_t *pattern, size_t pattern_len,
                                 bool ignore_case, bool smart_case, bool forward,
-                                size_t offset, editor_ffi_raw_words *out);
+                                bool from_outside, bool by_end, size_t offset,
+                                editor_ffi_raw_words *out);
 void editor_ffi_snapshot_matches(const editor_ffi_snapshot *snapshot,
                                  const uint8_t *pattern, size_t pattern_len,
                                  bool ignore_case, bool smart_case,
@@ -811,17 +812,18 @@ void editor_ffi_snapshot_matches(const editor_ffi_snapshot *snapshot,
                                  editor_ffi_raw_words *out);
 
 // `Editor.Ffi.Snapshot.searchRaw : @& Snapshot → @& String → Bool → Bool →
-// Bool → USize → IO RawWords`
+// Bool → Bool → Bool → USize → IO RawWords`
 lean_obj_res editor_glue_snapshot_search(b_lean_obj_arg snapshot,
                                          b_lean_obj_arg pattern,
                                          uint8_t ignore_case,
                                          uint8_t smart_case, uint8_t forward,
+                                         uint8_t from_outside, uint8_t by_end,
                                          size_t offset) {
   editor_ffi_raw_words raw;
   editor_ffi_snapshot_search(lean_get_external_data(snapshot),
                              string_bytes(pattern), string_len(pattern),
                              ignore_case != 0, smart_case != 0, forward != 0,
-                             offset, &raw);
+                             from_outside != 0, by_end != 0, offset, &raw);
   return lean_io_result_mk_ok(raw_words_take(raw));
 }
 

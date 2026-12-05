@@ -609,10 +609,13 @@ def answer (snapshot : Ffi.Snapshot) : (query : TextQuery) → IO (Except TextEr
     let some position ←
       snapshot.motion (motionOf motion) offset.toUSize | return .error .badPosition
     return .ok position.toNat
-  | .search pattern case forward offset => do
-    unless offset < USize.size do
+  | .search pattern case forward offset byEnd => do
+    unless offset.all (· < USize.size) do
       return .error .badPosition
-    match ← snapshot.search pattern forward offset.toUSize case.ignoreCase case.smartCase with
+    match
+      ←
+        snapshot.search pattern forward (offset.map (·.toUSize)) case.ignoreCase case.smartCase
+            byEnd with
     | .found range wrapped =>
       return .ok (.found range.start.toNat range.stop.toNat wrapped)
     | .notFound =>

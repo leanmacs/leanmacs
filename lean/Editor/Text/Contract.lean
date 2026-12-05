@@ -2272,6 +2272,42 @@ def caseMatchesAnswers : List (String × String × SearchCase × Nat × Nat × A
     ("x Foo foo FOO", "Foo", { ignoreCase := true, smartCase := true }, 0, 13, #[⟨2, 5⟩]),
     ("x Foo foo FOO", "foo", {}, 0, 13, #[⟨6, 9⟩])]
 
+/-- A case of a search by a match's end or from outside the text, Vim
+9.1's (Table O of the vim-search roadmap's phase 5, where `/foo/e` and
+`?foo?e` search by the end, and an offset's subtraction that runs off the
+text searches from outside it): the text, the pattern, forward or not, the
+offset (`none` outside), by the end or not, and what is answered. -/
+def seekAnswers : List (String × String × Bool × Option Nat × Bool × Searched) :=
+  [("xx foo bar foo", "foo", true, some 2, true, .found 3 6 false),
+    -- A match under the offset counts by its end.
+    ("xx foo bar foo", "foo", true, some 3, true, .found 3 6 false),
+    ("xx foo bar foo", "foo", true, some 4, true, .found 3 6 false),
+    ("xx foo bar foo", "foo", true, some 5, true, .found 11 14 false),
+    ("xx foo bar foo", "foo", true, some 13, true, .found 3 6 true),
+    ("foo bar foo", "foo", true, some 0, true, .found 0 3 false),
+    ("aaaaaa", "aa", true, some 1, true, .found 2 4 false),
+    ("aaaaaa", "aa", true, some 3, true, .found 4 6 false),
+    ("foo\nx foo", "foo", true, some 2, true, .found 6 9 false),
+    ("ab\ncd\nab\ncd", "b\\nc", true, some 3, true, .found 7 10 false),
+    -- Backward, the last match whose end is at or before the offset.
+    ("xx foo bar foo", "foo", false, some 13, true, .found 3 6 false),
+    ("xx foo bar foo", "foo", false, some 14, true, .found 11 14 false),
+    ("xx foo bar foo", "foo", false, some 5, true, .found 11 14 true),
+    ("xx foo bar foo\n  foo baz\nend foo", "foo", false, some 31, true, .found 17 20 false),
+    ("aaaaaa", "aa", false, some 5, true, .found 2 4 false),
+    ("ab\ncd\nab\ncd", "b\\nc", false, some 9, true, .found 1 4 false),
+    -- From outside the text, the first match forward and the last back,
+    -- not wrapped, by the start or by the end.
+    ("foo bar foo", "foo", true, none, false, .found 0 3 false),
+    ("foo bar foo", "foo", true, none, true, .found 0 3 false),
+    ("foo bar foo", "foo", false, none, false, .found 8 11 false),
+    ("foo bar foo", "foo", false, none, true, .found 8 11 false),
+    ("foo\nx foo\ny", "foo", false, none, false, .found 6 9 false),
+    ("foo bar foo", "x", true, none, false, .notFound),
+    -- From an offset, not by the end, the plain search.
+    ("foo bar foo", "foo", true, some 0, false, .found 8 11 false),
+    ("foo bar foo", "foo", false, some 8, false, .found 0 3 false)]
+
 /-- The properties of the two search questions ("Search", in the rules of
 the port), all of literal patterns, which both the model and the library
 answer. Every one only reads a text, made by `make`, so they
@@ -2318,11 +2354,22 @@ def searchPropertiesOver (make : String → TextM TextId) : List Property :=
               (← snapshot.matches pattern start stop case) == .ranges all
         return held },
     { name :=
+        "a search by a match's end answers forward the first match whose last character is after the offset and back the last whose end is at or before it, and a search from outside the text the text's first or last match, not wrapped, as Vim 9.1's for its e offset and for an offset run off the text"
+      holds := do
+        let mut held := true
+        for (contents, pattern, forward, offset, byEnd, answer) in seekAnswers do
+          let text ← make contents
+          let snapshot ← text.snapshot
+          held :=
+            held && (← text.search pattern forward offset (byEnd := byEnd)) == answer &&
+              (← snapshot.search pattern forward offset (byEnd := byEnd)) == answer
+        return held },
+    { name :=
         "a search is refused with badPosition for an offset that is not a position, and the matches with badRange for a range that is not two positions in order"
       holds := do
         let text ← make "héllo"
-        let inside ← refusedWith .badPosition (discard <| text.search "l" true 2)
-        let past ← refusedWith .badPosition (discard <| text.search "l" false 9)
+        let inside ← refusedWith .badPosition (discard <| text.search "l" true (some 2))
+        let past ← refusedWith .badPosition (discard <| text.search "l" false (some 9))
         let reversed ← refusedWith .badRange (discard <| text.matches "l" 3 1)
         let split ← refusedWith .badRange (discard <| text.matches "l" 0 2)
         let beyond ← refusedWith .badRange (discard <| text.matches "l" 0 9)

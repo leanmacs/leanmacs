@@ -425,6 +425,18 @@ options (`cpoptions` with `c`, `wrapscan`):
   moves on. With none, the text's first match, marked `wrapped`.
 - **Backward**: the last search match whose start is before the position;
   with none, the text's last match, wrapped.
+- **By a match's end** (`byEnd`, Vim's `SEARCH_END`, which its `e` offset
+  searches with): forward, the first search match on the position's row
+  whose last character is after the position, or that runs past the row,
+  else the first of the rows below, else the text's first, wrapped; so a
+  match under the position counts while its end is ahead (`aa` in
+  `aaaaaa` from 1 answers `2..4`). Backward, the last search match whose
+  end is at or before the position, each row walked from its start while
+  its matches end there, from the position's row upward, else the text's
+  last, wrapped.
+- **From outside the text** (the offset `none`, where Vim's search starts
+  once an offset's subtraction runs off the text): forward, the text's
+  first match; backward, its last; neither `wrapped`.
 - **No match anywhere**: `notFound`.
 - **Matches in a range** (`matches`): the matches of one walk from the
   start of `start`'s row, each from where the one before stopped and
@@ -1023,9 +1035,12 @@ inductive TextQuery where
   | slice (start stop : Nat)
   /-- Where `motion` leads from the byte offset `offset`. -/
   | motion (motion : Motion) (offset : Nat)
-  /-- The match of `pattern` a search from the byte offset `offset` answers,
-  forward when `forward` and back otherwise, with `case`. -/
-  | search (pattern : String) (case : SearchCase) (forward : Bool) (offset : Nat)
+  /-- The match of `pattern` a search from the byte offset `offset`, or from
+  outside the text when it is `none`, answers, forward when `forward` and
+  back otherwise, counting a match by its end when `byEnd`, with `case`. -/
+  |
+  search (pattern : String) (case : SearchCase) (forward : Bool) (offset : Option Nat)
+    (byEnd : Bool)
   /-- The matches of `pattern` that start from the byte offset `start` up to,
   not including, `stop`, with `case`. -/
   | matches (pattern : String) (case : SearchCase) (start stop : Nat)
@@ -1691,12 +1706,14 @@ def TextId.wholeLines (text : TextId) (first last : Nat) (ending : String) : Tex
       start, content, stop, cut, final := stop == length
       taken := (← text.slice start stop) ++ if bare then ending else "" }
 
-/-- The match of `pattern` in `text` a search from `offset` answers, forward
-when `forward` and back otherwise, with `case` ("Search", in the rules of
-the port). Refused with `badPosition` unless `offset` is a position. -/
-def TextId.search (text : TextId) (pattern : String) (forward : Bool) (offset : Nat)
-    (case : SearchCase := {}) : TextM Searched :=
-  (TextSource.text text).ask (.search pattern case forward offset)
+/-- The match of `pattern` in `text` a search from `offset` answers, or from
+outside the text when it is `none`, forward when `forward` and back
+otherwise, by a match's end when `byEnd`, with `case` ("Search", in the
+rules of the port). Refused with `badPosition` unless `offset` is none or a
+position. -/
+def TextId.search (text : TextId) (pattern : String) (forward : Bool) (offset : Option Nat)
+    (case : SearchCase := {}) (byEnd := false) : TextM Searched :=
+  (TextSource.text text).ask (.search pattern case forward offset byEnd)
 
 /-- The matches of `pattern` in `text` that start from `start` up to, not
 including, `stop`, with `case`. Refused with `badRange` unless both are
@@ -1802,9 +1819,9 @@ def SnapshotId.motion (snapshot : SnapshotId) (motion : Motion) (offset : Nat) :
 
 /-- The match of `pattern` in the text `snapshot` holds a search from
 `offset` answers, as `TextId.search`. -/
-def SnapshotId.search (snapshot : SnapshotId) (pattern : String) (forward : Bool) (offset : Nat)
-    (case : SearchCase := {}) : TextM Searched :=
-  (TextSource.snapshot snapshot).ask (.search pattern case forward offset)
+def SnapshotId.search (snapshot : SnapshotId) (pattern : String) (forward : Bool)
+    (offset : Option Nat) (case : SearchCase := {}) (byEnd := false) : TextM Searched :=
+  (TextSource.snapshot snapshot).ask (.search pattern case forward offset byEnd)
 
 /-- The matches of `pattern` in the text `snapshot` holds that start from
 `start` up to, not including, `stop`, as `TextId.matches`. -/

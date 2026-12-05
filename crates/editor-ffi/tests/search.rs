@@ -17,7 +17,7 @@ use editor_ffi::search::{
 };
 use editor_ffi::snapshot::{editor_ffi_document_snapshot, editor_ffi_snapshot_free};
 use editor_ffi::text::editor_ffi_text_free;
-use editor_search::{Case, Searched};
+use editor_search::{Case, Searched, Seek};
 use editor_text::Text;
 
 /// A text long enough that the rope holds it in several pieces, of `word`
@@ -63,6 +63,22 @@ fn through_c_with(
     offset: usize,
     stop: usize,
 ) -> ((u64, Vec<u8>), (u64, Vec<u8>)) {
+    let seek = Seek {
+        forward: true,
+        from: Some(offset),
+        by_end: false,
+    };
+    through_c_seeking(text, pattern, case, seek, stop)
+}
+
+/// [`through_c`], with case as `case` says and the search as `seek` says.
+fn through_c_seeking(
+    text: &str,
+    pattern: &str,
+    case: Case,
+    seek: Seek,
+    stop: usize,
+) -> ((u64, Vec<u8>), (u64, Vec<u8>)) {
     // SAFETY: the text is a slice alive for the call; each handle is freed
     // once, after its last use.
     unsafe {
@@ -75,8 +91,10 @@ fn through_c_with(
             pattern.len(),
             case.ignore,
             case.smart,
-            true,
-            offset,
+            seek.forward,
+            seek.from.is_none(),
+            seek.by_end,
+            seek.from.unwrap_or(0),
             found.as_mut_ptr(),
         );
         let mut all = MaybeUninit::<RawWords>::uninit();
@@ -115,8 +133,13 @@ fn a_match_split_between_two_pieces_of_the_rope_is_found() {
     let all = search::matches(&snapshot, "foobarbaz", Case::default(), 0, text.len()).unwrap();
     let expected: Vec<_> = (0..2000).map(|index| index * 10..index * 10 + 9).collect();
     assert_eq!(all, expected);
+    let seek = Seek {
+        forward: true,
+        from: Some(0),
+        by_end: false,
+    };
     assert_eq!(
-        search::search(&snapshot, "rbaz f", Case::default(), true, 0),
+        search::search(&snapshot, "rbaz f", Case::default(), seek),
         Ok(Searched::Found {
             start: 5,
             stop: 11,
@@ -163,6 +186,42 @@ fn an_offset_inside_a_character_and_a_range_past_the_text_are_refused() {
     assert_eq!(
         (all_status, all),
         (SearchStatus::BadPosition as u64, Vec::new())
+    );
+}
+
+#[test]
+fn a_search_by_end_and_one_from_outside_cross() {
+    let text = "xx foo bar foo";
+    let by_end = Seek {
+        forward: true,
+        from: Some(4),
+        by_end: true,
+    };
+    let ((status, found), _) = through_c_seeking(text, "foo", Case::default(), by_end, 0);
+    assert_eq!(status, SearchStatus::Answered as u64);
+    assert_eq!(
+        found,
+        search::searched_words(Searched::Found {
+            start: 3,
+            stop: 6,
+            wrapped: false,
+        })
+    );
+    // From outside the text, backward: its last match, not wrapped.
+    let outside = Seek {
+        forward: false,
+        from: None,
+        by_end: false,
+    };
+    let ((status, found), _) = through_c_seeking("x foo foo", "foo", Case::default(), outside, 0);
+    assert_eq!(status, SearchStatus::Answered as u64);
+    assert_eq!(
+        found,
+        search::searched_words(Searched::Found {
+            start: 6,
+            stop: 9,
+            wrapped: false,
+        })
     );
 }
 

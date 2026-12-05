@@ -62,6 +62,19 @@
 //! - **Backward from `p`**: the last search match that starts before `p`,
 //!   walking each row from its start, from `p`'s row upward. When there is
 //!   none, the text's last match, marked wrapped.
+//! - **By a match's end** (a [`Seek`] with `by_end`, Vim's `SEARCH_END`,
+//!   which its `e` offset searches with): forward from `p`, the first
+//!   search match on `p`'s row whose last character is after `p` (or that
+//!   runs past the row), else the first of the rows below, else the text's
+//!   first, wrapped; so a match under `p` counts while its end is ahead,
+//!   and `aa` in `aaaaaa` from 1 answers `2..4`. Backward from `p`, the
+//!   last match whose last character is before `p` (its end at or before
+//!   `p`), each row walked from its start while its matches end there,
+//!   from `p`'s row upward, else the text's last, wrapped. An empty match's
+//!   last character is the one before it.
+//! - **From outside the text** (a [`Seek`] from none, where Vim's search
+//!   starts once an offset's subtraction runs off the text): forward, the
+//!   text's first match; backward, its last; neither marked wrapped.
 //! - **Matches in a range**: the matches of the one walk that start at or
 //!   after its start and before its stop, in order, walked from its
 //!   start's row start (`aa` in `aaaa` from 1 answers only `2..4`).
@@ -106,7 +119,7 @@ use std::ops::Range;
 
 pub use pattern::{Pattern, Sequence, has_uppercase};
 pub use pieces::Pieces;
-pub use rule::{CompiledPattern, Searched, matches, search};
+pub use rule::{CompiledPattern, Searched, Seek, matches, search, search_from};
 
 /// How a search treats case when its pattern says nothing of it (no `\c`
 /// or `\C`): Vim's `ignorecase` and `smartcase`. The default keeps case,

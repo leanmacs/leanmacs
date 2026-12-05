@@ -37,15 +37,16 @@ inductive MatchesAnswer where
   deriving DecidableEq, Repr
 
 /-- `Snapshot.search` as it crosses: the pattern, the case flags (Vim's
-`ignorecase` and `smartcase`), the direction and the offset in, and words
-out. The status is 0 answered, with the words a
+`ignorecase` and `smartcase`), the direction, whether the search starts
+from outside the text (the offset is then not read), whether it counts a
+match by its end, and the offset in, and words out. The status is 0 answered, with the words a
 presence (1 found, 0 not), the match's two offsets and whether it wrapped;
 1 for an offset that is not a position, with no words; and 2 for a pattern
 the syntax refuses, with the words the bytes of the sentence that says
 why, in UTF-8, and not words. -/
 @[extern "editor_glue_snapshot_search"]
 private opaque Snapshot.searchRaw (snapshot : @& Snapshot) (pattern : @& String)
-    (ignoreCase smartCase : Bool) (forward : Bool) (offset : USize) : IO RawWords
+    (ignoreCase smartCase : Bool) (forward fromOutside byEnd : Bool) (offset : USize) : IO RawWords
 
 /-- `Snapshot.matches` as it crosses: the pattern, the case flags and the
 range in, and words out. The status is 0 answered, with the words the count of matches
@@ -62,15 +63,17 @@ private def reasonOf (bytes : ByteArray) : IO String :=
   | some reason => return reason
   | none => throw (IO.userError "the library's reason for refusing a pattern is not UTF-8")
 
-/-- The match of `pattern` a search of the snapshot's text from `offset`
-answers, forward when `forward` and back otherwise, folding case as
+/-- The match of `pattern` a search of the snapshot's text from `offset`,
+or from outside it when `offset` is `none`, answers, forward when `forward`
+and back otherwise, by a match's end when `byEnd`, folding case as
 `ignoreCase` and `smartCase` say: the rule is the library's
 (`crates/editor-search`; `Editor/Text.lean`, "Search"). The call keeps
 nothing in the library: the pattern is compiled for it. A status or words
 the library cannot have answered are an `IO` error. -/
-def Snapshot.search (snapshot : Snapshot) (pattern : String) (forward : Bool) (offset : USize)
-    (ignoreCase smartCase : Bool := false) : IO SearchAnswer := do
-  let raw ← snapshot.searchRaw pattern ignoreCase smartCase forward offset
+def Snapshot.search (snapshot : Snapshot) (pattern : String) (forward : Bool)
+    (offset : Option USize) (ignoreCase smartCase byEnd : Bool := false) : IO SearchAnswer := do
+  let raw ←
+    snapshot.searchRaw pattern ignoreCase smartCase forward offset.isNone byEnd (offset.getD 0)
   match raw.status with
   | 0 =>
     match wordsOf? raw.words with

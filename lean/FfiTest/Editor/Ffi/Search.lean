@@ -18,7 +18,7 @@ on a snapshot of a document the library holds. -/
 def searched (text pattern : String) (forward : Bool := true) (offset : Nat := 0) :
     IO Editor.Ffi.SearchAnswer := do
   let document ← Editor.Ffi.Document.new text
-  (← document.snapshot).search pattern forward offset.toUSize
+  (← document.snapshot).search pattern forward (some offset.toUSize)
 
 /-- The matches of `pattern` in all of `text`, as offsets. -/
 def matched (text pattern : String) : IO (Option (List (Nat × Nat))) := do
@@ -68,17 +68,26 @@ def searchChecks (_ : Unit) : List Check :=
       run := do
         let document ← Editor.Ffi.Document.new "x \u212A k B"
         let snapshot ← document.snapshot
-        let folded ← snapshot.search "k" true 0 (ignoreCase := true)
-        let kept ← snapshot.search "k" true 0
-        let smart ← snapshot.search "K" true 0 (ignoreCase := true) (smartCase := true)
+        let folded ← snapshot.search "k" true (some 0) (ignoreCase := true)
+        let kept ← snapshot.search "k" true (some 0)
+        let smart ← snapshot.search "K" true (some 0) (ignoreCase := true) (smartCase := true)
         let negated ← snapshot.matches "[^a-c ]" 0 9 (ignoreCase := true)
         return folded == .found ⟨2, 5⟩ false && kept == .found ⟨6, 7⟩ false && smart == .notFound &&
             negated == .ranges #[⟨0, 1⟩, ⟨2, 5⟩, ⟨6, 7⟩] },
+    { name :=
+        "a search by a match's end and one from outside the text cross, the offset not read from outside"
+      run := do
+        let document ← Editor.Ffi.Document.new "xx foo bar foo"
+        let snapshot ← document.snapshot
+        return (← snapshot.search "foo" true (some 4) (byEnd := true)) == .found ⟨3, 6⟩ false &&
+            (← snapshot.search "foo" true (some 4)) == .found ⟨11, 14⟩ false &&
+            (← snapshot.search "foo" false none) == .found ⟨11, 14⟩ false &&
+            (← snapshot.search "foo" true none (byEnd := true)) == .found ⟨3, 6⟩ false },
     { name := "an offset that is not a position is refused, and a range that is not two in order"
       run := do
         let document ← Editor.Ffi.Document.new "héllo"
         let snapshot ← document.snapshot
-        return (← snapshot.search "l" true 2) == .badPosition &&
+        return (← snapshot.search "l" true (some 2)) == .badPosition &&
             (← snapshot.matches "l" 3 1) == .badRange &&
             (← snapshot.matches "l" 0 99) == .badRange }]
 

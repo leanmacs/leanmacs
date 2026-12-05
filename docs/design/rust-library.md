@@ -2036,7 +2036,16 @@ under its default options (`cpoptions` holds `c`, `wrapscan` on):
   will get stuck on end of line"), or else the text's first match,
   wrapped. **Backward**: the last match
   that starts before `p`, walking each row from its start, from `p`'s row
-  upward, or else the text's last match, wrapped. **Matches in a range**:
+  upward, or else the text's last match, wrapped. **By a match's end**
+  (`search_from` with a `Seek` whose `by_end` is set, Vim's `SEARCH_END`,
+  for the `e` offset): forward, the first match on `p`'s row whose last
+  character is after `p` or that runs past the row, else the first below,
+  else the text's first, wrapped (`aa` in `aaaaaa` from 1 answers
+  `2..4`); backward, the last whose end is at or before `p`, rows walked
+  upward from `p`'s, else the text's last, wrapped. **From outside the
+  text** (a `Seek` from none, where Vim's search starts once an offset's
+  subtraction runs off an end): forward the text's first match, backward
+  its last, not wrapped. **Matches in a range**:
   those that start in it, walked from its start's row start (`aa` in
   `aaaa` from 1 answers `2..4` only).
 - A backward search asks the engine spans within one row, each row once,

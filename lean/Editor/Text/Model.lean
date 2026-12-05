@@ -944,16 +944,30 @@ just after the last line feed before it, or 0. -/
 def rowStartOf (text : String) (offset : Nat) : Nat :=
   (((charsAt text).filter fun (place, c) => place < offset && c == '\n').back?.map (·.1 + 1)).getD 0
 
+/-- Whether a match `extent` of `text` counts as after `offset` for a
+search forward by a match's end ("Search", in the rules of the port): it
+starts on `offset`'s row or below, and its last character is after
+`offset` or it runs past that row. -/
+def endsAfter (text : String) (extent : Extent) (offset : Nat) : Bool :=
+  let chars := charsAt text
+  let next :=
+    ((chars.find? (·.1 == offset)).map fun (place, char) => place + char.utf8Size).getD (offset + 1)
+  let rowEnd :=
+    ((chars.find? fun (place, char) => place ≥ offset && char == '\n').map (·.1)).getD
+      text.utf8ByteSize
+  extent.start ≥ rowStartOf text offset && (extent.stop > next || extent.stop > rowEnd)
+
 /-- Whether `offset` is a position of `text`: a character boundary within
 it. -/
 def isPosition (text : String) (offset : Nat) : Bool :=
   (String.Pos.Raw.mk offset).IsValid text
 
-/-- The model's answer to a search of `text` for `pattern` from `offset`
+/-- The model's answer to a search of `text` for `pattern` from `offset`,
+or from outside the text when it is `none`, by a match's end when `byEnd`,
 with `case` ("Search", in the rules of the port), for a literal pattern. -/
-def search (text : String) (pattern : String) (case : SearchCase) (forward : Bool) (offset : Nat) :
-    Except TextError Searched :=
-  if !isPosition text offset then .error .badPosition
+def search (text : String) (pattern : String) (case : SearchCase) (forward : Bool)
+    (offset : Option Nat) (byEnd : Bool) : Except TextError Searched :=
+  if !offset.all (isPosition text) then .error .badPosition
   else
     match (literalOf pattern).map (·.searched pattern case) with
     | none => .ok (.invalid notLiteral)
@@ -961,16 +975,22 @@ def search (text : String) (pattern : String) (case : SearchCase) (forward : Boo
       let all := searchMatches text literal
       let found (extent : Extent) (wrapped : Bool) : Searched :=
         .found extent.start extent.stop wrapped
-      if forward then
-        match all.find? (afterOffset text ·.start offset), all[0]? with
-        | some extent, _ => .ok (found extent false)
-        | none, some first => .ok (found first true)
-        | none, none => .ok .notFound
-      else
-        match (all.filter (·.start < offset)).back?, all.back? with
-        | some extent, _ => .ok (found extent false)
-        | none, some last => .ok (found last true)
-        | none, none => .ok .notFound
+      let answer (counted : Option Extent) (wrap : Option Extent) : Searched :=
+        match counted, wrap with
+        | some extent, _ => found extent false
+        | none, some other => found other true
+        | none, none => .notFound
+      match offset with
+      | none => .ok <| ((if forward then all[0]? else all.back?).map (found · false)).getD .notFound
+      | some offset =>
+        if forward then
+          let counts (extent : Extent) : Bool :=
+            if byEnd then endsAfter text extent offset else afterOffset text extent.start offset
+          .ok (answer (all.find? counts) all[0]?)
+        else
+          let before (extent : Extent) : Bool :=
+            if byEnd then extent.stop ≤ offset else extent.start < offset
+          .ok (answer (all.filter before).back? all.back?)
 
 /-- The model's answer to the matches of `pattern` in `text` that start from
 `start` up to `stop`, with `case`, for a literal pattern. -/
@@ -1258,7 +1278,8 @@ def answer (content : TextContent) : (query : TextQuery) → Except TextError qu
     match motion? content.contents motion offset with
     | some position => .ok position
     | none => .error .badPosition
-  | .search pattern case forward offset => search content.contents pattern case forward offset
+  | .search pattern case forward offset byEnd =>
+    search content.contents pattern case forward offset byEnd
   | .matches pattern case start stop => matchesIn content.contents pattern case start stop
   | .unmatched bracket opening forward escaped skipQuoted offset =>
     unmatched? content.contents bracket opening forward escaped skipQuoted offset
