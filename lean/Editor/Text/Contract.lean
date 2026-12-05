@@ -2244,6 +2244,34 @@ def matchesAnswers : List (String × String × Nat × Nat × Array Extent) :=
     ("foo\nbar\nfoo\nbar", "foo\\nbar", 4, 15, #[⟨8, 15⟩]),
     ("foo\nbar\nfoo\nbar", "foo\\nbar", 0, 2, #[⟨0, 7⟩])]
 
+/-- A case of a search with a `SearchCase`, Vim 9.1's (Table C of the
+vim-search roadmap's phase 5): the text, the pattern, `ignoreCase` and
+`smartCase`, the offset searched forward from, and what is answered. In
+`x Foo foo FOO` folding finds `Foo` at 2, keeping case `foo` at 6. -/
+def caseSearchAnswers : List (String × String × SearchCase × Nat × Searched) :=
+  [("x Foo foo FOO", "foo", {}, 0, .found 6 9 false),
+    ("x Foo foo FOO", "foo\\c", {}, 0, .found 2 5 false),
+    ("x Foo foo FOO", "\\cfoo", {}, 0, .found 2 5 false),
+    ("x Foo foo FOO", "foo", { ignoreCase := true }, 0, .found 2 5 false),
+    ("x Foo foo FOO", "foo\\C", { ignoreCase := true }, 0, .found 6 9 false),
+    ("x Foo foo FOO", "FOO", { ignoreCase := true, smartCase := true }, 2, .found 10 13 false),
+    ("x Foo foo FOO", "Foo", { ignoreCase := true, smartCase := true }, 0, .found 2 5 false),
+    ("x Foo foo FOO", "foo", { ignoreCase := true, smartCase := true }, 0, .found 2 5 false),
+    ("x Foo foo FOO", "\\c\\CFOO", {}, 0, .found 2 5 false),
+    -- `smartCase` alone does nothing.
+    ("x Foo foo FOO", "fOO", { smartCase := true }, 0, .notFound),
+    -- A match after the offset in another case, and a whole word, fold too.
+    ("FOO foo", "foo", { ignoreCase := true }, 0, .found 4 7 false),
+    ("food FOO", "\\<foo\\>", { ignoreCase := true }, 0, .found 5 8 false)]
+
+/-- A case of the matches in a range with a `SearchCase`: the text, the
+pattern, its case, the range, and the matches answered. -/
+def caseMatchesAnswers : List (String × String × SearchCase × Nat × Nat × Array Extent) :=
+  [("x Foo foo FOO", "foo", { ignoreCase := true }, 0, 13, #[⟨2, 5⟩, ⟨6, 9⟩, ⟨10, 13⟩]),
+    ("x Foo foo FOO", "\\cfoo", {}, 0, 13, #[⟨2, 5⟩, ⟨6, 9⟩, ⟨10, 13⟩]),
+    ("x Foo foo FOO", "Foo", { ignoreCase := true, smartCase := true }, 0, 13, #[⟨2, 5⟩]),
+    ("x Foo foo FOO", "foo", {}, 0, 13, #[⟨6, 9⟩])]
+
 /-- The properties of the two search questions ("Search", in the rules of
 the port), all of literal patterns, which both the model and the library
 answer. Every one only reads a text, made by `make`, so they
@@ -2271,6 +2299,23 @@ def searchPropertiesOver (make : String → TextM TextId) : List Property :=
           held :=
             held && (← text.matches pattern start stop) == .ranges all &&
               (← snapshot.matches pattern start stop) == .ranges all
+        return held },
+    { name :=
+        "a search and the matches in a range fold case by the pattern's \\c or \\C, else by ignoreCase, which smartCase sets aside for a pattern with a capital, as Vim 9.1 does"
+      holds := do
+        let mut held := true
+        for (contents, pattern, case, offset, answer) in caseSearchAnswers do
+          let text ← make contents
+          let snapshot ← text.snapshot
+          held :=
+            held && (← text.search pattern true offset case) == answer &&
+              (← snapshot.search pattern true offset case) == answer
+        for (contents, pattern, case, start, stop, all) in caseMatchesAnswers do
+          let text ← make contents
+          let snapshot ← text.snapshot
+          held :=
+            held && (← text.matches pattern start stop case) == .ranges all &&
+              (← snapshot.matches pattern start stop case) == .ranges all
         return held },
     { name :=
         "a search is refused with badPosition for an offset that is not a position, and the matches with badRange for a range that is not two positions in order"

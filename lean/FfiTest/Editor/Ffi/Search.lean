@@ -63,6 +63,17 @@ def searchChecks (_ : Unit) : List Check :=
         return (← searched "abc" "a~") ==
               .invalid "E33: No previous substitute regular expression" &&
             (← searched "abc" "\\(a") == .invalid "E54: Unmatched \\(" },
+    { name :=
+        "the case flags cross: ignoreCase folds beyond ASCII, a negated collection is folded first, and smartCase keeps case for a capital"
+      run := do
+        let document ← Editor.Ffi.Document.new "x \u212A k B"
+        let snapshot ← document.snapshot
+        let folded ← snapshot.search "k" true 0 (ignoreCase := true)
+        let kept ← snapshot.search "k" true 0
+        let smart ← snapshot.search "K" true 0 (ignoreCase := true) (smartCase := true)
+        let negated ← snapshot.matches "[^a-c ]" 0 9 (ignoreCase := true)
+        return folded == .found ⟨2, 5⟩ false && kept == .found ⟨6, 7⟩ false && smart == .notFound &&
+            negated == .ranges #[⟨0, 1⟩, ⟨2, 5⟩, ⟨6, 7⟩] },
     { name := "an offset that is not a position is refused, and a range that is not two in order"
       run := do
         let document ← Editor.Ffi.Document.new "héllo"

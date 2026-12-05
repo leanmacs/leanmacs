@@ -410,6 +410,13 @@ options (`cpoptions` with `c`, `wrapscan`):
   `0..3` and `2..5`). A text's search matches are its rows', in order.
 - **`\<` and `\>`** hold where a word starts and where a word ends, by the
   text's word class (`wordCharacter`): the class `w` goes by.
+- **Case** is the pattern's `\c` (fold) or `\C` (keep) if it holds one,
+  `\c` winning; else the question's `SearchCase`: folded with
+  `ignoreCase`, unless `smartCase` is on too and the pattern holds an
+  upper-case letter not right after a backslash (Vim's `ignorecase` and
+  `smartcase`). Folded, a letter matches every case of it (the library
+  folds by Unicode's simple case folding; the model folds ASCII letters
+  alone, and its `smartCase` counts ASCII capitals alone).
 - **Forward from a position** (`search` with `forward`): the first search
   match whose start is after the position. A match that starts at or
   before it is passed over, so `abab` in `abababab` from 0 answers 4,
@@ -429,7 +436,8 @@ options (`cpoptions` with `c`, `wrapscan`):
   Vim gives where it has one (`E54: Unmatched \(`), and no refusal: the
   question was asked of a text that is there. The empty pattern is
   invalid. The model (`Editor/Text/Model.lean`) answers literal patterns
-  only (`\n` among their characters), and calls any other invalid.
+  only (`\n`, `\c` and `\C` among their characters), and calls any other
+  invalid.
 - They are refused with `badPosition` for an offset that is not a position,
   and `matches` with `badRange` for a range that is not two positions in
   order.
@@ -918,6 +926,17 @@ motions go by it, and so do a search's `\<` and `\>`. -/
 def wordCharacter (char : Char) : Bool :=
   char.isAlphanum || char == '_' || char.val ≥ 0x80
 
+/-- How a search treats case when its pattern holds no `\c` or `\C` ("Search",
+in the rules of the port): Vim's `ignorecase` and `smartcase`. The default
+keeps case. -/
+structure SearchCase where
+  /-- Whether case is folded: Vim's `ignorecase`. -/
+  ignoreCase : Bool := false
+  /-- Whether, with `ignoreCase`, a pattern that holds an upper-case letter
+  keeps case: Vim's `smartcase`. Alone it does nothing. -/
+  smartCase : Bool := false
+  deriving DecidableEq, Repr, Inhabited
+
 /-- What a search answers ("Search", in the rules of the port). -/
 inductive Searched where
   /-- The match from `start` up to `stop`, and whether the search went past
@@ -1005,11 +1024,11 @@ inductive TextQuery where
   /-- Where `motion` leads from the byte offset `offset`. -/
   | motion (motion : Motion) (offset : Nat)
   /-- The match of `pattern` a search from the byte offset `offset` answers,
-  forward when `forward` and back otherwise. -/
-  | search (pattern : String) (forward : Bool) (offset : Nat)
+  forward when `forward` and back otherwise, with `case`. -/
+  | search (pattern : String) (case : SearchCase) (forward : Bool) (offset : Nat)
   /-- The matches of `pattern` that start from the byte offset `start` up to,
-  not including, `stop`. -/
-  | matches (pattern : String) (start stop : Nat)
+  not including, `stop`, with `case`. -/
+  | matches (pattern : String) (case : SearchCase) (start stop : Nat)
   /-- The bracket of the kind `bracket` the walk from the byte offset
   `offset` leaves unbalanced: an opening one when `opening`, strictly after
   the offset when `forward` and before it otherwise, counting only the
@@ -1673,17 +1692,18 @@ def TextId.wholeLines (text : TextId) (first last : Nat) (ending : String) : Tex
       taken := (← text.slice start stop) ++ if bare then ending else "" }
 
 /-- The match of `pattern` in `text` a search from `offset` answers, forward
-when `forward` and back otherwise ("Search", in the rules of the port).
-Refused with `badPosition` unless `offset` is a position. -/
-def TextId.search (text : TextId) (pattern : String) (forward : Bool) (offset : Nat) :
-    TextM Searched :=
-  (TextSource.text text).ask (.search pattern forward offset)
+when `forward` and back otherwise, with `case` ("Search", in the rules of
+the port). Refused with `badPosition` unless `offset` is a position. -/
+def TextId.search (text : TextId) (pattern : String) (forward : Bool) (offset : Nat)
+    (case : SearchCase := {}) : TextM Searched :=
+  (TextSource.text text).ask (.search pattern case forward offset)
 
 /-- The matches of `pattern` in `text` that start from `start` up to, not
-including, `stop`. Refused with `badRange` unless both are positions and
-`start` is not after `stop`. -/
-def TextId.matches (text : TextId) (pattern : String) (start stop : Nat) : TextM Matched :=
-  (TextSource.text text).ask (.matches pattern start stop)
+including, `stop`, with `case`. Refused with `badRange` unless both are
+positions and `start` is not after `stop`. -/
+def TextId.matches (text : TextId) (pattern : String) (start stop : Nat) (case : SearchCase := {}) :
+    TextM Matched :=
+  (TextSource.text text).ask (.matches pattern case start stop)
 
 /-- The bracket of the kind `bracket` that the walk from `offset` of `text`
 leaves unbalanced: an opening one when `opening`, strictly after `offset`
@@ -1782,15 +1802,15 @@ def SnapshotId.motion (snapshot : SnapshotId) (motion : Motion) (offset : Nat) :
 
 /-- The match of `pattern` in the text `snapshot` holds a search from
 `offset` answers, as `TextId.search`. -/
-def SnapshotId.search (snapshot : SnapshotId) (pattern : String) (forward : Bool) (offset : Nat) :
-    TextM Searched :=
-  (TextSource.snapshot snapshot).ask (.search pattern forward offset)
+def SnapshotId.search (snapshot : SnapshotId) (pattern : String) (forward : Bool) (offset : Nat)
+    (case : SearchCase := {}) : TextM Searched :=
+  (TextSource.snapshot snapshot).ask (.search pattern case forward offset)
 
 /-- The matches of `pattern` in the text `snapshot` holds that start from
 `start` up to, not including, `stop`, as `TextId.matches`. -/
-def SnapshotId.matches (snapshot : SnapshotId) (pattern : String) (start stop : Nat) :
-    TextM Matched :=
-  (TextSource.snapshot snapshot).ask (.matches pattern start stop)
+def SnapshotId.matches (snapshot : SnapshotId) (pattern : String) (start stop : Nat)
+    (case : SearchCase := {}) : TextM Matched :=
+  (TextSource.snapshot snapshot).ask (.matches pattern case start stop)
 
 /-- The bracket the walk from `offset` of the text `snapshot` holds leaves
 unbalanced, as `TextId.unmatched`. -/

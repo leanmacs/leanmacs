@@ -52,7 +52,8 @@ def textModelStepChecks : List Check :=
 
 /-- The checks of how the text model reads a literal pattern
 (`TextModel.literalOf`): `\n` is a line feed; a `\_` form, and a line feed
-typed as itself, are not literal. -/
+typed as itself, are not literal; `\c` and `\C` are taken out, and with
+the search's case decide whether it folds (`Literal.searched`). -/
 def textModelSearchChecks : List Check :=
   [{  name :=
         "the text model reads `\\n` in a literal pattern as a line feed, and neither a `\\_` form nor a line feed typed as itself as a literal"
@@ -63,6 +64,29 @@ def textModelSearchChecks : List Check :=
                 (fun literal => (literal.wordStart, literal.chars, literal.wordEnd)) ==
               some (true, ['a', '\n'], true) &&
             (TextModel.literalOf "a\\_sb").isNone &&
-            (TextModel.literalOf "a\nb").isNone }]
+            (TextModel.literalOf "a\nb").isNone },
+    { name :=
+        "the text model takes `\\c` and `\\C` out of a literal pattern anywhere, `\\c` winning, and folds ASCII case by them, else by ignoreCase unless smartCase finds a capital not after a backslash"
+      run :=
+        pure <|
+          let read (pattern : String) :=
+            (TextModel.literalOf pattern).map fun literal => (literal.chars, literal.caseFlag)
+          let folds (pattern : String) (case : SearchCase) : Option Bool :=
+            (TextModel.literalOf pattern).map (·.searched pattern case |>.fold)
+          read "fo\\co" == some (['f', 'o', 'o'], some true) &&
+            read "\\Cfoo" == some (['f', 'o', 'o'], some false) &&
+            read "\\c\\CFOO" == some (['F', 'O', 'O'], some true) &&
+            read "\\C\\cFOO" == some (['F', 'O', 'O'], some true) &&
+            read "a\\.b" == some (['a', '.', 'b'], none) &&
+            TextModel.hasUppercase "fOo" &&
+            !TextModel.hasUppercase "\\Soo" &&
+            !TextModel.hasUppercase "foo" &&
+            folds "foo" {} == some false &&
+            folds "foo" { ignoreCase := true } == some true &&
+            folds "Foo" { ignoreCase := true, smartCase := true } == some false &&
+            folds "foo" { ignoreCase := true, smartCase := true } == some true &&
+            folds "fOO" { smartCase := true } == some false &&
+            folds "FOO\\c" {} == some true &&
+            folds "foo\\C" { ignoreCase := true } == some false }]
 
 end ModelTest

@@ -752,9 +752,10 @@ def motion? (text : String) (motion : Motion) (offset : Nat) : Option Nat :=
     | .rowsDown count column =>
       some (atColumn (rows[min (point.row + count) (rows.size - 1)]?.getD row) column)
 
-/-- A literal pattern, as the model reads one: the characters it finds, and
+/-- A literal pattern, as the model reads one: the characters it finds,
 whether a word must start where they start (`\<`) and end where they end
-(`\>`). -/
+(`\>`), what its `\c` or `\C` says of case, and whether it is searched
+folding ASCII case. -/
 structure Literal where
   /-- Whether `\<` begins the pattern. -/
   wordStart : Bool
@@ -762,19 +763,56 @@ structure Literal where
   chars : List Char
   /-- Whether `\>` ends the pattern. -/
   wordEnd : Bool
+  /-- What `\c` (`some true`, which wins) or `\C` (`some false`) says of
+  case; `none` when neither is typed. -/
+  caseFlag : Option Bool := none
+  /-- Whether its characters are compared folding ASCII case
+  (`Literal.searched`). -/
+  fold : Bool := false
 
 /-- The characters a literal pattern writes with a backslash before them,
 and that are not literal without one. -/
 def specials : List Char :=
   ['\\', '.', '*', '[', '~', '^', '$']
 
+/-- `chars`, a pattern's characters, without its `\c` and `\C`, and what
+they say of case: `some true` for `\c`, which wins, `some false` for `\C`,
+`none` for neither. -/
+def caseFlagsOut (chars : List Char) : List Char × Option Bool :=
+  let rec strip : List Char → List Char × Bool × Bool
+    | '\\' :: 'c' :: rest =>
+      let (kept, _, keep) := strip rest;
+      (kept, true, keep)
+    | '\\' :: 'C' :: rest =>
+      let (kept, fold, _) := strip rest;
+      (kept, fold, true)
+    | '\\' :: c :: rest =>
+      let (kept, fold, keep) := strip rest;
+      ('\\' :: c :: kept, fold, keep)
+    | c :: rest =>
+      let (kept, fold, keep) := strip rest;
+      (c :: kept, fold, keep)
+    | [] => ([], false, false)
+  let (kept, fold, keep) := strip chars
+  (kept, if fold then some true else if keep then some false else none)
+
+/-- Whether `pattern` holds an ASCII capital that is not right after a
+backslash: the model's `smartcase` (Vim's `pat_has_uppercase` on ASCII). -/
+def hasUppercase (pattern : String) : Bool :=
+  let rec scan : List Char → Bool
+    | '\\' :: _ :: rest => scan rest
+    | c :: rest => c.isUpper || scan rest
+    | [] => false
+  scan pattern.toList
+
 /-- `pattern` as a literal ("Search", in the rules of the port): every
 character is literal, none of `specials` and no line feed typed as itself,
 or a backslash before one of `specials`, `/` or `]`, or `\n` for a line
-feed, with an optional `\<` first and `\>` last; `none` for any other
+feed, with an optional `\<` first and `\>` last, and `\c` and `\C`
+anywhere, which are taken out (`caseFlagsOut`); `none` for any other
 pattern and for the empty one. -/
 def literalOf (pattern : String) : Option Literal :=
-  let chars := pattern.toList
+  let (chars, caseFlag) := caseFlagsOut pattern.toList
   let (wordStart, chars) :=
     match chars with
     | '\\' :: '<' :: rest => (true, rest)
@@ -790,8 +828,17 @@ def literalOf (pattern : String) : Option Literal :=
       if specials.contains c || c == '/' || c == ']' then (unescape rest).map (c :: ·) else none
     | c :: rest => if specials.contains c || c == '\n' then none else (unescape rest).map (c :: ·)
   match unescape chars with
-  | some found => if found.isEmpty then none else some { wordStart, chars := found, wordEnd }
+  | some found =>
+    if found.isEmpty then none else some { wordStart, chars := found, wordEnd, caseFlag }
   | none => none
+
+/-- `literal`, read from `pattern`, as a search with `case` compares it: its
+`\c` or `\C` if it holds one, else `ignoreCase` unless `smartCase` keeps
+case for an ASCII capital (`hasUppercase`) ("Search", in the rules of the
+port). -/
+def Literal.searched (literal : Literal) (pattern : String) (case : SearchCase) : Literal :=
+  { literal with
+    fold := literal.caseFlag.getD (case.ignoreCase && !(case.smartCase && hasUppercase pattern)) }
 
 /-- What the model answers for a pattern that is not literal: it matches
 literal patterns only. -/
@@ -810,13 +857,16 @@ def offsetsOf (chars : Array Char) : Array Nat :=
     chars.foldl (fun (acc : Array Nat × Nat) c => (acc.1.push acc.2, acc.2 + c.utf8Size)) (#[], 0)
   offsets.push length
 
-/-- Whether `literal` occurs at the character `index` of `chars` and meets
-its word assertions there: a word starts where it starts (`\<`), and ends
-where it ends (`\>`), by the text's class. -/
+/-- Whether `literal` occurs at the character `index` of `chars`, folding
+ASCII case when it folds, and meets its word assertions there: a word
+starts where it starts (`\<`), and ends where it ends (`\>`), by the
+text's class. -/
 def literalAt (chars : Array Char) (literal : Literal) (index : Nat) : Bool :=
   let word (index : Nat) : Bool := (chars[index]?.map wordCharacter).getD false
   let width := literal.chars.length
-  index + width ≤ chars.size && (chars.extract index (index + width)).toList == literal.chars &&
+  let folded (chars : List Char) := if literal.fold then chars.map Char.toLower else chars
+  index + width ≤ chars.size &&
+    folded (chars.extract index (index + width)).toList == folded literal.chars &&
     (!literal.wordStart || word index && (index == 0 || !word (index - 1))) &&
     (!literal.wordEnd || word (index + width - 1) && !word (index + width))
 
@@ -900,12 +950,12 @@ def isPosition (text : String) (offset : Nat) : Bool :=
   (String.Pos.Raw.mk offset).IsValid text
 
 /-- The model's answer to a search of `text` for `pattern` from `offset`
-("Search", in the rules of the port), for a literal pattern. -/
-def search (text : String) (pattern : String) (forward : Bool) (offset : Nat) :
+with `case` ("Search", in the rules of the port), for a literal pattern. -/
+def search (text : String) (pattern : String) (case : SearchCase) (forward : Bool) (offset : Nat) :
     Except TextError Searched :=
   if !isPosition text offset then .error .badPosition
   else
-    match literalOf pattern with
+    match (literalOf pattern).map (·.searched pattern case) with
     | none => .ok (.invalid notLiteral)
     | some literal =>
       let all := searchMatches text literal
@@ -923,11 +973,12 @@ def search (text : String) (pattern : String) (forward : Bool) (offset : Nat) :
         | none, none => .ok .notFound
 
 /-- The model's answer to the matches of `pattern` in `text` that start from
-`start` up to `stop`, for a literal pattern. -/
-def matchesIn (text : String) (pattern : String) (start stop : Nat) : Except TextError Matched :=
+`start` up to `stop`, with `case`, for a literal pattern. -/
+def matchesIn (text : String) (pattern : String) (case : SearchCase) (start stop : Nat) :
+    Except TextError Matched :=
   if !(isPosition text start && isPosition text stop && start ≤ stop) then .error .badRange
   else
-    match literalOf pattern with
+    match (literalOf pattern).map (·.searched pattern case) with
     | none => .ok (.invalid notLiteral)
     | some literal =>
       .ok
@@ -1207,8 +1258,8 @@ def answer (content : TextContent) : (query : TextQuery) → Except TextError qu
     match motion? content.contents motion offset with
     | some position => .ok position
     | none => .error .badPosition
-  | .search pattern forward offset => search content.contents pattern forward offset
-  | .matches pattern start stop => matchesIn content.contents pattern start stop
+  | .search pattern case forward offset => search content.contents pattern case forward offset
+  | .matches pattern case start stop => matchesIn content.contents pattern case start stop
   | .unmatched bracket opening forward escaped skipQuoted offset =>
     unmatched? content.contents bracket opening forward escaped skipQuoted offset
   | .quoted quote offset => quoted? content.contents quote offset
