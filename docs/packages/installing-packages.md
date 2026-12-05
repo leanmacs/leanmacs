@@ -159,8 +159,9 @@ package itself requires, so that your own require of that name wins over
 the package's (Lake resolves your requires last first). What the package
 requires is read from its own `lake-manifest.json`: in its directory for a
 path package, and for a git package from the one revision it is fetched at
-first, into `.lake/package-install` in your config directory, which is
-removed after. A package that requires none of your requires, or has no
+first, into `.lake/package-install/<name>` in your config directory,
+which is removed after. Several installs may run at once, and each takes
+effect. A package that requires none of your requires, or has no
 manifest, goes after the last package's. A Reservoir package always goes
 after the last: only Lake knows where Reservoir fetches it from. The core's
 `editor-core` stays last. If a git package cannot be fetched,

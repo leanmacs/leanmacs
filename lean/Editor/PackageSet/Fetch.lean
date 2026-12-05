@@ -19,14 +19,15 @@ among them.
   none.
 - **A git package**: `git --version` first, refused as the build refuses
   it (`gitRequired`). Then one revision of the repository is fetched into
-  a scratch directory, `<config>/.lake/package-install`
+  a scratch directory of its own, `<config>/.lake/package-install/<name>`
   (`scratchDirectory`), and the manifest read from it at the require's
   `subDir` (`gitManifestCommands`): `git init -q <scratch>`, `git -C
   <scratch> fetch -q --depth 1 <url> <rev, or HEAD>`, `git -C <scratch>
   show FETCH_HEAD:<subDir/>lake-manifest.json`. The scratch directory is
   removed with `/bin/rm -rf` before the init and after the read, failure
-  included; a job cancelled while it fetches leaves it, and the next
-  install's removal before its init takes it away. A failed init or
+  included; a job cancelled while it fetches (a second install of the same
+  name replaces it) leaves it, and the next install of that name removes
+  it before its init. A failed init or
   fetch says `<name> could not be fetched to read its requires: git
   <step> <how it ended>[: <git's first line>]`; a revision with no
   manifest is none. Each git run is in the config directory with the
@@ -38,11 +39,12 @@ among them.
 
 namespace Editor.PackageSet
 
-/-- The directory a git package's repository is fetched into to read its
-manifest, under the config directory `config`'s `.lake`, which Lake
-already keeps out of the user's sight. -/
-def scratchDirectory (config : String) : String :=
-  s!"{config}/.lake/package-install"
+/-- The directory the git package `name`'s repository is fetched into to
+read its manifest, under the config directory `config`'s `.lake`, which
+Lake already keeps out of the user's sight: one for each package, so two
+installs that fetch at once never share one. -/
+def scratchDirectory (config name : String) : String :=
+  s!"{config}/.lake/package-install/{name}"
 
 /-- How long a fetch of one revision may take. -/
 def fetchPatience : Nat :=
@@ -61,7 +63,7 @@ its `subDir`. None for a package that is not a git one. -/
 def gitManifestCommands (config : String) (require : Require) : Option (Array Process.Command) :=
   match require.source with
   | .git url rev subDir =>
-    let scratch := scratchDirectory config
+    let scratch := scratchDirectory config require.name
     let path := ((subDir.map (· ++ "/")).getD "") ++ "lake-manifest.json"
     some
       #[gitCommand config #["init", "-q", scratch],
@@ -94,7 +96,8 @@ def installedManifest (config : String) (require : Require) :
   | .error how =>
     return .error (gitRequired #[name] how)
   let removeScratch : JobM Unit :=
-    discard <| runOf (rootCommand "/bin/rm" #["-rf", scratchDirectory config]) checkPatience
+    discard <|
+      runOf (rootCommand "/bin/rm" #["-rf", scratchDirectory config require.name]) checkPatience
   -- A cancelled install's scratch directory is taken away here.
   removeScratch
   for (step, verb) in #[(init, "init"), (fetch, "fetch")] do

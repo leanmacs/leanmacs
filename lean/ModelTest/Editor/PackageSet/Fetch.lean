@@ -33,19 +33,19 @@ def git (arguments : Array String) : Process.Command :=
 
 /-- The removal of the scratch directory. -/
 def removal : Process.Command :=
-  rootCommand "/bin/rm" #["-rf", "/c/.lake/package-install"]
+  rootCommand "/bin/rm" #["-rf", "/c/.lake/package-install/d"]
 
 /-- The init of the scratch directory. -/
 def initStep : Process.Command :=
-  git #["init", "-q", "/c/.lake/package-install"]
+  git #["init", "-q", "/c/.lake/package-install/d"]
 
 /-- The fetch of `fetched`'s one revision. -/
 def fetchStep : Process.Command :=
-  git #["-C", "/c/.lake/package-install", "fetch", "-q", "--depth", "1", "https://h/d", "v1"]
+  git #["-C", "/c/.lake/package-install/d", "fetch", "-q", "--depth", "1", "https://h/d", "v1"]
 
 /-- The read of `fetched`'s manifest at its subdirectory. -/
 def showStep : Process.Command :=
-  git #["-C", "/c/.lake/package-install", "show", "FETCH_HEAD:pkg/lake-manifest.json"]
+  git #["-C", "/c/.lake/package-install/d", "show", "FETCH_HEAD:pkg/lake-manifest.json"]
 
 /-- A manifest that pins `agents-api`. -/
 def manifest : String :=
@@ -90,12 +90,13 @@ def packageSetFetchChecks : List Check :=
           (gitManifestCommands "/c" fetched == some #[initStep, fetchStep, showStep] &&
             gitManifestCommands "/c" bare ==
               some
-                #[git #["init", "-q", "/c/.lake/package-install"],
+                #[git #["init", "-q", "/c/.lake/package-install/b"],
                   git
-                    #["-C", "/c/.lake/package-install", "fetch", "-q", "--depth", "1",
+                    #["-C", "/c/.lake/package-install/b", "fetch", "-q", "--depth", "1",
                       "https://h/b", "HEAD"],
                   git
-                    #["-C", "/c/.lake/package-install", "show", "FETCH_HEAD:lake-manifest.json"]] &&
+                    #["-C", "/c/.lake/package-install/b", "show",
+                      "FETCH_HEAD:lake-manifest.json"]] &&
             gitManifestCommands "/c" hello == none &&
             gitManifestCommands "/c" { name := "r", source := .reservoir "lc" none } == none &&
             #[initStep, fetchStep, showStep].all fun command =>

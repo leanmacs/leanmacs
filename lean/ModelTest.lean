@@ -1349,11 +1349,12 @@ The config session's decisions are tested here too, with no elaborator:
   require kept with it, and after the last require with none; the names a
   package's own manifest shares with the lakefile (`sharedNames`),
   `editor-core` never among them; the whole install (`installEdit`), the
-  core still last; and where a path package's own manifest is read;
+  core still last; the requires such an install leaves
+  (`installedRequires`); and where a path package's own manifest is read;
 - `packageSetFetchChecks`: how a package's own manifest is read before
   `:package-install` places it (`Editor/PackageSet/Fetch.lean`), on the
   job and process models: a path package's read in its directory; a git
-  package's fetched into the config's scratch directory, the exact git
+  package's fetched into a scratch directory of its own, the exact git
   commands, the scratch directory removed before and after, failure
   included; git required as the build requires it; a failed fetch said
   with git's first line; a revision with no manifest and a Reservoir

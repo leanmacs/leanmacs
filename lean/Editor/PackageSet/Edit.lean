@@ -372,6 +372,20 @@ def installEdit (config : String) (core : Option String) (text : String) (requir
   withCoreEdit config core text required fun text others =>
     install text others require ((manifest.map (sharedNames others ·)).getD #[])
 
+/-- The requires of the text `installEdit` writes when it installs `require`,
+whose own manifest's text is `manifest`, in a lakefile whose requires are
+`required`, for the running core at `core`, as Lake's loader reads them:
+every `editor-core` taken out, `require` just ahead of the first require it
+shares (`sharedNames`), else after the last, and the core's require
+(`coreRequire`) last. What `:package-install` installs the next package
+against when the reload has not yet read the text it wrote. -/
+def installedRequires (core : String) (required : Array Require) (require : Require)
+    (manifest : Option String) : Array Require :=
+  let others := required.filter (·.name != coreName)
+  let ahead := (manifest.map (sharedNames others ·)).getD #[]
+  let at_ := (others.findIdx? (ahead.contains ·.name)).getD others.size
+  (others.extract 0 at_ ++ #[require] ++ others.extract at_ others.size).push (coreRequire core)
+
 /-- Where a package to install, `require`, has its own `lake-manifest.json`
 to read in place, for the lakefile of the config directory `config`: in
 its directory, made absolute against `config`, for a path require. None for

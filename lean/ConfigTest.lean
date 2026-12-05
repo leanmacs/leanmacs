@@ -103,7 +103,8 @@ show:
 - `packageSetEditChecks`: each text the lakefile's edits make
   (`Editor/PackageSet/Edit.lean`) read back with Lake's TOML loader as
   requiring exactly what the edit meant, a package installed ahead of a
-  require it shares among them;
+  require it shares among them, and the requires `installedRequires`
+  answers for an install being those Lake reads;
 - `packageSetInstallerChecks`: the install script's edit of a config's
   lakefile (`Editor/PackageSet/Installer.lean`, the executable's
   `require-package` mode) on real files in a temporary directory: the

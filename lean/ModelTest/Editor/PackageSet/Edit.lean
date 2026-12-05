@@ -336,6 +336,21 @@ def packageSetEditChecks : List Check :=
             installEdit "/c" none text given dispatcher (some manifest) ==
               .error noCoreDirectory) },
     { name :=
+        "the requires an install leaves are the lakefile's with the package just ahead of the first it shares, else after the last, and the running core's last"
+      run :=
+        let set : Require := { name := "default-set", source := .path "/w/packages" }
+        let agents : Require := { name := "agents-api", source := .path "/r/agents-api" }
+        let gitCore : Require := { name := "editor-core", source := .git "https://h/l" none none }
+        let x : Require := { name := "x", source := .path "/p/x" }
+        let manifest :=
+          "{\"packages\": [{\"type\": \"path\", \"name\": \"«agents-api»\", \"dir\": \"../a\"}]}"
+        let own : Require := { name := "editor-core", source := .path core }
+        pure
+          (installedRequires core #[set, agents, gitCore] x (some manifest) ==
+              #[set, x, agents, own] &&
+            installedRequires core #[set, agents, gitCore] x none == #[set, agents, x, own] &&
+            installedRequires core #[] x none == #[x, own]) },
+    { name :=
         "a path package's own manifest is read in its directory, made absolute against the config directory; a git or Reservoir package has none to read in place"
       run :=
         pure

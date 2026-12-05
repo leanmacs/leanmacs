@@ -892,10 +892,14 @@ globs = ["Config.+"]
   its resolution can win, inherited entries included, and which a job
   reads as JSON where a lakefile may be a program: a path package's in its
   directory, a git package's fetched first, one revision into
-  `<config>/.lake/package-install`, read with `git show` and the directory
+  `<config>/.lake/package-install/<name>`, read with `git show` and the directory
   removed (`installedManifest`, `lean/Editor/PackageSet/Fetch.lean`, in
-  the package's job `package-install`). A Reservoir package keeps the last
-  place: its URL is Reservoir's to choose, and only Lake resolves it.
+  the package's job `package-install`, under a key of the package's name,
+  so installs of different packages run side by side and each takes
+  effect; one made before a reload has read the text the previous wrote is
+  made against that text, `installedRequires` giving its requires). A
+  Reservoir package keeps the last place: its URL is Reservoir's to
+  choose, and only Lake resolves it.
   `mise run install` makes the same edit through the installed editor's
   `require-package` mode (`lean/Editor/PackageSet/Installer.lean`), so the
   agents packages go after a package already requiring `agents-api`.

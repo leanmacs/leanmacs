@@ -30,18 +30,28 @@ editor without this package builds no changed lakefile.
   git package's install runs the job `package-install` (`installWork`)
   first, which reads that manifest (`installedManifest`,
   `lean/Editor/PackageSet/Fetch.lean`: in place for a path, fetched into
-  `<config>/.lake/package-install` for git) and then, on the editor, makes
-  the edit from the lakefile as the last reload read it and starts the
-  edit job; a manifest that cannot be fetched is said, `package-install:
+  `<config>/.lake/package-install/<name>` for git) and then, on the
+  editor, makes the edit and starts the edit job; a manifest that cannot be fetched is said, `package-install:
   <why>`, and nothing is written. A Reservoir package's edit is made at
   once, after the last require. What is refused whatever the package
   requires (a name already required, the core, an editor with no core
-  directory) is said at once, before anything is fetched. The job runs
-  under its own key, `package-install`: a second install while one fetches
-  cancels the first, which writes nothing and says nothing, and the
-  second's removal of the scratch directory before its fetch takes away
-  what the first left. An edit job is not cancelled by an install, nor an
-  install by an edit.
+  directory) is said at once, before anything is fetched. Each install's
+  job runs under a key of its package's name (`installKey`), with a scratch
+  directory of its own: installs of different packages run side by side
+  and each takes effect, and a second install of the same name replaces
+  the first, whose leftover scratch directory the second's removal before
+  its fetch takes away. An install's edit is made against the lakefile as
+  the last reload read it, or, when installs since have written it and no
+  reload has read it yet, against the last text they wrote, with the
+  requires that text has (`installBase`, over `pendingStore`, an unscoped
+  value; `installedRequires`). So its text holds every install of that
+  chain, and its edit job accepts the file holding the reload's text or
+  any text the chain wrote; it cancels a chained edit not yet written,
+  whose package it holds, and its line names every package of the chain:
+  `package-install: added <a>, <b>; reloading`. An edit job is not
+  cancelled by an install, nor an install by an edit; a `:package-remove`
+  or `:package-update` written between leaves the chain's next edit
+  refused as a lakefile changed since the reload.
 - **`:package-remove <name>`** (`removeName`) drops a require, or a
   package of the shipped set the lakefile requires.
 - **`:package-update [<name> [<rev>]]`** (`updateName`): with a rev it
@@ -169,12 +179,13 @@ def editable (command : String) : EditorM (Option (String × Array Require)) := 
 
 /-- Starts the job that writes `edited` over the lakefile, whose text was
 `text`, for `command`, saying `done` once written. -/
-def writeEdit (command text edited done : String) : EditorM Unit := do
+def writeEdit (command text edited done : String) (also : Array String := #[]) : EditorM Unit := do
   let config := (← editorState).packageSet.config
   let path := config ++ "/" ++ Config.LakePackage.lakefileName
   if let .error refusal←
-      startJob editJob [.str command, .str path, .str text, .str edited, .str done] (key :=
-        some editJob) then
+      startJob editJob
+        ([.str command, .str path, .str text, .str edited, .str done] ++ also.toList.map .str)
+        (key := some editJob) then
     message s!"{command}: {refusal.describe}"
 
 /-- Answers an edit: the new text written, or the refusal said. -/
@@ -186,39 +197,152 @@ def edit (command : String) (answer : Except String String) (text done : String)
   | .error why =>
     message s!"{command}: {why}"
 
-/-- The install job's arguments for the config directory `config` and the
-require `require`: its name, its kind and its fields, none written as an
-empty text. -/
-def installArguments (config : String) (require : Require) : List Argument :=
-  let fields :=
+/-- The fields of `require` as plain texts: its name, its kind and its
+fields, none written as an empty text. -/
+def requireFields (require : Require) : List String :=
+  require.name ::
     match require.source with
     | .path directory => ["path", directory]
     | .git url rev subDir => ["git", url, rev.getD "", subDir.getD ""]
     | .reservoir scope version => ["reservoir", scope, version.getD ""]
-  (config :: require.name :: fields).map .str
+
+/-- The require whose fields are `fields` (`requireFields`); none for any
+other texts. -/
+def ofRequireFields? (fields : List String) : Option Require :=
+  let given (value : String) : Option String := if value.isEmpty then none else some value
+  match fields with
+  | [name, "path", directory] => some { name, source := .path directory }
+  | [name, "git", url, rev, subDir] => some { name, source := .git url (given rev) (given subDir) }
+  | [name, "reservoir", scope, version] => some { name, source := .reservoir scope (given version) }
+  | _ => none
+
+/-- The install job's arguments for the config directory `config` and the
+require `require` (`requireFields`). -/
+def installArguments (config : String) (require : Require) : List Argument :=
+  (config :: requireFields require).map .str
 
 /-- The config directory and the require of the install job's arguments
 (`installArguments`); none for any other arguments. -/
-def ofInstallArguments? (arguments : List Argument) : Option (String × Require) :=
-  let given (value : String) : Option String := if value.isEmpty then none else some value
-  match arguments with
-  | [.str config, .str name, .str "path", .str directory] =>
-    some (config, { name, source := .path directory })
-  | [.str config, .str name, .str "git", .str url, .str rev, .str subDir] =>
-    some (config, { name, source := .git url (given rev) (given subDir) })
-  | [.str config, .str name, .str "reservoir", .str scope, .str version] =>
-    some (config, { name, source := .reservoir scope (given version) })
+def ofInstallArguments? (arguments : List Argument) : Option (String × Require) := do
+  let texts ←
+    arguments.mapM fun
+        | .str text => some text
+        | _ => none
+  let config :: fields := texts | none
+  return (config, ← ofRequireFields? fields)
+
+/-- The key the install of the package `name` runs under: one for each
+name, so a second install of another package never cancels the first, and
+a second install of the same name replaces its own. -/
+def installKey (name : String) : String :=
+  s!"{installJob} {name}"
+
+/-- The installs made since the reload last read the lakefile ("The
+`package-set` package", in the module docs): the text the reload had read
+when the first was made (`base`), each text the installs wrote, in order,
+the requires of the last, and the packages they added. -/
+structure Pending where
+  /-- The lakefile's text as the reload read it before the first. -/
+  base : String
+  /-- Each text the installs wrote, in order. -/
+  written : Array String
+  /-- The requires of the last text written, as Lake's loader reads them
+  (`installedRequires`). -/
+  required : Array Require
+  /-- The names of the packages they added, in order. -/
+  added : Array String
+  deriving BEq, Repr
+
+/-- A require as a value: its fields (`requireFields`). -/
+def requireValue (require : Require) : Value :=
+  .list ((requireFields require).map .str)
+
+/-- The require a value holds (`requireValue`). -/
+def ofRequireValue? : Value → Option Require
+  | .list items =>
+    (items.mapM (m := Option) fun
+          | Value.str text => some text
+          | _ => none).bind
+      ofRequireFields?
   | _ => none
 
+/-- The texts of a value that is a list of texts. -/
+def textsOf? : Value → Option (Array String)
+  | .list items =>
+    (items.mapM (m := Option) fun
+          | Value.str text => some text
+          | _ => none).map
+      List.toArray
+  | _ => none
+
+/-- Where the installs not yet read by a reload are kept: an unscoped
+value, which no restart keeps (a restart reloads). -/
+def pendingStore : Store (Option Pending) :=
+  { name := "package-set.pending-installs", version := 1, initial := none
+    encode := fun
+      | none => .null
+      | some pending =>
+        .record
+          [("base", .str pending.base), ("written", .list (pending.written.toList.map .str)),
+            ("required", .list (pending.required.toList.map requireValue)),
+            ("added", .list (pending.added.toList.map .str))]
+    decode := fun
+      | .null => some none
+      |
+      .record
+          [("base", .str base), ("written", written), ("required", .list required),
+            ("added", added)] =>
+        do
+        let written ← textsOf? written
+        let added ← textsOf? added
+        let required ← required.toArray.mapM ofRequireValue?
+        return some { base, written, required, added }
+      | _ => none }
+
+/-- What the next install is made against, given the lakefile `text` and
+requires `required` the last reload read: the last text the pending installs
+wrote and its requires, while the reload has not read anything since the
+first was made; else the reload's. With them, the texts an edit made
+against them accepts in the file (the reload's and each written since, all
+of whose installs the new text holds), and the packages added so far. -/
+def installBase (text : String) (required : Array Require) :
+    EditorM (String × Array Require × Array String × Array String) := do
+  match (← editorState).workspaces.getUnscoped pendingStore with
+  | some pending =>
+    match pending.written.back? with
+    | some last =>
+      if pending.base == text then
+        return (last, pending.required, #[pending.base] ++ pending.written, pending.added)
+      else
+        return (text, required, #[text], #[])
+    | none =>
+      return (text, required, #[text], #[])
+  | none =>
+    return (text, required, #[text], #[])
+
 /-- The install of `require`, whose own manifest's text is `manifest`, made
-from the lakefile as the last reload read it (`installEdit`) and written by
-the edit job. -/
+against the lakefile as the last reload read it, or as the installs since
+wrote it (`installBase`), and written by the edit job, which accepts the
+file holding any text of the chain: the new text holds each of their
+packages. -/
 def installed (require : Require) (manifest : Option String) : EditorM Unit := do
-  let some (text, required) ← editable installName | return
+  let some (read, readRequired) ← editable installName | return
   let packageSet := (← editorState).packageSet
-  edit installName
-      (installEdit packageSet.config packageSet.coreDirectory text required require manifest) text
-      s!"{installName}: added {require.name}"
+  let (text, required, accepted, added) ← installBase read readRequired
+  match installEdit packageSet.config packageSet.coreDirectory text required require manifest,
+    packageSet.coreDirectory with
+  | .ok edited, some core =>
+    let added := added.push require.name
+    Workspace.setUnscoped pendingStore
+        (some
+          { base := accepted[0]!, written := accepted.extract 1 accepted.size |>.push edited
+            required := installedRequires core required require manifest, added })
+    writeEdit installName accepted[0]! edited
+        s!"{installName}: added {", ".intercalate added.toList}" (accepted.extract 1 accepted.size)
+  | .error why, _ =>
+    message s!"{installName}: {why}"
+  | .ok _, none =>
+    message s!"{installName}: {noCoreDirectory}"
 
 /-- `:package-install` ("The `package-set` package", in the module docs). -/
 def installCommand (call : Call) : EditorM Unit := do
@@ -227,8 +351,9 @@ def installCommand (call : Call) : EditorM Unit := do
   | .error why =>
     message s!"{installName}: {why}"
   | .ok require =>
-    let some (text, required) ← editable installName | return
+    let some (read, readRequired) ← editable installName | return
     let packageSet := state.packageSet
+    let (text, required, _, _) ← installBase read readRequired
     -- What is refused whatever the package requires is said at once, before
     -- anything is fetched.
     if let .error why :=
@@ -240,7 +365,7 @@ def installCommand (call : Call) : EditorM Unit := do
       return
     if let .error refusal←
         startJob installJob (installArguments packageSet.config require) (key :=
-          some installJob) then
+          some (installKey require.name)) then
       message s!"{installName}: {refusal.describe}"
 
 /-- `:package-remove` ("The `package-set` package", in the module docs). -/
@@ -300,10 +425,17 @@ not the text the edit was made from; else the edited text written beside
 it and moved over it. Its command says what was done and asks for a
 reload. -/
 def editWork (arguments : List Argument) : Work := fun _ => do
-  let .str command :: .str path :: .str text :: .str edited :: .str done :: _ := arguments
+  let .str command :: .str path :: .str text :: .str edited :: .str done :: also := arguments
     | throw s!"{editJob}: its arguments are not an edit"
+  -- The texts an install made against the installs since the last reload
+  -- also accepts (`installed`).
+  let accepted :=
+    text ::
+      also.filterMap fun
+        | .str text => some text
+        | _ => none
   let current ← readText path
-  unless current == some text do
+  unless current.any accepted.contains do
     return message s!"{command}: the lakefile changed since the last reload; :reload and try again"
   let temporary := path ++ ".leanmacs-edit"
   discard <| File.remove temporary

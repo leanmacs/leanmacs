@@ -91,6 +91,17 @@ def packageSetEditChecks (_ : Unit) : List Check :=
         let manifest :=
           "{\"packages\": [{\"type\": \"git\", \"name\": \"«agents-api»\", \"url\": \"https://h/r\", \"rev\": \"abc\"}]}"
         after (installEdit "/c" (some core) text required dispatcher (some manifest))
-            #[required[0]!, dispatcher, required[1]!, own] }]
+            #[required[0]!, dispatcher, required[1]!, own] },
+    { name :=
+        "the requires installedRequires answers for an install are those Lake reads of the text the install wrote, shared or not"
+      run := do
+        let some required ← read lakefile | return false
+        let shared :=
+          "{\"packages\": [{\"type\": \"path\", \"name\": \"«hello»\", \"dir\": \"../hello\"}]}"
+        let x : Require := { name := "x", source := .path "/p/x" }
+        let both (manifest : Option String) : IO Bool :=
+          after (installEdit "/c" (some core) lakefile required x manifest)
+            (installedRequires core required x manifest)
+        return (← both (some shared)) && (← both none) }]
 
 end ConfigTest

@@ -84,7 +84,7 @@ runs them, the fetch exiting `fetchCode` with `fetchError`. -/
 def fetching (fetchCode : Nat := 0) (fetchError : String := "") : Array Process.Script :=
   let commands := (gitManifestCommands "/c" dispatcher).getD #[]
   #[replied (gitCommand "/c" #["--version"]) 0 "git version 2\n",
-      replied (rootCommand "/bin/rm" #["-rf", scratchDirectory "/c"])] ++
+      replied (rootCommand "/bin/rm" #["-rf", scratchDirectory "/c" "d"])] ++
     (commands.extract 0 1).map (Test.PackageSet.replied ·) ++
     (commands.extract 1 2).map (Test.PackageSet.replied · fetchCode "" fetchError)
 
@@ -271,7 +271,7 @@ def packageSetCommandChecks : List Check :=
           let plain := drained (invoked bare installName [.str "hello /h"])
           pure
             (edit (some pinsG) != edit none &&
-              invoking.startedJobs.contains (installJob, some installJob) &&
+              invoking.startedJobs.contains (installJob, some (installKey "hello")) &&
               bytesAt done "/c/lakefile.toml.leanmacs-edit" == edit (some pinsG) &&
               done.reloads == driver.reloads + 1 &&
               done.loop.state.echo == s!"{installName}: added hello; reloading" &&
@@ -285,7 +285,7 @@ def packageSetCommandChecks : List Check :=
           (installEdit "/c" (some coreDirectory) text required dispatcher (some pinsG)).toOption.map
             (·.toUTF8)
         let commands := (gitManifestCommands "/c" dispatcher).getD #[]
-        let removal := rootCommand "/bin/rm" #["-rf", scratchDirectory "/c"]
+        let removal := rootCommand "/bin/rm" #["-rf", scratchDirectory "/c" "d"]
         match commandDriver (runningWith facts) (fetching ++ shown ++ writes text) with
         | some driver =>
           let done := drained (invoked driver installName [.str "d https://h/d v1"])
@@ -297,6 +297,31 @@ def packageSetCommandChecks : List Check :=
                 #[gitCommand "/c" #["--version"], removal] ++ commands ++
                   #[removal, rootCommand "/bin/cat" #["/c/lakefile.toml"],
                     rootCommand "/bin/mv" #["/c/lakefile.toml.leanmacs-edit", "/c/lakefile.toml"]])
+        | none => pure false },
+    { name :=
+        "two installs of different packages started back to back, the second before the first's git fetch has ended, both take effect: neither cancels the other, the second is made against the text the first wrote, and the last lakefile written requires both, each ahead of the require it shares, the core last, the done line naming both"
+      run :=
+        let (facts, text, required) := sharing
+        let cat := replied (rootCommand "/bin/cat" #["/h/lake-manifest.json"]) 0 pinsG
+        let afterD :=
+          (installEdit "/c" (some coreDirectory) text required dispatcher
+                (some pinsG)).toOption.getD
+            ""
+        let withD := installedRequires coreDirectory required dispatcher (some pinsG)
+        let expected :=
+          (installEdit "/c" (some coreDirectory) afterD withD hello (some pinsG)).toOption.map
+            (·.toUTF8)
+        match commandDriver (runningWith facts) (fetching ++ shown ++ #[cat] ++ writes text) with
+        | some driver =>
+          let first := invoked driver installName [.str "d https://h/d v1"]
+          let second := invoked first installName [.str "hello /h"]
+          let both := drained second
+          pure
+            (second.startedJobs.contains (installJob, some (installKey "d")) &&
+              second.startedJobs.contains (installJob, some (installKey "hello")) &&
+              expected.isSome &&
+              bytesAt both "/c/lakefile.toml.leanmacs-edit" == expected &&
+              both.loop.state.echo == s!"{installName}: added d, hello; reloading")
         | none => pure false },
     { name :=
         ":package-install of a git package with no git that works says git is required, writes nothing and does not reload"
@@ -329,7 +354,7 @@ def packageSetCommandChecks : List Check :=
               done.loop.state.echo ==
                 s!"{installName}: d could not be fetched to read its requires: git fetch exited with status 128: fatal: repository 'https://h/d' not found" &&
               done.jobs.processes.started.back? ==
-                some (rootCommand "/bin/rm" #["-rf", scratchDirectory "/c"]))
+                some (rootCommand "/bin/rm" #["-rf", scratchDirectory "/c" "d"]))
         | none => pure false },
     { name :=
         ":package-install of a Reservoir package starts the edit job at once, after the last require, with no install job and no git run"
@@ -342,7 +367,7 @@ def packageSetCommandChecks : List Check :=
           let done := drained invoking
           pure
             (invoking.startedJobs.contains (editJob, some editJob) &&
-              !invoking.startedJobs.contains (installJob, some installJob) &&
+              !invoking.startedJobs.contains (installJob, some (installKey "batteries")) &&
               bytesAt done "/c/lakefile.toml.leanmacs-edit" ==
                 (installEdit "/c" (some coreDirectory) text required batteries none).toOption.map
                   (·.toUTF8) &&
@@ -356,7 +381,7 @@ def packageSetCommandChecks : List Check :=
         | some driver =>
           let invoking := invoked driver installName [.str "g https://h/g"]
           pure
-            (!invoking.startedJobs.contains (installJob, some installJob) &&
+            (!invoking.startedJobs.contains (installJob, some (installKey "g")) &&
               invoking.loop.state.echo == s!"{installName}: the lakefile already requires g")
         | none => pure false },
     { name :=
