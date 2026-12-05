@@ -262,6 +262,21 @@ the focused view's cursor's head is at: `head: <offset>`. -/
 def headProbe : String :=
   "test-probe-head"
 
+/-- The name of the check's command that sets the focused view's selection
+to one range, from the byte its first word names, the anchor, to the byte
+its second names, the head, its shape kept: what `v` and a motion leave
+under the Vim scheme, which the stage does not run. -/
+def selectName : String :=
+  "test-select"
+
+/-- The name of the check's command that says, in the echo area, the
+focused view's selection's primary range and the text between its ends,
+the head's byte included, as a yank of a visual selection takes it:
+`selection: <anchor>-<head> [<text>]`, each line feed written ` | `, or
+`selection: none`. -/
+def selectionProbe : String :=
+  "test-probe-selection"
+
 /-- The name of the check's command that says, in the echo area, the
 unnamed register (`Register.unnamedName`): `register: <linewise|charwise>
 <its text>`, each line feed written ` | `, or `register: none`. -/
@@ -468,7 +483,10 @@ into the input region or on the marker's last byte, and say its row;
 view's scroll anchor, how many rows it shows and whether the transcript's
 last row is among them, and place the anchor on a row or at the marker's
 start, the cursor left as it is; `test-probe-head`, which
-says the byte its cursor's head is at; `test-probe-register`, which says
+says the byte its cursor's head is at; `test-select <anchor> <head>` and
+`test-probe-selection`, which set the focused view's selection to one
+range and say its ends and the text between them, the head's byte
+included; `test-probe-register`, which says
 the unnamed register, line-wise or not, and its text; `test-probe-parts [face]`,
 which says the focused buffer's spans, or those of one face, links and
 folds; `test-probe-rendered <n> <index>`, which says how many block
@@ -693,6 +711,23 @@ def probePackage : Package :=
       commandWith headProbe fun call => do
           let head ← Links.headOf call
           message s!"head: {(head.map toString).getD "none"}"
+      commandWith selectName fun call => do
+          let some [anchor, head] := (wordsOf call).mapM String.toNat? | return
+          let view := call.target.window.id
+          if let .ok selection← view.selection then
+            discard <|
+                view.select
+                  { selection with
+                    ranges := #[⟨anchor, head⟩], primary := 0 }
+      exCommand selectName selectName (takes := .text)
+      commandWith selectionProbe fun call => do
+          let text := call.target.buffer.text
+          let .ok selection ← call.target.window.id.selection | message "selection: none"
+          let some range := selection.ranges[selection.primary]? | message "selection: none"
+          let stop := min (← text.byteLength) (max range.anchor range.head + 1)
+          let covered ← text.slice (min range.anchor range.head) stop
+          message
+              s!"selection: {range.anchor}-{range.head} [{" | ".intercalate (covered.splitOn "\n")}]"
       commandWith registerProbe fun _ => do
           match (← editorState).register? Register.unnamedName with
           | some register =>

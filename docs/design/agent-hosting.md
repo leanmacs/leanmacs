@@ -287,9 +287,14 @@ service alone: its setup (`Acp.setup`) registers what follows.
   the input region's marker row and the input region, the buffer's
   editable tail ("The input region", below). It is ordinary buffer text, so
   evil's motions and search work in it. The cursor rule is read over the
-  transcript: a view whose cursor is on the transcript's last line follows
-  its end, one in the input area stays where it was against the region,
-  where the core keeps it, and every other keeps its row. A view that
+  transcript: a view whose cursor, collapsed, is on the transcript's last
+  line follows its end, one in the input area stays where it was against
+  the region, where the core keeps it, and every other keeps its
+  selection's two ends, each at its row and column, clamped to the new
+  text, so a cursor keeps its column and a selection being made (`v` and a
+  motion) keeps the text between its ends. A view whose selection is not
+  collapsed is kept even on the last line, so streamed output does not
+  take the selection away (task agent-conversation-visual-selection). A view that
   follows, whose cursor is on the transcript's last line or in the input
   area, has its scroll placed so that the transcript's newest row is
   shown, and every other keeps its cursor's row and its top row
@@ -419,6 +424,11 @@ service alone: its setup (`Acp.setup`) registers what follows.
   | `C-c ]` / `SPC m ]` | localleader `]` | `agent-next-code` | the cursor to the first byte of the next code block, revealed |
   | `C-c [` / `SPC m [` | localleader `[` | `agent-previous-code` | the cursor to the first byte of the previous code block, revealed |
   | `C-c y` / `SPC m y` | localleader `y` | `agent-copy-code` | the code block at the cursor, without its fence lines, line-wise into the unnamed register, so `p` puts it |
+
+  Under the Vim scheme `j` and `k` are these roles in normal state only: in
+  the visual states a role's key is the state's own (`Bound.role`,
+  `docs/design/keymaps-and-modes.md`, "Mode keys"), so `v j y` and
+  `V j y` select and yank code as anywhere else.
 
   - **A turn** starts at the first byte of a prompt's item, a prompt or a
     replayed user's message, and runs to the next; the start's note
@@ -672,8 +682,10 @@ service alone: its setup (`Acp.setup`) registers what follows.
     (`Scroll.Area.rows`); and a view keeps its scroll position when its
     anchor is at the same row and column of the text as before the write.
   - **Follow is stateless.** Whether a view follows is decided at each
-    write from where its cursor is (`Follow.kind`, `Follow.follows`), and
-    no per-view flag is kept. A cursor moved back into the region is in
+    write from where its cursor is and whether its selection is collapsed
+    (`Follow.kind`, `Follow.follows`), and no per-view flag is kept. A
+    view whose selection is not collapsed is kept, not followed, on the
+    last line too. A cursor moved back into the region is in
     the input area at the next write, so it follows. A flag would need
     rules of its own to set and reset, would have to be kept per window
     and dropped when the window closes, kept in step with motions that
@@ -691,8 +703,16 @@ service alone: its setup (`Acp.setup`) registers what follows.
     too. A view with no text rows (no rectangle, or no height above its
     bottom row) is skipped before any snapshot or request, as the loop's
     follow skips it, so the 0×0 stepped stage and the headless fixture
-    make no more display requests than before. The cursor rule is
-    unchanged: a follower still goes to the start of the last line.
+    make no more display requests than before. A follower's cursor still
+    goes to the start of the last line.
+  - **A kept view keeps its selection**: both ends of its primary range
+    are read as points before the write and put back after it, each at its
+    row, clamped to the transcript's last line, and its column, clamped to
+    the row's length (`Follow.keptPoint`, the rule of the top row below).
+    An end in the input area is left where the core keeps it. So a chunk
+    that streams in while a selection is being made rewrites only bytes
+    after it and leaves the selection, and what `y` would yank, as it was
+    (`selectionChecks`).
   - **A kept view keeps its top row** as it keeps its cursor: its anchor's
     point is read before the write and the anchor placed after it at that
     row, clamped to the transcript's last line, and that column, clamped
@@ -713,6 +733,9 @@ service alone: its setup (`Acp.setup`) registers what follows.
     cursor's row do not fit the view (a draft taller than the view, or one
     line taller than it), the cursor's row wins, as it does for every
     view. There is no centring, `scrolljump` or per-view follow setting.
+    The core reports no view's Vim state to acp, so a selection just begun
+    with `v` on the transcript's last line, before any motion, is
+    collapsed and still follows the next chunk.
   - **The loop's follow** (`Loop.followed`, `Scroll.follow`) is left as it
     is and runs after this, before each scene, holding the cursor and the
     scroll margin.
@@ -720,7 +743,9 @@ service alone: its setup (`Acp.setup`) registers what follows.
     target, `shown` and the clamp), `AcpTest.Linked`'s `autoscrollChecks`
     (each criterion on the stepped host over `agents-api`'s fake, with a
     sized frame read through `test-probe-scroll`, and the cursor
-    `agent-start` leaves in the region) and `resumeChecks`' check that a
+    `agent-start` leaves in the region), `selectionChecks` (a selection
+    and a cursor's column kept across a splice and a whole write, and a
+    selection on the last line kept) and `resumeChecks`' check that a
     resumed session's new buffer has its cursor at the region's start.
 - **How each item is shown is a choice** (`AgentsApi.ConversationView`,
   `AgentsApi/View.lean`): a structure of pure functions, one an item kind,

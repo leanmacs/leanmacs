@@ -12,7 +12,8 @@ reads the cursor alone, so a cursor moved back into the region follows at
 the next write whatever it was before (agent-chat-interface phase 9's
 **criterion 4**, stateless). A following view's scroll aims for the later
 of its cursor and the transcript's last byte (`target`), and is kept when
-the last row's start is among the rows it shows (`shown`); a kept view's
+the last row's start is among the rows it shows (`shown`); a view whose
+selection is not collapsed is kept even on the last line; a kept view's
 top row is put back at its row and column, clamped (`keptPoint`). The test
 driver's root, `AcpTest/Model.lean`, runs them.
 -/
@@ -45,6 +46,16 @@ def generatedFollowChecks : List Check :=
             (kind true 4 1 4 (some 15) 20 == .kept 1 && kind false 12 3 4 (some 15) 20 == .kept 3 &&
               kind false 14 4 4 none 20 == .kept 4)
             s!"{repr (kind true 4 1 4 (some 15) 20)}" },
+    { name :=
+        "a view whose selection is not collapsed is kept on its row even on the last line, a collapsed one there still follows, and the input area's kinds do not read it"
+      run := do
+        saw
+            (kind true 12 3 4 (some 15) 20 (collapsed := false) == .kept 3 &&
+              kind true 14 4 4 none 20 (collapsed := false) == .kept 4 &&
+              kind true 12 3 4 (some 15) 20 (collapsed := true) == .follows &&
+              kind true 20 3 4 (some 15) 20 (collapsed := false) == .region &&
+              kind true 15 3 4 (some 15) 20 (collapsed := false) == .trailer 5)
+            s!"{repr (kind true 12 3 4 (some 15) 20 (collapsed := false))}" },
     { name := "with no transcript end nothing is in the region or on the trailer"
       run := do
         saw (kind true 20 2 4 none 20 == .kept 2 && kind true 25 3 4 none 20 == .follows)

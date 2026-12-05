@@ -13,7 +13,10 @@ anchors, and places them.
   `[transcriptEnd, generatedEnd)` on the trailer's bytes (`trailer`), which
   keeps its distance back from the generated part's end. Otherwise, with
   the follow rule, a head on the transcript's last line or the row after
-  it follows (`follows`), and every other is kept on its row (`kept`).
+  it follows (`follows`) when the view's selection is collapsed, and every
+  other is kept on its row (`kept`): a selection being made (`v` and a
+  motion, whose anchor and head differ) holds still even on the last line,
+  so the output that streams in does not take it away.
 - **Follow is stateless** (Decision 1 of agent-chat-interface phase 9).
   Whether a view follows (`follows`: the region, the trailer and the last
   line) is decided at each write from where its cursor is, and nothing is
@@ -30,6 +33,13 @@ anchors, and places them.
   For a view in the input area that is the cursor's row, with the
   transcript's last row above it; for a view on the last line it is that
   line's last row, the cursor at its start above it.
+- **A kept view's selection**. Both ends of its selection's primary range
+  are read as points before the write and put back after it, each at its
+  row, clamped to the last line, and its column, clamped to the row's
+  length (`keptPoint`, the rule of the scroll anchor below): so a cursor
+  keeps its column as well as its row, and a selection between two rows
+  keeps the text between its ends when the write rewrote none of it. An
+  end in the input area is left where the core keeps it.
 - **A kept view's scroll** (Decision 3). Its anchor's point before the
   write is put back after it at the same row, clamped to the last line,
   and the same column, clamped to the row's length (`keptPoint`), as its
@@ -67,12 +77,13 @@ def inInput (head : Nat) (transcriptEnd : Option Nat) : Bool :=
 (read only outside the input area), of a buffer whose followed lines are
 `count`, whose transcript ends at `transcriptEnd` (none with no tail) and
 whose generated part ends at `generatedEnd`, with the follow rule when
-`follow` (the module docs, "The sort"). -/
-def kind (follow : Bool) (head row count : Nat) (transcriptEnd : Option Nat) (generatedEnd : Nat) :
-    Kind :=
+`follow`, its selection collapsed (anchor and head at one byte) when
+`collapsed` (the module docs, "The sort"). -/
+def kind (follow : Bool) (head row count : Nat) (transcriptEnd : Option Nat) (generatedEnd : Nat)
+    (collapsed : Bool := true) : Kind :=
   if inInput head transcriptEnd then
     if head < generatedEnd then .trailer (generatedEnd - head) else .region
-  else if follow && row + 1 ≥ count then .follows else .kept row
+  else if follow && collapsed && row + 1 ≥ count then .follows else .kept row
 
 /-- Whether a view of `kind` follows the transcript's end: has its scroll
 placed so that its newest output is shown (the module docs). -/
@@ -91,9 +102,10 @@ at `starts`, those a view shows. -/
 def shown (starts : Array Nat) (lastStart : Nat) : Bool :=
   starts.contains lastStart
 
-/-- Where a kept view's scroll anchor goes back to: at `row`, clamped to
-the last of `count` lines, and at `column`, clamped to `rowLength`, the
-length of that clamped row (the module docs, "A kept view's scroll"). -/
+/-- Where a kept view's scroll anchor, or an end of its selection, goes
+back to: at `row`, clamped to the last of `count` lines, and at `column`,
+clamped to `rowLength`, the length of that clamped row (the module docs,
+"A kept view's selection", "A kept view's scroll"). -/
 def keptPoint (row column count rowLength : Nat) : Nat × Nat :=
   (min row (count - 1), min column rowLength)
 

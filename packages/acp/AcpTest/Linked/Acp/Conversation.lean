@@ -197,6 +197,15 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
   whole write (criterion 3), and follows the next output once back in the
   region or on the last line (criterion 4); and `agent-start` leaves the
   cursor at the region's start, so the first reply is followed.
+- **A selection across a write** (`selectionChecks`, the task
+  agent-conversation-visual-selection), with a reply of a rust block and a
+  paragraph (`codeReply`), a selection set as `v` and a motion leave it
+  (`test-select`) and read with what a yank would take
+  (`test-probe-selection`): one from a code row into the next keeps both
+  ends and its text across a chunk spliced into the message and across a
+  whole write; one whose head is on the transcript's last line is kept,
+  not followed; and a cursor on a kept row keeps its column
+  (`test-probe-head`).
 - **A start request** (`acpStartChecks`, agents-for-packages phase 2):
   `agents-api`'s start contract (`AgentsApiTest/Linked/StartContract.lean`)
   on acp's `agent-start`, on the contract's own stage handed
@@ -2641,6 +2650,89 @@ def acpStartChecks (context : HostContext) (packages : Array Package) : List Che
                     says row "— claude-code in /work/example, item Example task, session sess-0001")
                 s!"lines {lines}; rows {rows}" }]
 
+/-- The reply the selection checks' first chunk sends: a fenced rust block
+and a paragraph after it, the paragraph the transcript's last line. -/
+def codeReply : String :=
+  "```rust\nfn main() {\n    let x = 1;\n}\n```\n\nSome prose."
+
+/-- The focused view's selection, as `test-probe-selection` says it. -/
+def selectionOf (session : Session) : IO String := do
+  session.ask [.run selectionProbe]
+  session.echo
+
+/-- A session started with `Fake.burst 0` and prompted, its first message
+batch `codeReply`: the transcript's lines then, if each step was handled. -/
+def codeStarted (session : Session) (fake : Fake) : IO (Option (Array String)) := do
+  unless ← burstStarted session fake [.event (.chunk (some "msg-1") codeReply)] do
+    return none
+  return some (← conversationLines session)
+
+/-- The checks that a write keeps each view's selection (the task
+agent-conversation-visual-selection, the streaming case): what `v` and a
+motion leave, set with `test-select`, and what a yank of it would take,
+read with `test-probe-selection`, are unchanged across a chunk spliced
+into the message and across a whole write. -/
+def selectionChecks (context : HostContext) (packages : Array Package) : List Check :=
+  [{  name :=
+        "a selection from a code block's row into the next, kept, keeps both ends and the text between them across a chunk spliced into the message and across a whole write"
+      run :=
+        withConversation context packages (Fake.burst 0) fun session fake _ => do
+          let some lines ← codeStarted session fake | return false
+          let some row := rowWhere lines (· == "    let x = 1;") | return false
+          let anchor := startIn lines row "let"
+          let head := bytesOf (lines.extract 0 (row + 1))
+          unless ← exStepped session s!"{selectName} {anchor} {head}" do
+            return false
+          let before ← selectionOf session
+          batched session fake [.event (.chunk (some "msg-1") " More.")]
+          let spliced ← selectionOf session
+          let shown ← echoAfter session s!"{shownProbe} 1"
+          session.ask [.run dropShownName]
+          batched session fake [.event (.chunk (some "msg-1") " Again.")]
+          let whole ← selectionOf session
+          unless ← stopped session do
+            return false
+          saw
+              (says before s!"selection: {anchor}-{head} [let x = 1; | }]" && spliced == before &&
+                says shown "header false" &&
+                whole == before)
+              s!"lines {lines}; before {before}; spliced {spliced}; shown {shown}; whole {whole}" },
+    { name :=
+        "a selection whose head is on the transcript's last line is kept, not followed: its ends and its text are unchanged across a chunk"
+      run :=
+        withConversation context packages (Fake.burst 0) fun session fake _ => do
+          let some lines ← codeStarted session fake | return false
+          let last := lines.size - 1
+          let anchor := bytesOf (lines.extract 0 (last - 1))
+          let head := bytesOf (lines.extract 0 last) + 3
+          unless ← exStepped session s!"{selectName} {anchor} {head}" do
+            return false
+          let before ← selectionOf session
+          batched session fake [.event (.chunk (some "msg-1") " More.")]
+          let after ← selectionOf session
+          unless ← stopped session do
+            return false
+          saw
+              (lines[last]? == some "Some prose." &&
+                says before s!"selection: {anchor}-{head} [ | Some]" &&
+                after == before)
+              s!"lines {lines}; before {before}; after {after}" },
+    { name := "a cursor on a kept row keeps its column, not only its row, across a chunk"
+      run :=
+        withConversation context packages (Fake.burst 0) fun session fake _ => do
+          let some lines ← codeStarted session fake | return false
+          let some row := rowWhere lines (· == "    let x = 1;") | return false
+          let cursor := bytesOf (lines.extract 0 row) + 4
+          unless ← exStepped session s!"{selectName} {cursor} {cursor}" do
+            return false
+          let before ← headOf session
+          batched session fake [.event (.chunk (some "msg-1") " More.")]
+          let after ← headOf session
+          unless ← stopped session do
+            return false
+          saw (before == some cursor && after == some cursor)
+              s!"lines {lines}; before {before}; after {after}" }]
+
 /-- The checks of a conversation through the stepped host, over `packages`,
 the packages the root hands in (`Acp.packages`). -/
 def conversationChecks (context : HostContext) (packages : Array Package) : List Check :=
@@ -2825,6 +2917,7 @@ def conversationChecks (context : HostContext) (packages : Array Package) : List
     renderedChecks context packages ++ toolCallChecks context packages ++
     navigationChecks context packages ++ followChecks context packages ++
     inputChecks context packages ++ historyChecks context packages ++
-    autoscrollChecks context packages ++ acpStartChecks context packages
+    autoscrollChecks context packages ++ selectionChecks context packages ++
+    acpStartChecks context packages
 
 end AcpTest.Linked
