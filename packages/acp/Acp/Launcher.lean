@@ -28,8 +28,11 @@ transient implementation draws it and takes its keys.
   (`fill`), filled in; every other infix and group kept as declared, so a
   later phase adds its rows without changing these. The agent row offers
   the registered agents' names, each once, in first-registration order;
-  the where row the roots of the origin's project's workspaces that can
-  run commands, each labelled by the workspace's label. Each opens on the
+  the where row the roots of the workspaces a session of the origin's
+  project may start in, each labelled by the workspace's label: the
+  project's own that can run commands, each root once, which
+  `AgentsApi.startableWorkspaces` decides for the provider and
+  `agent-start` alike. Each opens on the
   value of the project's latest session, the record with the largest id
   (`Provided.initial`), while it is still offered: otherwise the agent
   `claude-code` (`AgentsApi.defaultAgent`) if it is offered, else the
@@ -112,8 +115,8 @@ structure Scene where
   /-- The names of the agents registered at `AgentsApi.Agent`, in
   registration order, a name registered again among them. -/
   agents : Array String := #[]
-  /-- The origin's project's workspaces that can run commands, in the
-  editor's order. -/
+  /-- The workspaces a session of the origin's project may start in
+  (`AgentsApi.startableWorkspaces`), in the editor's order. -/
   places : Array Place := #[]
   /-- The root of the origin buffer's own workspace, if it has one. -/
   own : Option String := none

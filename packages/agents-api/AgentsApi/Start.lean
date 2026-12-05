@@ -144,32 +144,55 @@ def StartRefusal.describe : StartRefusal → String
   | .noAgent name => s!"{startName}: no agent named {name}"
   | .noPrompt => s!"{startName}: no prompt"
 
+/-- The workspaces of `workspaces` a session of the project `project` may
+start in: the project's own, at a root, where commands can run, each root
+once, the first workspace at it, in the order of `workspaces`. It is the
+one rule `startingWorkspace` accepts a root by and the launcher offers its
+roots by, so the two cannot disagree. -/
+def startableWorkspaces (project : Project.Identity) (workspaces : Array Workspace) :
+    Array Workspace :=
+  workspaces.foldl
+    (fun (held : Array Workspace) (workspace : Workspace) =>
+      match workspace.location.root? with
+      | some root =>
+        if
+            workspace.project.identity == project && workspace.location.can.runCommands &&
+              !held.any (·.location.root? == some root) then
+          held.push workspace
+        else held
+      | none => held)
+    #[]
+
 /-- The workspace a session asked from `target` starts in: with `root?`, the
-workspace of the target buffer's project whose root it is; with none, the
-target buffer's own. Refused when the buffer has no workspace, when no
-workspace of its project is at the root, and when the workspace's location
-cannot run commands. -/
+workspace at that root of the target buffer's project's startable ones
+(`startableWorkspaces`); with none, the target buffer's own. Refused when
+the buffer has no workspace, when no workspace of its project is at the
+root, and when the workspace's location cannot run commands. -/
 def startingWorkspace (target : Target) (root? : Option String) :
     EditorM (Except StartRefusal Workspace) := do
   let state ← editorState
   let some (own, project) := state.workspaceOf? target.window.buffer
     | return .error (.noWorkspace target.buffer.name)
-  let workspace? :=
-    match root? with
-    | none => some own
-    | some root =>
-      let all : Array Workspace := state.workspaces.workspaces.map Prod.fst
-      all.find? fun (workspace : Workspace) =>
-        workspace.project.identity == project.identity &&
-          (workspace.location.root?.map System.FilePath.toString) == some root
-  match workspace? with
-  | some workspace =>
-    if workspace.location.can.runCommands then
-      return .ok workspace
-    else
-      return .error (.cannotRun workspace.label workspace.location.describe)
+  let refuse (workspace : Workspace) : Except StartRefusal Workspace :=
+    .error (.cannotRun workspace.label workspace.location.describe)
+  match root? with
   | none =>
-    return .error (.noWorkspaceAt project.name (root?.getD ""))
+    return if own.location.can.runCommands then .ok own else refuse own
+  | some root =>
+    let at? (workspace : Workspace) : Bool :=
+      (workspace.location.root?.map System.FilePath.toString) == some root
+    let all : Array Workspace := state.workspaces.workspaces.map Prod.fst
+    match (startableWorkspaces project.identity all).find? at? with
+    | some workspace =>
+      return .ok workspace
+    | none =>
+      match
+        all.find? fun workspace =>
+          workspace.project.identity == project.identity && at? workspace with
+      | some workspace =>
+        return refuse workspace
+      | none =>
+        return .error (.noWorkspaceAt project.name root)
 
 /-- Asks for the session `request` describes, from `target`: runs the
 implementation's `agent-start` (`startName`) with the request's arguments,

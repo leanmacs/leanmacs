@@ -1162,26 +1162,19 @@ def settingsProvider : TransientApi.Provider :=
 
 /-- What the launcher's provider reads of the editor from the origin of
 `call` (`Acp/Launcher.lean`): the registered agents' names, the root and
-label of each workspace of the origin buffer's project that can run
-commands, each root once, the origin's own root, and the project's agent
-table. With no workspace, the agents alone. -/
+label of each workspace a session of the origin buffer's project may start
+in (`AgentsApi.startableWorkspaces`, the rule `agent-start` accepts a root
+by), the origin's own root, and the project's agent table. With no
+workspace, the agents alone. -/
 def launcherScene (call : Call) : EditorM Launcher.Scene := do
   let state ← editorState
   let agents := (← Extension.values Agent).map (·.name)
   let some (own, project) := state.workspaceOf? call.target.window.buffer | return { agents }
   let places :=
-    (state.workspaces.workspaces.map Prod.fst).foldl
-      (fun (places : Array Launcher.Place) (workspace : Workspace) =>
-        match workspace.location.root? with
-        | some root =>
-          if
-              workspace.project.identity == project.identity &&
-                workspace.location.can.runCommands &&
-                !places.any (·.root == root.toString) then
-            places.push { root := root.toString, label := workspace.label }
-          else places
-        | none => places)
-      #[]
+    (AgentsApi.startableWorkspaces project.identity
+          (state.workspaces.workspaces.map Prod.fst)).filterMap
+      fun (workspace : Workspace) =>
+      workspace.location.root?.map fun root => { root := root.toString, label := workspace.label }
   return {
       agents, places, own := own.location.root?.map (·.toString)
       records := ← Acp.Table.records project.identity }

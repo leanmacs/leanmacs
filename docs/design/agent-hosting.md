@@ -1149,8 +1149,11 @@ importing `acp`.
 - **The root is looked up in the calling buffer's project**, as a typed
   `agent-start <root>` looks it up: the workspace of that project at the
   root (`AgentsApi.startingWorkspace`, shared by the implementation and the
-  start fake). A root outside the project, or a worktree with no
-  workspace open, is refused.
+  start fake), taken from the workspaces a session may start in
+  (`AgentsApi.startableWorkspaces`: the project's own, at a root, where
+  commands can run, each root once, the first workspace at it), the one
+  rule the launcher offers its roots by too. A root outside the project,
+  or a worktree with no workspace open, is refused.
 - **The refusals are `agent-start`'s**, as data, `AgentsApi.StartRefusal`,
   said by one function, `describe`: a buffer with no workspace, no
   workspace of the project at the root, a location where commands cannot
@@ -1261,7 +1264,10 @@ starts it through the start request
   names registered at `AgentsApi.Agent`, each once, in first-registration
   order), `w` Where (`--where=`, a choice of the roots of the current
   buffer's project's workspaces the editor holds that can run commands,
-  in the editor's order, each labelled by `Workspace.label`) and `n` Name
+  each root once, in the editor's order, each labelled by
+  `Workspace.label`: `AgentsApi.startableWorkspaces`, the rule
+  `agent-start` accepts a root by, so the row offers no root it
+  refuses) and `n` Name
   (`--name=`, an option, its placeholder `derived from the title`). Group
   `Start`: `RET` runs `agent-new-start`, `s` runs
   `agent-new-start-background`. `agent-new` has an ex name; its suffixes

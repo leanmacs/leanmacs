@@ -12,13 +12,18 @@ shape before the name and `visit` were added, a list with more after it,
 and the typed forms of `agent-start` (a root as text, and nothing) read
 as none, so a typed `agent-start` is never a request; a request with no
 agent, prompt, name or `visit` given names `claude-code`, sends no prompt,
-names no session and visits it; and each refusal's words, which are
-`agent-start`'s. The test driver's root,
+names no session and visits it; each refusal's words, which are
+`agent-start`'s; and the workspaces a session may start in
+(`startableWorkspaces`): of the project's alone, those where commands can
+run, each root once, the first workspace at it, in the editor's order, so
+a workspace of another project, one that cannot run commands, one with no
+root and a second at a root already offered are not. The test driver's root,
 `AgentsApiTest/Model.lean`, runs them.
 -/
 
 namespace AgentsApiTest
 
+open Editor
 open AgentsApi
 
 /-- A start request with the default agent. -/
@@ -51,6 +56,25 @@ def fullStart : Start :=
 /-- Every start request the checks write. -/
 def everyStart : List Start :=
   [defaultStart, namedStart, itemStart, quietStart, namedQuietStart, fullStart]
+
+/-- The project the startable workspaces' check asks for. -/
+def startableProject : Project :=
+  { identity := .declared "example", name := "example" }
+
+/-- A workspace of the startable workspaces' check: of `project`, at
+`location`. -/
+def placed (location : Location) (project : Project := startableProject) : Workspace :=
+  { location, project }
+
+/-- The workspaces of the startable workspaces' check, in the editor's
+order: two of the project that can run commands, one of another project,
+one on another machine, where commands cannot run, one known by its branch
+alone, with no root, and a second at the first one's root. -/
+def startableTable : Array Workspace :=
+  #[placed (.local "/work/example"),
+    placed (.local "/work/other-project") { identity := .declared "other", name := "other" },
+    placed (.reachable "ssh" "box" "/work/remote"), placed (.branchOnly "origin" "topic"),
+    placed (.local "/work/example-wt"), placed (.local "/work/example")]
 
 /-- The checks of `AgentsApi/Start.lean`. -/
 def startRequestChecks : List Check :=
@@ -105,6 +129,13 @@ def startRequestChecks : List Check :=
                 "agent-start: no workspace of example is at /work/nowhere",
                 "agent-start: app is /app on pod, where commands cannot run",
                 "agent-start: no agent named claude-code", "agent-start: no prompt"])
-            s!"{said}" }]
+            s!"{said}" },
+    { name :=
+        "a session may start only in the project's own workspaces that can run commands, each root once, in the editor's order"
+      run := do
+        let offered :=
+          (startableWorkspaces startableProject.identity startableTable).map fun workspace =>
+            workspace.location.root?.map (·.toString)
+        saw (offered == #[some "/work/example", some "/work/example-wt"]) s!"{offered}" }]
 
 end AgentsApiTest

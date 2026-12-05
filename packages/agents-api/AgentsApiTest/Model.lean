@@ -30,7 +30,8 @@ imports the test modules and runs their checks:
   malformed list read as none;
 - `startRequestChecks`: the start request (`AgentsApi/Start.lean`), read
   back as it was written, a typed `agent-start`'s arguments read as no
-  request, its default agent, and its refusals' words, `agent-start`'s;
+  request, its default agent, its refusals' words, `agent-start`'s, and
+  the workspaces a session may start in (`startableWorkspaces`);
 - `viewChecks`: the extension point `ConversationView`
   (`AgentsApi/View.lean`), a choice by name, a tool call's line count of
   ten unless a view names another (`outputLines`), and the reader's row
