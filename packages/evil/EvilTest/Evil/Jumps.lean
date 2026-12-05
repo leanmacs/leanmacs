@@ -27,6 +27,16 @@ def onLine (line : Nat) : String :=
     ((List.range 8).map fun index =>
       if index + 1 == line then s!"|{index + 1}" else s!"{index + 1}")
 
+/-- The lines `a foo`, `b`, `c foo`, `d`, `e foo` of the search jump rows
+(Vim 9.1's), with the cursor on line `line` (from 1) before the character
+`column` (from 0). -/
+def searchJumps (line column : Nat) : String :=
+  "\n".intercalate
+    ((["a foo", "b", "c foo", "d", "e foo"].zip (List.range 5)).map fun (text, index) =>
+      if index + 1 == line then
+        String.ofList (text.toList.take column) ++ "|" ++ String.ofList (text.toList.drop column)
+      else text)
+
 /-- The rows of the jump checks, as `evilRows` reads them: the keys, the text
 before with the cursor as a bar, and the text after. -/
 def jumpRows : List (String × String × String) :=
@@ -68,7 +78,18 @@ def jumpRows : List (String × String × String) :=
     ("g g O x <Escape> C-o", "r0\nr1\nr2\nr|3\nr4", "x\nr0\nr1\nr2\nr|3\nr4"),
     ("G k O x <Escape> C-o", "r0\n|r1\nr2", "r0\nx\n|r1\nr2"),
     -- A jump under an operator records.
-    ("/ x RET y n C-o", "|ab\nx\nx", "ab\n|x\nx"), ("y H C-o", "a\n|b\nc", "a\n|b\nc")]
+    ("/ x RET y n C-o", "|ab\nx\nx", "ab\n|x\nx"), ("y H C-o", "a\n|b\nc", "a\n|b\nc"),
+    -- After a search, '' and ` ` go back to where it started, and C-o and
+    -- C-i step through the places / ? n N * # left (Vim 9.1).
+    ("/ f o o RET ' '", searchJumps 2 0, searchJumps 2 0),
+    ("/ f o o RET ` `", searchJumps 2 0, searchJumps 2 0),
+    ("/ f o o RET C-o", searchJumps 2 0, searchJumps 2 0),
+    ("/ f o o RET n C-o", searchJumps 2 0, searchJumps 3 2),
+    ("/ f o o RET n C-o C-o", searchJumps 2 0, searchJumps 2 0),
+    ("/ f o o RET n C-o C-i", searchJumps 2 0, searchJumps 5 2),
+    ("? f o o RET C-o", searchJumps 4 0, searchJumps 4 0),
+    ("/ f o o RET N ` `", searchJumps 4 0, searchJumps 5 2),
+    ("* ` `", searchJumps 1 2, searchJumps 1 2), ("# ` `", searchJumps 3 2, searchJumps 3 2)]
 
 /-- The jump list of the view `view` of `driver`, as the offsets its entries'
 markers are at, and its index; `none` when an entry is no held place. -/
@@ -129,6 +150,12 @@ def evilJumpChecks : List Check :=
               some (some ([3], 1)) &&
             ((evilDriver "a\n|b\nc").map fun driver => evilJumpOffsets (evilFed driver "G C-o")) ==
               some (some ([2, 4], 0)) },
+    { name :=
+        "a search records the one place it started from, as Vim 9.1's / from line 2 leaves the jump list [(2,1)] at index 1"
+      run :=
+        return ((evilDriver (searchJumps 2 0)).map fun driver =>
+              evilJumpOffsets (evilFed driver "/ f o o RET")) ==
+            some (some ([6], 1)) },
     { name :=
         "a split copies the jump list to the new window, and each window then moves through its own"
       run :=

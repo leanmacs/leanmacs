@@ -307,7 +307,9 @@ registers for evil (`Evil/Compiled.lean`), on the loop's driver:
   exact column, with a count, under an operator, as `:help jumplist`'s
   example scaled to eight lines, an entry following lines inserted above
   it, a failed search and the motions that are no jump recording nothing,
-  and a split's copy of the list moved through on its own;
+  `''`, `` ` ` ``, `C-o` and `C-i` after `/ ? n N * #` and the one place a
+  search records, as Vim 9.1's, and a split's copy of the list moved
+  through on its own;
 - `evilMarkChecks`: `m`, `` ` `` and `'` (`Evil/Marks.lean`): a
   mark set and gone to, exactly and at its line's first non-blank, as a
   jump, under an operator, after an insert above it, the marks not set or
