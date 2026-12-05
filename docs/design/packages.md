@@ -893,7 +893,8 @@ globs = ["Config.+"]
   reads as JSON where a lakefile may be a program: a path package's in its
   directory, a git package's fetched first, one revision into
   `<config>/.lake/package-install/<name>`, read with `git show` and the directory
-  removed (`installedManifest`, `lean/Editor/PackageSet/Fetch.lean`, in
+  removed (`installedManifest`, `lean/Editor/PackageSet/Fetch.lean`, its
+  commands run on the system's git by contract-test's `fetchChecks`, in
   the package's job `package-install`, under a key of the package's name,
   so installs of different packages run side by side and each takes
   effect; one made before a reload has read the text the previous wrote is
