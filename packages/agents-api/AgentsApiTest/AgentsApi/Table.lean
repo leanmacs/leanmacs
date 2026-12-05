@@ -15,7 +15,11 @@ kept across a restart; and the table's tree, read back through the
 store's codec and refused when it is not one. A session's item: kept
 through the codec and across a restart, kept by every change, read as
 none from a hand-written tree of the store's previous version, migrated,
-and found by its reference alone, compared exactly. The test driver's root,
+and found by its reference alone, compared exactly. A user's name: the
+display name while it is set, a title never overwriting it, kept by every
+change, `quiet`, `fresh` and a restart and through the codec, and read as
+none from a hand-written version-2 tree without it, the store still at
+version 2. The test driver's root,
 `AgentsApiTest/Model.lean`, runs them.
 -/
 
@@ -167,6 +171,10 @@ def exampleItem : SessionItem :=
 def itemRecord : AgentRecord :=
   { r0 with item := some exampleItem }
 
+/-- `r0` with a user's name. -/
+def namedRecord : AgentRecord :=
+  { r0 with userName := some "Launcher check" }
+
 /-- One change of each kind `AgentRecord.apply` takes, an event of each
 kind the reducer acts on among them. -/
 def everyChange : List Change :=
@@ -184,6 +192,14 @@ def versionOneRecord : Editor.Value :=
       ("pending", .list []), ("awaiting", .bool false), ("turn", .null), ("lastEnded", .nat 0),
       ("unread", .bool false), ("work", .list []), ("stalled", .bool false), ("heard", .nat 0),
       ("heardAt", .null), ("replaying", .bool false), ("ended", .null)]
+
+/-- `itemRecord`'s tree as the store's version 2 wrote it before a user's
+name was added, field by field: written out by hand, never by
+`encode`. -/
+def versionTwoRecord : Editor.Value :=
+  match versionOneRecord with
+  | .record fields => .record (fields ++ [("item", AgentRecord.encodeItem exampleItem)])
+  | other => other
 
 /-- The checks of `AgentsApi/Table.lean`. -/
 def tableChecks : List Check :=
@@ -348,6 +364,39 @@ def tableChecks : List Check :=
             (Table.store.version == 2 && read == some #[{ r0 with item := none }] &&
               (Table.store.migrate 1 (.str "agents")).isNone &&
               (Table.store.migrate 2 v1).isNone)
+            s!"{repr read}" },
+    { name :=
+        "a user's name is the display name, and a title the agent sets never overwrites it; with none the name is the title's, as before"
+      run := do
+        let titled := namedRecord.apply (.event (.title "Example title"))
+        let plain := r0.apply (.event (.title "Example title"))
+        saw
+            (namedRecord.name == "Launcher check" && titled.name == "Launcher check" &&
+              titled.title == some "Example title" &&
+              plain.name == "Example title" &&
+              r0.userName.isNone &&
+              r0.name == "claude-code 1")
+            s!"{titled.name}, {plain.name}" },
+    { name := "every change, quiet, fresh and a restart keep a user's name, and so does the codec"
+      run := do
+        let lost :=
+          everyChange.filter fun change =>
+            (namedRecord.apply change).userName != namedRecord.userName ||
+              (namedRecord.apply change).afterRestart.userName != namedRecord.userName
+        let all := after namedRecord everyChange
+        let records := #[namedRecord, after namedRecord rowG]
+        let tree := Table.store.encode records
+        saw
+            (lost.isEmpty && all.userName == namedRecord.userName &&
+              namedRecord.quiet.userName == namedRecord.userName &&
+              namedRecord.fresh.userName == namedRecord.userName &&
+              Table.store.decode tree == some records)
+            s!"{repr lost}; {repr (Table.store.decode tree)}" },
+    { name :=
+        "a record the store's version 2 wrote before a user's name was added reads back with none, and the store stays at version 2"
+      run := do
+        let read := Table.store.decode (.list [versionTwoRecord])
+        saw (Table.store.version == 2 && read == some #[itemRecord] && itemRecord.userName.isNone)
             s!"{repr read}" },
     { name :=
         "the records with an item reference are those whose item's reference is exactly it, in table order; one with no item never matches"

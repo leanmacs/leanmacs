@@ -11,6 +11,7 @@ import Acp.Conversation.State
 import Acp.Conversation.Store
 import Acp.Conversation.View
 import Acp.Generated
+import Acp.Launcher
 import Acp.Permissions
 import Acp.Table
 import Acp.Table.Visit
@@ -52,7 +53,25 @@ its name, so this module imports nothing of the crate's binding
   typed or requested, so the words are one function's. A request that
   names an item (`AgentsApi.SessionItem`) has it kept in the session's
   record and its conversation, whose header shows its label; a typed
-  `agent-start` names none.
+  `agent-start` names none. A request may give no first prompt, which
+  sends none; may name the session, a name kept as its record's user's
+  name (`AgentRecord.userName`) and in its conversation, whose header
+  shows it and which the agents list shows as its name; and may ask that
+  the conversation not be shown (`visit` false), so its buffer is made
+  and the focused view and its cursor are left where they were. A typed
+  `agent-start` gives no prompt and no name, and is shown.
+- **`agent-new`** opens the launcher, the transient `agent-new`
+  (`Acp/Launcher.lean`, pure), defined with `TransientApi.define` and
+  drawn by the transient implementation, whose provider
+  (`launcherProvider`) reads the registered agents, the current buffer's
+  project's workspaces and its agent table (`launcherScene`). Its
+  suffixes **`agent-new-start`** (`RET`) and
+  **`agent-new-start-background`** (`s`) ask for the session the values
+  they are handed describe with `AgentsApi.start` (`launch`), never
+  through `agent-start` directly, so the launcher is a front end to the
+  start request: `RET` shows the conversation, its cursor at the start of
+  the input region, and `s` shows nothing. Neither sends a prompt, and
+  neither has an ex name.
 - **`agent-prompt [text]`**, in a conversation buffer: sends the text as a
   prompt, or asks `Prompt: ` for one. It refuses before the session is
   open, and while a prompt is on its way or a turn is in flight. The prompt
@@ -247,9 +266,9 @@ its cursor's row, clamped to the transcript (`Acp.Generated.keepingCursors`,
 its `trailer` the marker). A view that follows, on the last line or in the
 input area, also has its scroll placed so that the transcript's newest row
 is shown, and every other keeps its top row (agent-chat-interface phase 9,
-`Acp.Generated`'s "What a view shows"). `agent-start`, and a resume into a
-new buffer, put the cursor of the view that shows the buffer at the start
-of the input region (`displayInRegion`), so it follows from the session's
+`Acp.Generated`'s "What a view shows"). `agent-start` (unless a start request asks not to visit), and a resume
+into a new buffer, put the cursor of the view that shows the buffer at
+the start of the input region (`displayInRegion`), so it follows from the session's
 first output. Closing it cancels the session's job and drops
 its conversation and its record (`BuffersApi.Closing`); the region's
 unsent text goes with it.
@@ -690,19 +709,20 @@ def eventsCommand (call : Call) : EditorM Unit := do
 
 /-! ## The user's commands -/
 
-/-- What `agent-start` was asked by `call`: a start request
-(`AgentsApi.Start`) gives its root, its agent, its first prompt and its
-item; typed, the root the text names, if any, the default agent, no prompt
-and no item. -/
-def startAsked (call : Call) : Option String × String × Option String × Option SessionItem :=
+/-- What `agent-start` was asked by `call`, as a start request
+(`AgentsApi.Start`) with its root optional: a request gives its own root,
+agent, first prompt, item, name and `visit`; typed, the root the text
+names, if any, the default agent, no prompt, no item, no name, and the
+conversation visited. -/
+def startAsked (call : Call) : Option String × Start :=
   match Start.ofArguments? call.arguments with
-  | some request => (some request.root, request.agent, some request.prompt, request.item)
+  | some request => (some request.root, request)
   | none =>
     let named :=
       match call.arguments with
       | .str text :: _ => if text.trimAscii.isEmpty then none else some text.trimAscii.toString
       | _ => none
-    (named, defaultAgent, none, none)
+    (named, { root := named.getD "" })
 
 /-- Displays the new conversation buffer `id` for the command `opener` acting
 on the view `asking` (`BufferId.display`), with the cursor of the view it is
@@ -716,7 +736,8 @@ def displayInRegion (id : BufferId) (asking : ViewId) (opener : String) : Editor
 
 /-- `agent-start` (the module docs). -/
 def startCommand (call : Call) : EditorM Unit := do
-  let (root?, name, firstPrompt?, item) := startAsked call
+  let (root?, request) := startAsked call
+  let item := request.item
   let workspace ←
     match ← AgentsApi.startingWorkspace call.target root? with
     | .ok workspace =>
@@ -724,16 +745,18 @@ def startCommand (call : Call) : EditorM Unit := do
     | .error refusal =>
       message refusal.describe
       return
-  let some agent ← Agent.named name | message (StartRefusal.noAgent name).describe
-  if firstPrompt?.any (·.trimAscii.isEmpty) then
+  let some agent ← Agent.named request.agent | message (StartRefusal.noAgent request.agent).describe
+  if request.prompt.any (·.trimAscii.isEmpty) then
     message StartRefusal.noPrompt.describe
     return
   let state ← editorState
   let number ← Acp.Table.mint
   let started : Conversation :=
-    { number, agent := agent.name, location := workspace.location, item }
+    { number, agent := agent.name, location := workspace.location, item, name := request.name }
   discard <|
-      Acp.Table.add { id := number, agent := agent.name, location := workspace.location, item }
+      Acp.Table.add
+        { id := number, agent := agent.name, location := workspace.location, item
+          userName := request.name }
   let started := started.noted s!"starting {agent.name} in {started.root}"
   let some id ←
     makeBuffer (state.freeName s!"*agent: {agent.name} {workspace.label}*")
@@ -744,13 +767,14 @@ def startCommand (call : Call) : EditorM Unit := do
   showSettings none started
   match
     ←
-      startJob sessionJob (sessionArguments number agent.name started.root none firstPrompt?)
+      startJob sessionJob (sessionArguments number agent.name started.root none request.prompt)
           (key := some (sessionKey number)) with
   | .error refusal =>
     update number (·.noted s!"{startName}: {refusal.describe}")
   | .ok () =>
     pure ()
-  displayInRegion id call.target.window.id startName
+  if request.visit then
+    displayInRegion id call.target.window.id startName
 
 /-- The conversation of `call`'s buffer, or what `name` says when it is
 none's. -/
@@ -995,7 +1019,7 @@ def resume (call : Call) (record : AgentRecord) (sessionId : String) (buffer? : 
     return
   let resumed : Conversation :=
     { number := record.id, agent := record.agent, location := record.location
-      sessionId := some sessionId, item := record.item }
+      sessionId := some sessionId, item := record.item, name := record.userName }
   let resumed := resumed.noted s!"resuming {record.agent} session {sessionId} in {resumed.root}"
   let id ←
     match buffer? with
@@ -1135,6 +1159,53 @@ def settingsProvider : TransientApi.Provider :=
       if let some conversation := conversation? then
         saveOpening (SettingsMenu.opening conversation)
       return SettingsMenu.provided conversation? t }
+
+/-- What the launcher's provider reads of the editor from the origin of
+`call` (`Acp/Launcher.lean`): the registered agents' names, the root and
+label of each workspace of the origin buffer's project that can run
+commands, each root once, the origin's own root, and the project's agent
+table. With no workspace, the agents alone. -/
+def launcherScene (call : Call) : EditorM Launcher.Scene := do
+  let state ← editorState
+  let agents := (← Extension.values Agent).map (·.name)
+  let some (own, project) := state.workspaceOf? call.target.window.buffer | return { agents }
+  let places :=
+    (state.workspaces.workspaces.map Prod.fst).foldl
+      (fun (places : Array Launcher.Place) (workspace : Workspace) =>
+        match workspace.location.root? with
+        | some root =>
+          if
+              workspace.project.identity == project.identity &&
+                workspace.location.can.runCommands &&
+                !places.any (·.root == root.toString) then
+            places.push { root := root.toString, label := workspace.label }
+          else places
+        | none => places)
+      #[]
+  return {
+      agents, places, own := own.location.root?.map (·.toString)
+      records := ← Acp.Table.records project.identity }
+
+/-- The provider of `agent-new` (`Acp/Launcher.lean`): its rows and the
+values they open on, of the editor as `launcherScene` reads it from the
+origin. It reads memory alone, so it has no refresh. -/
+def launcherProvider : TransientApi.Provider :=
+  { name := Launcher.name
+    compute := fun call t => do
+      return Launcher.provided (← launcherScene call) t }
+
+/-- `agent-new-start` (with `visit` true) and `agent-new-start-background`
+(false), the suffixes of `agent-new`: ask for the session the values they
+are handed describe (`Launcher.request`) with `AgentsApi.start`, as any
+package does, never through acp's `agent-start` directly, so the launcher
+is a front end to the start request. -/
+def launch (visit : Bool) (call : Call) : EditorM Unit := do
+  let own :=
+    ((← editorState).workspaceOf? call.target.window.buffer).bind fun (workspace, _) =>
+      workspace.location.root?.map (·.toString)
+  discard <|
+      AgentsApi.start call.target
+        (Launcher.request (TransientApi.Chosen.optionValue? call) own visit)
 
 /-- `agent-settings-apply`, the suffix of `agent-settings` (the module
 docs): sends one order a row whose value it is handed differs from the
@@ -1432,8 +1503,9 @@ open Acp.Conversation
 at `AgentsApi.Agent`, the default view at `AgentsApi.ConversationView`, the
 default policy, which asks, at `AgentsApi.PermissionPolicy`, the commands,
 the jobs, the modes, the mode-line segment `agent-settings`, the transient
-`agent-settings` with its provider (`TransientApi.define`), the closing
-hook and the ex names. -/
+`agent-settings` with its provider (`TransientApi.define`), the launcher
+`agent-new` with its provider and its suffixes, the closing hook and the
+ex names. -/
 def setup : SetupM Unit := do
   Extension.add claudeCode
   Extension.add defaultView
@@ -1466,6 +1538,9 @@ def setup : SetupM Unit := do
   commandWith setOptionValueName setOptionValueCommand
   TransientApi.define SettingsMenu.transient (provider := some settingsProvider)
   commandWith SettingsMenu.applyName settingsApplyCommand
+  TransientApi.define Launcher.transient (provider := some launcherProvider)
+  commandWith Launcher.startName (launch true)
+  commandWith Launcher.backgroundName (launch false)
   Extension.workJob AgentsApi.Agent sessionJob sessionWork
   workJob sendJob sendWork
   workJob Permissions.auditJob Permissions.auditWork
@@ -1489,5 +1564,6 @@ def setup : SetupM Unit := do
   exCommand listName listName
   exCommand visitName visitName (takes := .text)
   exCommand setOptionName setOptionName (takes := .text)
+  exCommand Launcher.name Launcher.name
 
 end Acp

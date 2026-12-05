@@ -31,7 +31,8 @@ no part in a buffer's editable tail, and the region's marker
 at the region. The lines are:
 
 - **The header**: `<agent> in <root>`, `title: <title>` (`(untitled)`
-  before the agent sets one), `item: <label>` when a package started the
+  before the agent sets one), `name: <name>` when the user named the
+  session at its start, `item: <label>` when a package started the
   session on an item, `mode: <name> (<id>)`, the id alone when no
   offered mode names it and `-` before the agent reports one, and
   `usage: <used> of <size>`, with `, <amount> <currency>` when the agent
@@ -386,9 +387,11 @@ def listedRow (record : AgentRecord) (running : Bool) : String :=
 def defaultView : ConversationView where
   name := ConversationView.defaultName
   header header :=
+    let name := (header.name.map fun name => #[row #[plain s!"name: {name}"]]).getD #[]
     let item := (header.item.map fun item => #[row #[plain s!"item: {item.label}"]]).getD #[]
     (#[row #[faced agentFace header.agent, plain " in ", faced rootFace header.root],
             row #[plain "title: ", faced titleFace (header.title.getD "(untitled)")]] ++
+          name ++
           item ++
           #[row #[plain "mode: ", faced modeFace (modeText header)],
             row #[plain "usage: ", faced usageFace (usageText header)]]).foldl

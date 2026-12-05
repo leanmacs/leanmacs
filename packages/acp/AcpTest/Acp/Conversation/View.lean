@@ -15,7 +15,9 @@ and its permission requests, pure. Each
 header field (the agent, the root, the title, the mode and the usage) has
 one span of its own named face over exactly its value, before any report
 and after, the header's text byte for byte the four rows it was, and with
-a session's item its label's row after the title's; a listed session's
+a session's item its label's row after the title's, and with a user's
+name for the session its row after the title's, before the item's; a
+listed session's
 row names its item's label after its workspace, and one with no item is
 as it was; a turn's
 end is one row under the turn-marker face; every face the view draws is in
@@ -155,6 +157,22 @@ def defaultViewChecks : List Check :=
                 "claude-code in /work/example\ntitle: Example title\nitem: Example task\nmode: Ask (mode-ask)\nusage: 1200 of 200000, 0.01 USD\n" &&
               rich.spans.size == 5)
             rich.text },
+    { name :=
+        "a header with a user's name for the session shows it in a row of its own after the title's and before the item's, byte for byte, in no face"
+      run := do
+        let named := defaultView.header { fullHeader with name := some "Launcher check" }
+        let both :=
+          defaultView.header
+            { fullHeader with
+              name := some "Launcher check"
+              item := some { reference := "rdm:task/example", label := "Example task" } }
+        saw
+            (named.text ==
+                "claude-code in /work/example\ntitle: Example title\nname: Launcher check\nmode: Ask (mode-ask)\nusage: 1200 of 200000, 0.01 USD\n" &&
+              named.spans.size == 5 &&
+              both.text ==
+                "claude-code in /work/example\ntitle: Example title\nname: Launcher check\nitem: Example task\nmode: Ask (mode-ask)\nusage: 1200 of 200000, 0.01 USD\n")
+            s!"{named.text}; {both.text}" },
     { name :=
         "a listed session's row names its item's label after its workspace, and a session with no item is listed as it was"
       run := do

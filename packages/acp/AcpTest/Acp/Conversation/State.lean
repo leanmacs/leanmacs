@@ -13,7 +13,10 @@ from the open and replaced whole by each settings event; and its tree,
 read back as it was written, and a tree written before the calls shown
 whole were kept, holding the old fold field, or before the settings were
 kept, read with none; a conversation with a session's item read back with
-it, and a tree written before the item was kept read with none. The test driver's root,
+it, and a tree written before the item was kept read with none; and a
+conversation with a user's name for its session read back with it, a tree
+written before the name was kept read with none, and the name carried to
+its header. The test driver's root,
 `AcpTest/Model.lean`, runs them.
 -/
 
@@ -188,7 +191,8 @@ def stateChecks : List Check :=
                 .userMessage (some "msg-u1") "Read notes.txt.", .userMessage none ""]
             whole := #["call-edit-1"], turn := some 2, awaiting := true
             ended := some "stopped", replaying := true
-            item := some { reference := "rdm:task/example", label := "Example task" } }
+            item := some { reference := "rdm:task/example", label := "Example task" }
+            name := some "Launcher check" }
         let bare : Acp.Conversation := { number := 2, agent := "other", location := .local "/" }
         saw
             (Acp.Conversation.decode full.encode == some full &&
@@ -233,6 +237,21 @@ def stateChecks : List Check :=
           | .record fields => Editor.Value.record (fields.filter (·.1 != "item"))
           | tree => tree
         saw (Acp.Conversation.decode older == some { held with item := none })
+            s!"{repr (Acp.Conversation.decode older)}" },
+    { name :=
+        "a tree written before the name field decodes with no name and every other field as it was, and a conversation's header carries its name"
+      run := do
+        let held : Acp.Conversation :=
+          { example1 with
+            title := some "Example title", name := some "Launcher check" }
+        let older :=
+          match held.encode with
+          | .record fields => Editor.Value.record (fields.filter (·.1 != "name"))
+          | tree => tree
+        saw
+            (Acp.Conversation.decode older == some { held with name := none } &&
+              held.header.name == some "Launcher check" &&
+              example1.header.name.isNone)
             s!"{repr (Acp.Conversation.decode older)}" }]
 
 end AcpTest

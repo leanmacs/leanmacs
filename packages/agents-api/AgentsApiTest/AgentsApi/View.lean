@@ -14,7 +14,8 @@ view), and one built with another keeps every other field; and the reader's row
 rule: `lines` builds a plain description a line feed a line, `terminated`
 ends a text that does not end in a line feed with one, keeping every part,
 and `rowCount` counts a terminated text's rows; and the fold-key scope
-(`scope`), which prefixes each fold's key and changes nothing else. The
+(`scope`), which prefixes each fold's key and changes nothing else; and a
+header names no session's name unless it is given one. The
 test driver's root,
 `AgentsApiTest/Model.lean`, runs them.
 -/
@@ -117,6 +118,11 @@ def viewChecks : List Check :=
                         folded := true },
                       { start := 3, stop := 5, key := "item 3: heading 1", text := "cd" }] } &&
               ConversationView.scope "header" {} == {})
-            s!"{repr inItem}" }]
+            s!"{repr inItem}" },
+    { name := "a header names no session's name unless it is given one"
+      run := do
+        let header : Header := { agent := "claude-code", root := "/work/example" }
+        let named := { header with name := some "Launcher check" }
+        saw (header.name.isNone && named.name == some "Launcher check") s!"{repr named}" }]
 
 end AgentsApiTest

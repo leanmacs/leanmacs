@@ -117,6 +117,9 @@ structure Header where
   root : String
   /-- The session's title, once the agent sets one. -/
   title : Option String := none
+  /-- The user's name for the session, if they gave one
+  (`AgentRecord.userName`). -/
+  name : Option String := none
   /-- The mode the session reports, once it reports one. -/
   mode : Option String := none
   /-- The modes the agent offers. -/

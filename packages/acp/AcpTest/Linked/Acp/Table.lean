@@ -266,7 +266,8 @@ the session index. -/
 def beforeItemRestart (context : HostContext) (packages : Array Package)
     (model : IO.Ref FileModel) : IO Bool :=
   withStateHost context packages Fake.table model (extra :=
-    #[starterPackage { root, prompt := "done", item := some startedItem }]) fun session _ _ => do
+    #[starterPackage { root, prompt := some "done", item := some startedItem }]) fun session _ _ =>
+    do
     session.send (.restore none)
     session.step
     session.ask [.reload]

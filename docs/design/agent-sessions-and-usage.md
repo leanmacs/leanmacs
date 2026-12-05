@@ -168,35 +168,50 @@ to the session that wants you, in any project, takes one key.
 
 `agent-new` opens a transient (`transient-api`, as the version-control
 porcelain's) with the answers it will use, each defaulted from the last
-launch in this project:
+launch in this project. As built (agent-launcher-and-list phase 1;
+agent-hosting.md, "The launcher, as built"):
 
 ```
 New agent session
-  a  agent       claude-code          (registered agents: claude-code, codex, gemini)
-  w  where       this workspace       (another workspace of the project, or a new worktree)
-  b  branch      -                    (asked when "where" is a new worktree)
-  m  mode        agent's default      (the modes the agent offered last time)
-  n  name        -                    (otherwise derived from the title, as today)
-
+ Session
+  a  Agent       claude-code          (the agents registered at AgentsApi.Agent)
+  w  Where       example@main         (the workspaces of this project the editor holds)
+  n  Name        derived from the title
+ Start
   RET  start and write the first prompt     s  start with no prompt
 ```
 
-- **RET** starts the session and puts the cursor in the input region, so
-  the first prompt is written in the conversation buffer like every other
-  (agent-chat-interface phase 7), not in the minibuffer.
-- **A new worktree** goes through the version-control interface's
-  `addWorktree`, and the session's workspace is that worktree
-  (agent-hosting.md, "Sessions and workspaces").
-- **Mode** is passed only when the agent advertised it; the editor still
-  sends no mode of its own by default (the decision on the user's Claude
-  settings, as amended 2026-12-03, stands: the editor sends no setting of
-  its own, a setting goes out only when the user orders it, and "agent's
-  default" is the default).
-- **It is built on the start API of rdm:roadmap/agents-for-packages
-  phase 2** (a root, a first prompt and, later, an item), so a package's
-  dispatch and the launcher start sessions the same way. If that phase
-  lands first, the launcher is a front end to it; if not, this part
-  builds the API there and that phase reuses it.
+- **RET** starts the session and puts the cursor at the start of the
+  conversation's input region, so the first prompt is written in the
+  conversation buffer like every other (agent-chat-interface phase 7), not
+  in the minibuffer. No prompt is sent.
+- **s** starts the session with no prompt and shows nothing: the focused
+  buffer and its cursor stay where they were.
+- **Where** lists only existing workspaces: those of the current buffer's
+  project that the editor holds and that can run commands, each by its
+  label. A worktree with no workspace open is not offered.
+- **Defaults** come from the project's latest session, the record with
+  the largest id in its agent table, while its agent and its workspace
+  are still offered; otherwise `claude-code` (or the first agent) and the
+  current buffer's own workspace. The name opens unset. The real menu's
+  remembered values (`transient-menu`, per project and across a restart)
+  beat these, and they are the same last launch's values, the name
+  included: answering the name row empty unsets it.
+- **A name** given is the session's name in the conversation's header and
+  in the agents list, kept in the agent table's record as its user's name,
+  which a title never overwrites. A name left empty is derived from the
+  title, as before.
+- **The start API is built** (rdm:roadmap/agents-for-packages phase 2),
+  and the launcher is a front end to it: its suffixes ask for the session
+  with `AgentsApi.start`, whose request gained an optional prompt, a name
+  and whether the conversation is shown (`visit`), so a package's dispatch
+  and the launcher start sessions the same way.
+- **Later rows.** The model, effort and mode rows are
+  rdm:roadmap/agent-model-control phase 4's, added as a group of their
+  own without changing these. A new worktree, with its branch row, is
+  later work (the roadmap's non-goals): it would go through the
+  version-control interface's `addWorktree`, and the session's workspace
+  would be that worktree (agent-hosting.md, "Sessions and workspaces").
 - `agent-start` stays as it is, for scripts and bindings.
 
 ### The agents list
@@ -267,7 +282,7 @@ transient driving the start API on the stepped host with the scripted
 agent.
 
 **Done looks like.** WHEN I start a session THEN one transient asks for
-the agent, the workspace (or a new worktree) and a name, and I type the
+the agent, the workspace (a new worktree deferred) and a name, and I type the
 first prompt in the conversation; WHEN I open the agents list THEN
 sessions are grouped by attention in aligned columns with what each wants
 and how long ago it last did something, and one key takes me to the next

@@ -2563,7 +2563,7 @@ def startedItem : SessionItem :=
 asks for `request`: a package asking for a session as any consumer of
 `agents-api` does; and `itemSessionsName`, an ex command that takes the
 reference as its text, which finds sessions as one does. -/
-def starterPackage (request : Start := { root, prompt := promptText }) : Package :=
+def starterPackage (request : Start := { root, prompt := some promptText }) : Package :=
   { name := "test-starter"
     setup := do
       commandWith startRequestName fun call => discard <| AgentsApi.start call.target request
@@ -2633,7 +2633,7 @@ def acpStartChecks (context : HostContext) (packages : Array Package) : List Che
           "a start request naming a session's item shows its label in the conversation's header, after the title's row, and in the session's row of agent-list"
         run :=
           withConversation context packages workingAgent (extra :=
-            #[starterPackage { root, prompt := promptText, item := some startedItem }])
+            #[starterPackage { root, prompt := some promptText, item := some startedItem }])
             fun session _ _ => do
             session.ask [.reload]
             session.ask [.open opened]

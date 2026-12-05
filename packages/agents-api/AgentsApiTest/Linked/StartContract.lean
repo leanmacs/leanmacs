@@ -1,5 +1,6 @@
 import AgentsApi.Sessions
 import AgentsApi.Start
+import AgentsApi.Table
 import AgentsApiTest.Check
 import AgentsApiTest.Fake
 import Editor.Api
@@ -29,15 +30,17 @@ workspace at `/work/example`), the implementation's packages, and a caller
 package of the contract's own (`callerPackage`), which registers the
 agents `contract-agent` and `contract-unstartable` at `AgentsApi.Agent` and
 the command `contract-start`, which asks for the check's request with
-`AgentsApi.start` and keeps whether it ran, and the command
+`AgentsApi.start` and keeps whether it ran, the command
 `contract-item-sessions`, which says the sessions
 `AgentsApi.sessionsWithItem` finds for `contractItem`'s reference and how
-many it finds for another. Its service `agents` is
+many it finds for another, and the command `contract-session-names`,
+which says the display name (`AgentRecord.name`) of each session of the
+calling buffer's project's agent table (`Table.store`). Its service `agents` is
 `agents-api`'s fake (`AgentsApiTest.Fake`) over `Fake.conversation`, whose
 prompt ends its turn; its process fake runs `contract-agent`'s child,
 paused for ever, and refuses any other.
 
-1. A start request for `/work/example` with the prompt `ask`, from a buffer
+1. A start request for `/work/example` with the first prompt `ask`, from a buffer
    of that workspace: once the caller's command has been handled, and
    before any fake steps, the service has been asked nothing; stepped to
    rest, it was asked to open a session in `/work/example`, and then sent
@@ -51,8 +54,8 @@ paused for ever, and refuses any other.
    is asked nothing and no child starts.
 3. A start request naming an agent nobody registered is refused
    (`StartRefusal.noAgent`): nothing is asked, no child starts.
-4. A start request with a blank prompt is refused (`StartRefusal.noPrompt`):
-   nothing is asked, no child starts.
+4. A start request with a first prompt given and blank is refused
+   (`StartRefusal.noPrompt`): nothing is asked, no child starts.
 5. A start request whose agent's child cannot start, its program refused by
    the process fake, sends the service no order.
 6. A start request naming an item (`contractItem`), stepped to rest,
@@ -60,6 +63,12 @@ paused for ever, and refuses any other.
    the item's reference: `contract-agent`'s, in `/work/example`, with the
    item's label; and none for another reference. The implementation keeps
    the item in the session's record of the agent table.
+7. A start request with no first prompt, stepped to rest, asks the service
+   to open a session in its root, and sends it no order.
+8. A start request naming the session (`contractName`), stepped to rest,
+   leaves its session's record of the agent table with that name as its
+   display name (`AgentRecord.name`): the implementation keeps the name as
+   the record's `userName`.
 
 What happens with no implementation registered at all, `agent-start: no
 such command`, is `AgentsApi.start`'s own, not an implementation's: the
@@ -105,7 +114,17 @@ def firstPrompt : String :=
 /-- The contract's request: a session of `contract-agent` in `startRoot`,
 sent `firstPrompt`. -/
 def startRequest : Start :=
-  { root := startRoot, prompt := firstPrompt, agent := contractAgent.name }
+  { root := startRoot, prompt := some firstPrompt, agent := contractAgent.name }
+
+/-- The name property 8's request gives its session. -/
+def contractName : String :=
+  "Contract session"
+
+/-- The name of the caller's command that says the display name of each
+session of the calling buffer's project's agent table: `names: [<name>,
+…]`. -/
+def callerSessionNames : String :=
+  "contract-session-names"
 
 /-- The item the contract's request names in property 6. -/
 def contractItem : SessionItem :=
@@ -163,7 +182,16 @@ def callerPackage (request : Start) : Package :=
               let root := (record.location.root?.map (·.toString)).getD "?"
               let label := (record.item.map (·.label)).getD "?"
               s!"{record.agent} {root} {label}"
-          message s!"sessions: {said}; other: {other.size}" }
+          message s!"sessions: {said}; other: {other.size}"
+      commandWith callerSessionNames fun call => do
+          let state ← editorState
+          let names :=
+            match state.workspaceOf? call.target.window.buffer with
+            | some (_, project) =>
+              (state.workspaces.getOfProject Table.store project.identity).toList.map
+                AgentRecord.name
+            | none => []
+          message s!"names: {names}" }
 
 /-- The file fake's model: `/work/example` holding an empty
 `lakefile.lean`. -/
@@ -228,6 +256,12 @@ def askedStart (session : Session) : IO String := do
 /-- The sessions of `contractItem`, as `contract-item-sessions` says them. -/
 def itemSessionsOf (session : Session) : IO String := do
   session.ask [.run callerItemSessions]
+  session.echo
+
+/-- The display names of the agent table's sessions, as
+`contract-session-names` says them. -/
+def sessionNamesOf (session : Session) : IO String := do
+  session.ask [.run callerSessionNames]
   session.echo
 
 /-- What the caller's command was answered, as `contract-answers` says it. -/
@@ -304,7 +338,7 @@ def startContractChecks (context : HostContext) (implementation : Array Package)
       { startRequest with agent := "nobody" } (.noAgent "nobody"),
     refusedCheck context implementation
       "start contract 4: a start request with a blank prompt is refused, and nothing starts"
-      { startRequest with prompt := "  " } .noPrompt,
+      { startRequest with prompt := some "  " } .noPrompt,
     { name :=
         "start contract 5: a session whose agent's child cannot start is never sent its first prompt"
       run :=
@@ -325,6 +359,32 @@ def startContractChecks (context : HostContext) (implementation : Array Package)
           saw
               (holdsText sessions
                 "sessions: [contract-agent /work/example Contract task]; other: 0")
-              s!"sessions {sessions}" }]
+              s!"sessions {sessions}" },
+    { name :=
+        "start contract 7: a start request with no first prompt opens a session in its root and sends it no order"
+      run :=
+        withStartStage context implementation { startRequest with prompt := none }
+          fun session fake fakes => do
+          inWorkspace session
+          discard <| askedStart session
+          let requests ← requestsOf fake
+          let opened :=
+            requests.any fun request =>
+              match request with
+              | .open _ cwd _ => cwd == startRoot
+              | _ => false
+          let orders ← ordersSent fake
+          let children ← childrenStarted fakes
+          saw (opened && orders.isEmpty && children == #[contractAgent.command startRoot])
+              s!"requests {repr requests}; orders {repr orders}; children {repr children}" },
+    { name :=
+        "start contract 8: a start request naming the session leaves its record of the agent table with that name"
+      run :=
+        withStartStage context implementation { startRequest with name := some contractName }
+          fun session _ _ => do
+          inWorkspace session
+          discard <| askedStart session
+          let names ← sessionNamesOf session
+          saw (holdsText names s!"names: [{contractName}]") s!"names {names}" }]
 
 end AgentsApiTest.Linked

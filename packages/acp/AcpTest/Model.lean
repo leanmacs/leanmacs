@@ -14,6 +14,7 @@ import AcpTest.Acp.Conversation.SettingsMenu
 import AcpTest.Acp.Conversation.State
 import AcpTest.Acp.Conversation.View
 import AcpTest.Acp.Generated.Follow
+import AcpTest.Acp.Launcher
 import AcpTest.Acp.Permissions.Audit
 import AcpTest.Acp.Permissions.Outbox
 import AcpTest.Acp.Permissions.Policy
@@ -47,6 +48,10 @@ test modules and runs their checks:
   rows its provider computes of a conversation's settings and modes, the
   effort row tied to the session's model, and the orders its suffix sends
   (`Acp/Conversation/SettingsMenu.lean`);
+- `launcherChecks`: the transient `agent-new` as declared, the rows and
+  initial values its provider computes of the agents, workspaces and
+  records it is handed, and the start request its suffixes ask for
+  (`Acp/Launcher.lean`);
 - `claudeCodeChecks`: Claude Code's adapter, with nothing of the editor's
   in its environment, and what `Acp.setup` registers
   (`Acp/ClaudeCode.lean`, `Acp/Conversation.lean`);
@@ -135,6 +140,7 @@ def AcpTest.checks : List AcpTest.Check :=
   AcpTest.codecChecks ++ AcpTest.serviceChecks ++ AcpTest.diffChecks ++ AcpTest.stateChecks ++
     AcpTest.agentSettingsChecks ++
     AcpTest.settingsMenuChecks ++
+    AcpTest.launcherChecks ++
     AcpTest.renderChecks ++
     AcpTest.defaultViewChecks ++
     AcpTest.redrawChecks ++

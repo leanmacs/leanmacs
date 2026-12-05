@@ -13,7 +13,9 @@ never its transcript, which stays in the agent's own store.
 
 - **Identity is three fields**: the id the editor mints (`id`, never
   reused: `Table.mint`), the provider's session id (`sessionId`), and a
-  display name derived from the session's title (`AgentRecord.name`).
+  display name (`AgentRecord.name`): the user's name for the session
+  (`userName`) when one is set, otherwise derived from the session's
+  title, so a title never overwrites a user's name.
 - **Attention** (`AgentRecord.attention`) is `waiting` while a permission
   request is pending, else `working` while a prompt is on its way or a turn
   is in flight, else `finished` (and unread) when a turn or the session
@@ -60,10 +62,16 @@ stop.
   (`AgentsApi.Start.item`), when the record is added; no `Change` alters
   it, and a restart keeps it. The reference is never parsed: it is only
   compared, exactly (`Table.withItem`), and the label only shown, whole.
+- **A user's name** (`AgentRecord.userName`) is set once, from the start
+  request (`AgentsApi.Start.name`), when the record is added, as the item
+  is; no `Change` alters it, and a restart keeps it.
 
 The store is at version 2. Version 1 had no item; its records migrate as
 having none (`Table.migrateFirst`), so a table kept by an older build
-survives the upgrade.
+survives the upgrade. A user's name was added at the same version: a
+missing field reads as null, which is none, so a version-2 tree written
+before it reads back with no user's name, and an older build ignores the
+field.
 
 `acp` (packages/acp/) feeds the table, keeps it in the project's store,
 registers its codec, lists it and resumes a session on its first visit.
@@ -166,6 +174,8 @@ structure AgentRecord where
   ended : Option String := none
   /-- What a package started it to work on, if it did; set once. -/
   item : Option SessionItem := none
+  /-- The user's name for it, if they gave one; set once. -/
+  userName : Option String := none
   deriving DecidableEq, Repr
 
 /-- What happens to a session: one of its events, or a step of the
@@ -224,13 +234,15 @@ namespace AgentRecord
 def nameLimit : Nat :=
   60
 
-/-- Its display name: its title's first line, trimmed and cut at
-`nameLimit` characters, or `<agent> <id>` with no title. -/
+/-- Its display name: the user's name when one is set; otherwise its
+title's first line, trimmed and cut at `nameLimit` characters, or
+`<agent> <id>` with no title. -/
 def name (record : AgentRecord) : String :=
   let fallback := s!"{record.agent} {record.id}"
-  match record.title with
-  | none => fallback
-  | some title =>
+  match record.userName, record.title with
+  | some given, _ => given
+  | none, none => fallback
+  | none, some title =>
     let line := ((title.splitOn "\n").headD "").trimAscii.toString
     if line.isEmpty then fallback else String.ofList (line.toList.take nameLimit)
 
@@ -420,7 +432,7 @@ def encode (record : AgentRecord) : Value :=
       ("work", .list (record.work.toList.map encodeWork)), ("stalled", .bool record.stalled),
       ("heard", .nat record.heard), ("heardAt", optional .nat record.heardAt),
       ("replaying", .bool record.replaying), ("ended", optional .str record.ended),
-      ("item", optional encodeItem record.item)]
+      ("item", optional encodeItem record.item), ("userName", optional .str record.userName)]
 
 /-- The record a tree is (`encode`), if it is one. -/
 def decode : Value → Option AgentRecord
@@ -445,9 +457,11 @@ def decode : Value → Option AgentRecord
     let replaying ← bool? (field fields "replaying")
     let ended ← optional? str? (field fields "ended")
     let item ← optional? decodeItem? (field fields "item")
+    -- A tree written before the field was added holds none: no user's name.
+    let userName ← optional? str? (field fields "userName")
     return {
         id, agent, source, location, sessionId, title, pending, awaiting, turn, lastEnded, unread,
-        work, stalled, heard, heardAt, replaying, ended, item }
+        work, stalled, heard, heardAt, replaying, ended, item, userName }
   | _ => none
 
 end AgentRecord
@@ -502,8 +516,8 @@ def keep (records : Array AgentRecord) : Array AgentRecord :=
 /-- A project's agent table, in its project's store: the cell
 `agents-table`. An implementation that keeps it across a restart registers
 its codec with `keep` (`Table.store.keptAcrossRestart (keep := Table.keep)`).
-At version 2, which added a session's item; a version-1 tree migrates
-(`migrateFirst`). -/
+At version 2, which added a session's item, and later a user's name, read
+as none when missing; a version-1 tree migrates (`migrateFirst`). -/
 def store : Store (Array AgentRecord) :=
   { name := "agents-table", version := 2, initial := #[]
     encode := fun records => .list (records.toList.map AgentRecord.encode)

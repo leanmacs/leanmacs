@@ -1015,8 +1015,10 @@ the agent's id:
 typed events, or a step of the client's (prompted, the prompt's reply, an
 answer taken, opened, resumed, resuming, seen, the watchdog's verdict,
 stopped). Identity is the minted `id`, the provider's `sessionId`, and
-`AgentRecord.name`, the title's first line cut at 60 characters, or
-`<agent> <id>`.
+`AgentRecord.name`: the user's name given at the start
+(`AgentRecord.userName`, agent-launcher-and-list phase 1) when there is
+one, which a title never overwrites; otherwise the title's first line cut
+at 60 characters, or `<agent> <id>`.
 
 - **Attention** reads only the pending tickets, the prompt on its way, the
   turn in flight and the unread mark: `waiting`, else `working`, else
@@ -1126,8 +1128,16 @@ importing `acp`.
 
 - **The start request** is data, `AgentsApi.Start`: the workspace root,
   the agent's name (`claude-code`, `AgentsApi.defaultAgent`, unless it
-  names another) and the first prompt. The port grows by its fields, not by
-  a method per question.
+  names another) and the first prompt, optional since
+  agent-launcher-and-list phase 1 (none sends nothing). That phase also
+  added the user's name for the session (`name`, kept as the record's
+  `userName`) and `visit`: true by default, the conversation shown where
+  the display rules say for `agent-start`, its cursor at the start of the
+  input region; false, its buffer made and nothing shown, the focused view
+  and its cursor left where they were. The arguments are the kind's word,
+  the root, the agent, the prompt as an optional, the item, the name as
+  an optional and `visit` last, read wholly. The port grows by its fields,
+  not by a method per question.
 - **`AgentsApi.start target request`** runs the implementation's
   `agent-start` (`AgentsApi.startName`) by name, as part of the calling
   command, with the request as its arguments (`Start.toArguments`, the
@@ -1144,8 +1154,8 @@ importing `acp`.
 - **The refusals are `agent-start`'s**, as data, `AgentsApi.StartRefusal`,
   said by one function, `describe`: a buffer with no workspace, no
   workspace of the project at the root, a location where commands cannot
-  run, an agent nobody registered, and, for a request alone, a blank
-  first prompt. A typed `agent-start` says its refusals through the same
+  run, an agent nobody registered, and, for a request alone, a first
+  prompt given and blank. A typed `agent-start` says its refusals through the same
   function.
 - **The first prompt is sent once the session has opened, never before,
   and once.** In `acp`, the session job carries it in its arguments and
@@ -1162,7 +1172,10 @@ importing `acp`.
   then an open in the root and the prompt to that session after it, and
   the prompt the only order; each refusal said in `agent-start`'s words
   with nothing asked and no child started; and no order for a session
-  whose child cannot start. `agents-api`'s linked test runs it on the
+  whose child cannot start. Property 7: a request with no prompt opens
+  its session and sends no order. Property 8: a request naming the
+  session leaves its record with that name (`AgentRecord.name`), which
+  the caller reads through the command `contract-session-names`. `agents-api`'s linked test runs it on the
   start fake (`AgentsApiTest/StartFake.lean`), the model, a package that
   registers `agent-start` for a consumer's tests, and `acp`'s on its
   `agent-start`. That `AgentsApi.start` says `agent-start: no such
@@ -1228,6 +1241,70 @@ items.
   journal's recording fake, the list's row with the item and
   `sessionsWithItem` finding the session by its reference alone; and a
   resumed session's header showing the item.
+
+### The launcher, as built (agent-launcher-and-list phase 1)
+
+`agent-new` asks for the answers a session needs in one transient and
+starts it through the start request
+(`docs/design/agent-sessions-and-usage.md`, "Launching").
+
+- **Where it lives.** `packages/acp/Acp/Launcher.lean` is pure: the
+  declared transient, the `Scene` its provider reads, `fill`, `provided`
+  and `request`. It imports `agents-api` and `transient-api` alone,
+  nothing of acp's sessions. The wiring sits in `Acp.setup` beside
+  `agent-settings`'s (`Acp/Conversation.lean`): `launcherScene`, which
+  reads the scene, `launcherProvider`, and `launch`, the suffixes'
+  command, which asks for the session with `AgentsApi.start` alone, never
+  through acp's `agent-start` directly, so the launcher is a front end to
+  the start request.
+- **The rows.** Group `Session`: `a` Agent (`--agent=`, a choice of the
+  names registered at `AgentsApi.Agent`, each once, in first-registration
+  order), `w` Where (`--where=`, a choice of the roots of the current
+  buffer's project's workspaces the editor holds that can run commands,
+  in the editor's order, each labelled by `Workspace.label`) and `n` Name
+  (`--name=`, an option, its placeholder `derived from the title`). Group
+  `Start`: `RET` runs `agent-new-start`, `s` runs
+  `agent-new-start-background`. `agent-new` has an ex name; its suffixes
+  have none.
+- **Defaults.** The provider opens the agent and where rows on the
+  project's latest session, the record with the largest id in its agent
+  table, while those values are still offered; otherwise `claude-code`,
+  or the first agent, and the origin buffer's own workspace. The name
+  opens unset. `transient-menu`'s remembered values, per project and
+  across a restart, beat these; `transient-api`'s fake remembers nothing,
+  so the tests over it see the provider's.
+- **The request.** Each suffix reads the values it is handed by argument
+  (`Chosen.optionValue?`), ignoring any other: an unset agent is the
+  default agent, an unset where the origin's own root (or, from a buffer
+  with no workspace, the empty root, and `agent-start` refuses that buffer
+  with `noWorkspace`'s words), a name trimmed and an empty one none. There is no
+  prompt; `RET` asks with `visit` true, `s` with false.
+- **Rows added later.** The provider fills infixes by their argument and
+  keeps every infix and group it does not know, and the request reads
+  only its own arguments, so agent-model-control phase 4 adds its group of
+  model, effort and mode rows without changing these. A new worktree and
+  its branch row are not built.
+- **The name** is kept in the record's `userName`, set once from the
+  request when `agent-start` adds the record, as the item is; no `Change`
+  alters it and a restart keeps it. The table's store stays at version 2:
+  a missing field reads as none. The conversation holds a copy
+  (`Conversation.name`, from the request, or from the record on a resume)
+  and its header a row `name: <name>` after the title's
+  (`Header.name`), in no face of its own; the agents list shows it as the
+  session's name.
+- **Tests.** In `acp-test` (`AcpTest/Acp/Launcher.lean`): the declared
+  transient, what the provider computes of a scene, its fallbacks, the
+  request, and a foreign group kept and ignored. In `agents-api-test`:
+  the request's new fields through its codec, the record's user's name
+  and its version-2 tree without it. The start contract's properties 7
+  and 8. On the stepped host over `transient-api`'s fake
+  (`AcpTest/Linked/Acp/Launcher.lean`), with two checkouts of one project
+  and two agents: what `agent-new` offers and opens on before and after a
+  launch; `RET` reaching a probe `agent-start` registered after acp's,
+  which keeps the request it is handed, so only a start by name, as
+  `AgentsApi.start` runs it, is seen, with the cursor in the input region
+  and no order sent; `s` leaving the focused buffer and cursor as they
+  were; and a given name in the header and in `agent-list`.
 
 ### The agent's settings, as kept (agent-model-control phase 1)
 
@@ -1695,7 +1772,7 @@ buffer name, so it could not change.
 |---|---|---|
 | Agent id | The editor mints it | Never |
 | Provider session id | The agent | Yes (for Claude Code, on `/clear`) |
-| Display name | Derived from the title the agent writes | Freely |
+| Display name | The user's name given at the start, otherwise derived from the title the agent writes | Freely; a title never overwrites a user's name |
 
 **State is two axes.** One status field conflated two questions.
 

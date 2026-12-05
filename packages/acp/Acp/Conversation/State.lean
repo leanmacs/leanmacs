@@ -46,7 +46,7 @@ A conversation is kept in an unscoped store (`Acp.Conversation.store`,
 items' fields are written with `agents-api`'s argument encoding
 (`AgentsApi/Arguments.lean`), each argument a leaf of the tree. A tree
 written before a field was added reads as the field's default
-(`replaying` false, `whole` and `settings` empty, no `item`), and the `unfolded` field of a tree
+(`replaying` false, `whole` and `settings` empty, no `item`, no `name`), and the `unfolded` field of a tree
 written before folds were the core's is ignored.
 -/
 
@@ -131,6 +131,10 @@ structure Conversation where
   start request, or from the agent table's record on a resume. It never
   changes. -/
   item : Option SessionItem := none
+  /-- The user's name for the session, if they gave one: from the start
+  request, or from the agent table's record (`AgentRecord.userName`) on a
+  resume. -/
+  name : Option String := none
   deriving DecidableEq, Repr
 
 namespace Conversation
@@ -146,8 +150,8 @@ def root (conversation : Conversation) : String :=
 /-- Its header, as a view shows it. -/
 def header (conversation : Conversation) : Header :=
   { agent := conversation.agent, root := conversation.root, title := conversation.title
-    mode := conversation.mode, modes := conversation.modes, usage := conversation.usage
-    item := conversation.item }
+    name := conversation.name, mode := conversation.mode, modes := conversation.modes
+    usage := conversation.usage, item := conversation.item }
 
 /-- `conversation` with `item` added last. -/
 def push (conversation : Conversation) (item : Item) : Conversation :=
@@ -441,7 +445,8 @@ def encode (conversation : Conversation) : Value :=
       ("whole", .list (conversation.whole.toList.map .str)),
       ("turn", optional .nat conversation.turn), ("awaiting", .bool conversation.awaiting),
       ("ended", optional .str conversation.ended), ("replaying", .bool conversation.replaying),
-      ("item", optional AgentRecord.encodeItem conversation.item)]
+      ("item", optional AgentRecord.encodeItem conversation.item),
+      ("name", optional .str conversation.name)]
 
 /-- A natural number's tree. -/
 def nat? : Value → Option Nat
@@ -512,9 +517,11 @@ def decode : Value → Option Conversation
         none
     -- A tree written before the field was added holds none: no item.
     let item ← optional? AgentRecord.decodeItem? (field fields "item")
+    -- A tree written before the field was added holds none: no name.
+    let name ← optional? str? (field fields "name")
     return {
         number, agent, location, buffer, session, sessionId, mode, modes, settings, title, usage,
-        items, whole, turn, awaiting, ended, replaying, item }
+        items, whole, turn, awaiting, ended, replaying, item, name }
   | _ => none
 
 end Conversation

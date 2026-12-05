@@ -1,5 +1,6 @@
 import Acp.ClaudeCode
 import Acp.Conversation
+import Acp.Launcher
 import AcpTest.Check
 import Editor.Config.Packages
 import TransientApi
@@ -17,7 +18,9 @@ asks, at `AgentsApi.PermissionPolicy`, the session and queue commands, their
 jobs and the conversation's and the queue's modes, and the transient
 `agent-settings` with its provider at `TransientApi.Transient` and
 `TransientApi.Provider`, bound under the conversation mode's localleader
-`o`, with nothing refused. The test driver's
+`o`, and the transient `agent-new` with its provider, its ex name and its
+suffixes `agent-new-start` and `agent-new-start-background`, with nothing
+refused. The test driver's
 root, `AcpTest/Model.lean`, runs them; it imports nothing of the crate's
 binding, so it builds `Acp.setup`'s package here rather than taking
 `Acp.package`.
@@ -76,7 +79,7 @@ def claudeCodeChecks : List Check :=
               (policy.map (·.answer request)) == some none)
             s!"agents {repr agents}, views {views.size}, policies {policies.size}" },
     { name :=
-        "acp's package registers alone with nothing refused: its session, queue and agents list commands, agent-send-input, agent-activate, agent-follow-call and agent-show-output and no agent-toggle, the turn and code-block commands, agent-open-url and agent-open-url-confirm, agent-set-option with its ex name and agent-set-option-value with none, the transient agent-settings naming its provider agent-settings and its suffix agent-settings-apply, neither with an ex name, the mode-line segment agent-settings, its jobs agent-session, agent-send, agent-audit and agent-stall, the codec of the agent table, the mode agent-conversation, whose activate is agent-activate, whose next and previous item move between turns, whose localleader p, s, P, N, c, k, ], [, y and o prompt, send the input region, walk the sent prompts back and forward, cancel, stop, move between code blocks, copy one and open the agent settings, and which fills no toggle, the mode agent-permissions, whose localleader a answers, and the mode agent-list, whose localleader o visits"
+        "acp's package registers alone with nothing refused: its session, queue and agents list commands, agent-send-input, agent-activate, agent-follow-call and agent-show-output and no agent-toggle, the turn and code-block commands, agent-open-url and agent-open-url-confirm, agent-set-option with its ex name and agent-set-option-value with none, the transient agent-settings naming its provider agent-settings and its suffix agent-settings-apply, neither with an ex name, the mode-line segment agent-settings, its jobs agent-session, agent-send, agent-audit and agent-stall, the codec of the agent table, the mode agent-conversation, whose activate is agent-activate, whose next and previous item move between turns, whose localleader p, s, P, N, c, k, ], [, y and o prompt, send the input region, walk the sent prompts back and forward, cancel, stop, move between code blocks, copy one and open the agent settings, and which fills no toggle, the mode agent-permissions, whose localleader a answers, the mode agent-list, whose localleader o visits, and the transient agent-new naming its provider agent-new, with an ex name, and its suffixes agent-new-start and agent-new-start-background, neither with one"
       run := do
         let (state, refused) : Config.State Unit Unit × Array String :=
           Config.State.ofPackages #[conversationPackage]
@@ -94,14 +97,19 @@ def claudeCodeChecks : List Check :=
             Acp.Conversation.copyCodeName, Acp.Conversation.References.openUrlName,
             Acp.Conversation.References.confirmUrlName, Acp.Conversation.setOptionName,
             Acp.Conversation.setOptionValueName, Acp.Conversation.SettingsMenu.name,
-            Acp.Conversation.SettingsMenu.applyName]
+            Acp.Conversation.SettingsMenu.applyName, Acp.Launcher.name, Acp.Launcher.startName,
+            Acp.Launcher.backgroundName]
         let transients := registeredAt TransientApi.Transient conversationPackage
         let providers := registeredAt TransientApi.Provider conversationPackage
         let menu := Acp.Conversation.SettingsMenu.name
         saw
             (refused.isEmpty && commands.all (fun name => (registry.find? name).isSome) &&
-              transients.map (fun t => (t.name, t.provider)) == #[(menu, some menu)] &&
-              providers.map (·.name) == #[menu] &&
+              transients.map (fun t => (t.name, t.provider)) ==
+                #[(menu, some menu), (Acp.Launcher.name, some Acp.Launcher.name)] &&
+              providers.map (·.name) == #[menu, Acp.Launcher.name] &&
+              (registry.ex? Acp.Launcher.name).map (·.command) == some Acp.Launcher.name &&
+              !registry.exNames.contains Acp.Launcher.startName &&
+              !registry.exNames.contains Acp.Launcher.backgroundName &&
               !registry.exNames.contains menu &&
               !registry.exNames.contains Acp.Conversation.SettingsMenu.applyName &&
               Acp.Conversation.setOptionName == "agent-set-option" &&

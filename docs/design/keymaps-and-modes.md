@@ -6809,7 +6809,8 @@ facility any package can define, built in the magit porcelain's phase 3,
 with version control as its first user. `acp` defines `agent-settings`,
 the conversation's settings menu, on the conversation mode's localleader
 `o` ([agent-hosting.md](agent-hosting.md), "The settings transient, as
-built").
+built"), and `agent-new`, the launcher of a session
+([agent-hosting.md](agent-hosting.md), "The launcher, as built").
 
 - **Three layers** ([extension-points.md](extension-points.md), "Three
   layers"). The interface package `transient-api` declares a transient as

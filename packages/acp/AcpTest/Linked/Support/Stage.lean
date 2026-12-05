@@ -49,8 +49,10 @@ modes and their commands (`Links.setup`, `Folds.setup`, as the default set's
 `M-n` in a conversation are what the default set binds, then a check's own
 extra packages, then the check's own package (`probePackage`). It imports no
 implementation package. The file fake's model (`files`) holds the
-workspace's marker, `notes.txt`, the file the scripted edit touches, and
-`src/v.rs`, which the reference checks' message and output name.
+workspace's marker, `notes.txt`, the file the scripted edit touches,
+`src/v.rs`, which the reference checks' message and output name, and the
+marker of a worktree at `/work/example-wt`, which the launcher's checks
+open as a second workspace of the project with an attach of their own.
 -/
 
 namespace AcpTest.Linked
@@ -812,24 +814,38 @@ def foldsPackage : Package :=
   { name := "test-folds", setup := Folds.setup }
 
 /-- The packages a stage's host is handed (the module docs): the links and
-folds packages after `packages`, then `extra`. -/
-def stagePackages (packages : Array Package) (extra : Array Package := #[]) : Array Package :=
-  #[exLinePackage, Minibuffer.package, FilesApiTest.fake, BuffersApiTest.fake,
-      attachPackage (Workspace.Found.ofMarker root)] ++
+folds packages after `packages`, then `extra`; `attach` stands in for the
+workspace's attach, the attach stand-in at `/work/example` unless a check
+gives another. -/
+def stagePackages (packages : Array Package) (extra : Array Package := #[])
+    (attach : Package := attachPackage (Workspace.Found.ofMarker root)) : Array Package :=
+  #[exLinePackage, Minibuffer.package, FilesApiTest.fake, BuffersApiTest.fake, attach] ++
     packages.map (fun package => { package with services := #[] }) ++
     #[linksPackage, foldsPackage] ++
     extra ++
     #[probePackage]
 
+/-- The root of a linked worktree of the workspace's repository, which the
+launcher's checks open as a second workspace of the project. -/
+def worktreeRoot : String :=
+  "/work/example-wt"
+
+/-- The worktree's marker, which the launcher's checks open. -/
+def worktreeMarker : String :=
+  "/work/example-wt/lakefile.lean"
+
 /-- The file fake's model: `/work/example` holding an empty
 `lakefile.lean`, `notes.txt` holding `notesText` and `src/v.rs` holding
-`sourceText`. -/
+`sourceText`, and the worktree `/work/example-wt` holding an empty
+`lakefile.lean`. -/
 def files : FileModel :=
-  ((((({} : FileModel).withDirectory "/").withDirectory "/work").withDirectory root |>.withFile
-              opened .empty).withFile
-          notes notesText.toUTF8 |>.withDirectory
-        "/work/example/src").withFile
-    sourcePath sourceText.toUTF8
+  (((((({} : FileModel).withDirectory "/").withDirectory "/work").withDirectory root |>.withFile
+                    opened .empty).withFile
+                notes notesText.toUTF8 |>.withDirectory
+              "/work/example/src").withFile
+          sourcePath sourceText.toUTF8 |>.withDirectory
+        worktreeRoot).withFile
+    worktreeMarker .empty
 
 /-- Runs `check` against a host stepped on the check's thread over a stepped
 stage of `context`'s elaborator with no config, handed `stagePackages
@@ -844,16 +860,20 @@ parsed once (`Editor.Test.Markdown.canned`), so a prompt or a message of a
 fixture's text renders as the core renders it; without it the stage's
 default, the real binding, registers no Markdown grammar, and every parse
 is refused. `check` is handed the session, the fake and the stage's
-fakes. -/
+fakes. `attach` stands in for the workspace's attach, and `children` are
+the scripts the process fake runs, `agentChild` alone unless a check
+gives others. -/
 def withConversation (context : HostContext) (packages : Array Package) (script : Fake.Script)
     (check : Session → Fake → Stage.Fakes → IO Bool) (state : Option System.FilePath := none)
-    (extra : Array Package := #[]) (markdown : Bool := false) : IO Bool := do
+    (extra : Array Package := #[]) (markdown : Bool := false)
+    (attach : Package := attachPackage (Workspace.Found.ofMarker root))
+    (children : Array Process.StreamScript := #[agentChild]) : IO Bool := do
   let fake ← Fake.new script
   let stage ←
     Stage.new context context.elaborator (memorySource [])
-        { packages := stagePackages packages extra }
+        { packages := stagePackages packages extra attach }
   let model := (state.map files.withDirectory).getD files
-  let stage ← stage.stepped model { streams := #[agentChild] } (packageFakes := #[fake.packageFake])
+  let stage ← stage.stepped model { streams := children } (packageFakes := #[fake.packageFake])
   let stage ←
     if markdown then
       pure

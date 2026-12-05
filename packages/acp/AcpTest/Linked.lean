@@ -1,6 +1,7 @@
 import Acp.Packages
 import AcpTest.Check
 import AcpTest.Linked.Acp.Conversation
+import AcpTest.Linked.Acp.Launcher
 import AcpTest.Linked.Acp.Permissions
 import AcpTest.Linked.Acp.Real.Contract
 import AcpTest.Linked.Acp.Real.InstalledSet
@@ -58,6 +59,10 @@ pump, one pump a process, which only the wired groups use, and runs:
   journal's recording fake (`AcpTest.Linked.tableChecks`,
   `AcpTest/Linked/Acp/Table.lean`): AC2 to AC5 of the agent-table phase,
   likewise handed `Acp.packages`;
+- the launcher `agent-new` through the same stepped host over
+  `transient-api`'s fake (`AcpTest.Linked.launcherChecks`,
+  `AcpTest/Linked/Acp/Launcher.lean`): AC1 to AC4 of
+  agent-launcher-and-list phase 1, likewise handed `Acp.packages`;
 
 - the load of acp's library through its glue and the core's loader
   (`AcpTest.Linked.acpLoadChecks`, `AcpTest/Linked/Acp/Real/Load.lean`, a
@@ -82,8 +87,8 @@ pump, one pump a process, which only the wired groups use, and runs:
 
 and says so. Its checks are a check set (`AcpTest.Linked.checks`,
 `Editor.CheckGroup`, `docs/dev-practices/real-thread-checks.md`, "How the
-set runs"): the conversation's, the permissions', the table's and the
-load's checks in a plain group each, then three groups,
+set runs"): the conversation's, the permissions', the table's, the
+launcher's and the load's checks in a plain group each, then three groups,
 of its three modules of the wiring set, which the build's `linter.wiringSet`
 holds true and complete. With `--wiring` after
 the three arguments it runs those groups alone, the stress loop's
@@ -102,7 +107,7 @@ abbrev AcpTest.Linked.Context :=
   Editor.Test.Linked.HostContext × Editor.Test.Linked.Services
 
 /-- Every check of the linked test: its check set, the conversation's, the
-permissions' and the table's checks over `Acp.packages` and the load's checks in a plain
+permissions', the table's and the launcher's checks over `Acp.packages` and the load's checks in a plain
 group each, the contract's one check in the group
 of `AcpTest/Linked/Acp/Real/Contract.lean`, and AC4 in the group of
 `AcpTest/Linked/Acp/Real/Session.lean`, over the package services the edge
@@ -113,6 +118,7 @@ def AcpTest.Linked.checks : List (Editor.CheckGroup AcpTest.Linked.Context AcpTe
   [.plain fun (context, _) => AcpTest.Linked.conversationChecks context Acp.packages,
     .plain fun (context, _) => AcpTest.Linked.permissionChecks context Acp.packages,
     .plain fun (context, _) => AcpTest.Linked.tableChecks context Acp.packages,
+    .plain fun (context, _) => AcpTest.Linked.launcherChecks context Acp.packages,
     .plain fun _ => AcpTest.Linked.acpLoadChecks,
     .wired "AcpTest.Linked.Acp.Real.Contract" wiringSet.AcpTest.Linked.Acp.Real.Contract
       fun (_, services) => AcpTest.Linked.contractChecks services,
