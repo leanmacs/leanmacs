@@ -11,12 +11,18 @@ each thing that happens to it changes it, pure (`docs/design/agent-hosting.md`,
 "Sessions and the conversation, as built"):
 
 - **The session's events** (`Conversation.apply`, `applyBatch`): a chunk
-  is appended to the message of its id, and a user's chunk to the user's
+  is appended to the message of its id in the current turn, from the last
+  prompt or replayed user's message on (`messageOf?`), so a chunk whose id
+  only an earlier turn's message holds, a replayed one among them, starts a
+  message of its own (repl-mode phase 5: an agent may reuse a message id
+  after a resume), and a user's chunk to the user's
   message of its id, but only while a loaded history is replayed
   (`replaying`, from a loaded open to the next prompt): a live turn's prompt
   is already shown by `prompted`, so an agent that echoes it shows nothing
   twice; a tool call replaces the item of
-  its id whole (an update's diff replaces the held one, never appends to
+  its id whole, a live one only among the live items, from the first
+  prompt after a load on (`liveStart`), so it never replaces a replayed
+  call of its id (an update's diff replaces the held one, never appends to
   it), a permission request is added pending, its withdrawal marks it
   withdrawn, the usage, title and mode are kept, the agent's settings are
   replaced whole by each new list (`settings`; the open gives the first,
@@ -157,15 +163,44 @@ def push (conversation : Conversation) (item : Item) : Conversation :=
 def noted (conversation : Conversation) (text : String) : Conversation :=
   conversation.push (.note text)
 
+/-- Whether `item` starts a turn: a prompt, or a replayed user's message,
+which opens a replayed turn, as `Acp/Conversation/Navigate.lean` counts
+turns. -/
+def startsTurn : Item → Bool
+  | .prompt .. | .userMessage .. => true
+  | _ => false
+
+/-- The index of the current turn's first item: just after its start, the
+last prompt or replayed user's message, or 0 with none. -/
+def turnStart (conversation : Conversation) : Nat :=
+  ((lastIndex? conversation.items startsTurn).map (· + 1)).getD 0
+
+/-- The index of the first item a tool call may update: 0 while a loaded
+history is replayed, and otherwise the first prompt's, so a live call never
+updates a replayed one of its id (0 before any prompt). Live calls are kept
+by id across live turns: a background call's late update reaches it. -/
+def liveStart (conversation : Conversation) : Nat :=
+  if conversation.replaying then 0
+  else
+    (conversation.items.findIdx? fun item =>
+          match item with
+          | .prompt .. => true
+          | _ => false).getD
+      0
+
 /-- The index of the last message of `id`, when the chunk of `id` continues
-it: for an id, the last message of that id; for none, the last item when it
-is a message with none. -/
+it: for an id, the last message of that id in the current turn
+(`turnStart`), so a chunk never joins a replayed or an earlier turn's
+message whose id the agent reuses; for none, the last item when it is a
+message with none. -/
 def messageOf? (conversation : Conversation) : Option String → Option Nat
   | some id =>
-    lastIndex? conversation.items fun item =>
-      match item with
-      | .message (some held) _ => held == id
-      | _ => false
+    let start := conversation.turnStart
+    (lastIndex? conversation.items fun item =>
+          match item with
+          | .message (some held) _ => held == id
+          | _ => false).filter
+      (· >= start)
   | none =>
     match conversation.items.back? with
     | some (.message none _) => some (conversation.items.size - 1)
@@ -221,11 +256,13 @@ def apply (conversation : Conversation) : Event → Conversation
               | _ => item }
       | none => conversation.push (.userMessage id text)
   | .toolCall call =>
+    let start := conversation.liveStart
     match
-      conversation.items.findIdx? fun item =>
-        match item with
-        | .toolCall held => held.id == call.id
-        | _ => false with
+      (List.range' start (conversation.items.size - start)).find? fun index =>
+        conversation.items[index]?.any fun (item : Item) =>
+          match item with
+          | .toolCall held => held.id == call.id
+          | _ => false with
     | some index => { conversation with items := conversation.items.set! index (.toolCall call) }
     | none => conversation.push (.toolCall call)
   | .permission ticket turn call options =>

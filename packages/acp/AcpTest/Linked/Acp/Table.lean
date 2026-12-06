@@ -38,7 +38,10 @@ rest.
   one does (agent-chat-interface phase 7's criterion 1, on resume), the
   view's cursor at the region's start (phase 9, `agent-start`'s placement
   on resume). A session started on an item shows the item's label in its
-  header once resumed.
+  header once resumed. A resumed session prompted again, whose agent reuses
+  the replayed reply's message id, shows the new reply once, after its
+  prompt, and the replayed one unchanged (repl-mode phase 5's AC7, the
+  turn-scoped message id).
 - **Supporting**: a load the agent refuses is recorded and tried again by
   the next visit; closing a list buffer drops it; `agent-list` refuses a
   buffer with no workspace; a stop with a request pending leaves the record
@@ -430,6 +433,32 @@ def resumeChecks (context : HostContext) (packages : Array Package) : List Check
                   (← replays fake) &&
                   (← onThread fake))
                 s!"before {before}; lines {lines}; store {store}; table {table}; requests {repr requests}; started {started.size}; again {repr again}; orders {repr orders}; turned {turned}" },
+    { name :=
+        "repl-mode phase 5 AC7: a session resumed then prompted shows the new turn's reply once, after its prompt, and the replayed reply unchanged"
+      run := do
+        let model ← IO.mkRef files
+        unless ← beforeRestart context packages model false do
+          return false
+        withStateHost context packages Fake.resumable model fun session _ _ => do
+            restored session
+            unless ← exStepped session s!"{Acp.Conversation.visitName} 1" do
+              return false
+            settledAfter session
+            unless ← promptedWith session "Again." do
+              return false
+            settledAfter session
+            let lines ← conversationLines session
+            let replies := lines.filter (· == "Done.")
+            let prompt := lines.findIdx? (· == "> Again.")
+            let reply := lines.findIdx? fun line => line == "Done."
+            let lastReply :=
+              ((List.range lines.size).reverse.find? fun index => lines[index]? == some "Done.")
+            saw
+                (replies.size == 2 && !lines.any (·.contains "Done.Done.") &&
+                  (match prompt, reply, lastReply with
+                  | some prompt, some reply, some lastReply => reply < prompt && prompt < lastReply
+                  | _, _, _ => false))
+                s!"lines {lines}" },
     { name :=
         "a session resumed after a restart, whose turn 1 ended before it, is working while its new process's turn 1 is in flight, and its activity is unknown at the stall timeout and not one millisecond before"
       run := do

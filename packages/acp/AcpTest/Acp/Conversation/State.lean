@@ -9,7 +9,9 @@ import AgentsApiTest.Fake
 `stateChecks`: a conversation after each kind of event, and after the
 client's own steps, a tool call asked whole among them (agent-chat-interface
 phase 3's **criterion 4**, the state half); the agent's settings, kept
-from the open and replaced whole by each settings event; and its tree,
+from the open and replaced whole by each settings event; a message id
+scoped to its turn and a live tool call kept apart from a replayed one of
+its id (repl-mode phase 5's AC7, the pure half); and its tree,
 read back as it was written, and a tree written before the calls shown
 whole were kept, holding the old fold field, or before the settings were
 kept, read with none; a conversation with a session's item read back with
@@ -132,6 +134,42 @@ def stateChecks : List Check :=
               loaded.replaying &&
               !prompted.replaying)
             s!"{repr loaded.items}; {repr live.items}" },
+    { name :=
+        "a chunk whose message id matches only an earlier turn's message starts a new message: a resumed history's msg-1 and the next turn's msg-1 are two messages, the replayed text unchanged"
+      run := do
+        let opened : Opened := { session := 1, sessionId := "sess-0001" }
+        let replayed :=
+          (example1.opened opened (loaded := true)).applyBatch { events := Fake.resumedHistory }
+        let turned :=
+          ((replayed.prompted "Again.").sent 1).applyBatch
+            { events := #[.chunk (some "msg-1") "Do", .chunk (some "msg-1") "ne."] }
+        let messages :=
+          turned.items.filterMap fun item =>
+            match item with
+            | .message id text => some (id, text)
+            | _ => none
+        saw (messages == #[(some "msg-1", "Done."), (some "msg-1", "Done.")])
+            s!"{repr turned.items}" },
+    { name :=
+        "a live tool call whose id matches only a replayed tool call is added, the replayed one unchanged; a live call's update still replaces it across live turns"
+      run := do
+        let opened : Opened := { session := 1, sessionId := "sess-0001" }
+        let replayed :=
+          (example1.opened opened (loaded := true)).applyBatch { events := Fake.resumedHistory }
+        let turned :=
+          (((replayed.prompted "Again.").sent 1).applyBatch
+                { events := #[.toolCall Fake.editPending, .turnEnded 1 "end_turn"] }).prompted
+            "More."
+        let updated := (turned.sent 2).apply (.toolCall Fake.editCompleted)
+        let callsOf (conversation : Acp.Conversation) :=
+          conversation.items.filterMap fun item =>
+            match item with
+            | .toolCall call => some call
+            | _ => none
+        saw
+            (callsOf turned == #[Fake.editCompleted, Fake.editPending] &&
+              callsOf updated == #[Fake.editCompleted, Fake.editCompleted])
+            s!"{repr updated.items}" },
     { name :=
         "the session's open gives its number, id, mode and modes; its end is kept and clears the turn; a tool call asked whole is kept whole, once, and asking again leaves it so"
       run := do
