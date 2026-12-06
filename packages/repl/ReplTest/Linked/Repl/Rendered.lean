@@ -19,6 +19,15 @@ confirms.
   buffer's generated text and its parts (spans with their faces, links with
   their targets, folds with their keys and states, stops) are the same, and
   each chunk's redraw wrote the streamed item alone.
+- **Positions after a rendered item**: `fake-agent` plays `viewReply` for
+  `show`, then for `again`, after a Markdown item whose rendered length is
+  not its source's. The send of `again` lands on the first line of its
+  turn's output, the row after its input row, and `C-c T` and `C-c t` from
+  the region land on each turn's input row, as `test-cursor-to-text` finds
+  it in the buffer: the positions a send's landing and the turn keys read
+  (`Repl.positions`, `Redraw.layoutFor`) follow the rendered text. Which
+  record they are read from, the record of extents or a fresh render, is
+  pinned by the model test's `redrawChecks`.
 
 The root, `ReplTest/Linked.lean`, runs them.
 -/
@@ -87,6 +96,43 @@ def renderedChecks (context : HostContext) : List Check :=
               says wholeText "fn streamed() {}" &&
               says wholeParts "text.code-block" &&
               wrote.pop == Array.replicate 3 "shown: wrote [md-1#0]")
-            s!"{streamedText}; {wholeText}; {streamedParts}; {wholeParts}; {wrote}" }]
+            s!"{streamedText}; {wholeText}; {streamedParts}; {wholeParts}; {wrote}" },
+    { name :=
+        "after a rendered Markdown item, a send lands on its turn's output and the turn keys land on each turn's input row, read from the rendered text"
+      run :=
+        withRepl context Fake.echo (agent := viewReply) (extra := richPackages) (markdown := true)
+          fun session fake => do
+          unless ← openedRepl session fakeAgent.name do
+            return false
+          unless ← sent session "show" do
+            return false
+          stepTurn session fake (backend := fakeAgent.name)
+          stepTurn session fake (backend := fakeAgent.name)
+          unless ← sent session "again" do
+            return false
+          let landed ← headOf session
+          unless ← exStepped session s!"{cursorToText} > again" do
+            return false
+          let row ← headOf session
+          stepTurn session fake (backend := fakeAgent.name)
+          stepTurn session fake (backend := fakeAgent.name)
+          unless ← exStepped session s!"{cursorToRow} input" do
+            return false
+          pressLocal session "T"
+          let second ← headOf session
+          pressLocal session "T"
+          let first ← headOf session
+          pressLocal session "t"
+          let back ← headOf session
+          let transcript ← transcriptOf session
+          let fromSource := "> show\n".utf8ByteSize + Editor.Test.Markdown.view.source.utf8ByteSize
+          saw
+              (landed == row.map (· + "> again\n".utf8ByteSize) && second == row &&
+                first == some 0 &&
+                back == row &&
+                row != some fromSource &&
+                says transcript "fn view() {}" &&
+                !says transcript "```")
+              s!"{landed} {row} {second} {first} {back} {fromSource}; {transcript}" }]
 
 end ReplTest.Linked

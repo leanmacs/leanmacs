@@ -5,7 +5,9 @@ import ReplTest.Support.Beats
 /-!
 # Model tests: `Repl/Redraw.lean`
 
-`redrawChecks`: a REPL buffer redrawn item by item. `whole` of an empty
+`redrawChecks`, `writeChecks` then `layoutForChecks`.
+
+`writeChecks`: a REPL buffer redrawn item by item. `whole` of an empty
 transcript is one write of the marker alone, and its record holds the one
 blank queue piece; a plan from a transcript to itself writes nothing; a
 replace by id is one write over exactly the replaced item's extent, every
@@ -23,7 +25,16 @@ the splice rule to the previous transcript's whole text give the next
 one's, every part included, each write starts and stops at a row start, the
 record after it is `whole`'s, and `renders` names exactly what the plan
 wrote. The record's codec round-trips and reads a malformed tree as none.
-The test driver's root, `ReplTest/Model.lean`, runs them.
+
+`layoutForChecks`: where `layoutFor` reads positions from, over two
+turns, the first answered by a Markdown item rendered to four rows where
+its source has two (`markdownTurns`, `markdownRendered`): a record that
+describes the transcript gives the positions of its extents' byte
+lengths, rendering nothing; a record of other keys, of another REPL, or
+none gives those of the transcript rendered again, its Markdown from
+`rendered`; and either way the second turn starts after the rendered
+rows, at the `> b` row of the rendered text. The test driver's root,
+`ReplTest/Model.lean`, runs them.
 -/
 
 namespace ReplTest
@@ -73,8 +84,83 @@ def runningThenAfter : Transcript :=
     #[.turnStarted, .add (Fake.plainItem "note-1" .note "running"),
       .add (Fake.plainItem "after" .output "after")]
 
-/-- The checks of `Repl/Redraw.lean`. -/
-def redrawChecks : List Check :=
+/-- The source of `markdownTurns`' Markdown item: two rows. -/
+def markdownSource : String :=
+  "# A\nbody"
+
+/-- `markdownSource` as rendered: four rows, more bytes than the source's. -/
+def markdownDescribed : Editor.RichText :=
+  { text := "A\n\nbody\nmore" }
+
+/-- Rendered Markdown of the item key `md#0` alone, as `markdownDescribed`. -/
+def markdownRendered : Rendered := fun key => if key == "md#0" then some markdownDescribed else none
+
+/-- Two ended turns: `a`, answered by the Markdown item `id` of
+`markdownSource`, then `b`, answered by the output `x`. -/
+def markdownTurns (id : String := "md") : Transcript :=
+  let first :=
+    withEvents (({} : Transcript).send "a")
+      #[.turnStarted, .add { id, kind := .result, content := .markdown markdownSource },
+        .turnEnded .completed]
+  withEvents (first.send "b")
+    #[.turnStarted, .add (Fake.plainItem "x" .output "x"), .turnEnded .completed]
+
+/-- The checks of `layoutFor`: where things are read from. -/
+def layoutForChecks : List Check :=
+  [{  name :=
+        "layoutFor reads the positions from a record that describes the transcript, its extents' byte lengths, rendering nothing"
+      run := do
+        let transcript := markdownTurns
+        let shown := (whole 1 markdownRendered transcript 0).shown
+        let grown :=
+          { shown with
+            extents := shown.extents.map fun extent => { extent with bytes := extent.bytes + 1 } }
+        let read := layoutFor noMarkdown 1 transcript (some shown)
+        saw
+            (read == layoutOf (pieces transcript) (shown.extents.map (·.bytes)) &&
+              read == (layout transcript markdownRendered).toPositions &&
+              read != (layout transcript).toPositions &&
+              layoutFor markdownRendered 1 transcript (some grown) ==
+                layoutOf (pieces transcript) (grown.extents.map (·.bytes)))
+            (repr read).pretty },
+    { name :=
+        "layoutFor renders the transcript again, its Markdown from rendered, for a record of other keys, of another REPL, or none"
+      run := do
+        let transcript := markdownTurns
+        let expected := (layout transcript markdownRendered).toPositions
+        let otherKeys := (whole 1 noMarkdown (markdownTurns "other") 0).shown
+        let otherRepl := { (whole 1 noMarkdown transcript 0).shown with number := 2 }
+        let read :=
+          [some otherKeys, some otherRepl, none].map (layoutFor markdownRendered 1 transcript)
+        saw
+            (read.all (· == expected) && expected != (layout transcript).toPositions &&
+              otherKeys.keys != (pieces transcript).map (·.key) &&
+              otherKeys.keys.size == (pieces transcript).size)
+            (repr read).pretty },
+    { name :=
+        "a Markdown item rendered to more rows than its source moves the turn starts after it to the rendered text's rows, read from the record and rendered again alike"
+      run := do
+        let transcript := markdownTurns
+        let text := (layout transcript markdownRendered).rich.text
+        let second := ("> a\n" ++ markdownDescribed.text ++ "\n").utf8ByteSize
+        let fromRecord :=
+          layoutFor noMarkdown 1 transcript (some (whole 1 markdownRendered transcript 0).shown)
+        let renderedAgain := layoutFor markdownRendered 1 transcript none
+        let rows (rendered : Rendered) : List Nat :=
+          ((pieces transcript).filter (·.key == .item "md#0")).toList.map fun piece =>
+            (Extent.of (pieceRows rendered piece)).rows
+        saw
+            (rows markdownRendered == [4] && rows noMarkdown == [2] &&
+              fromRecord.turnStarts == #[0, second] &&
+              renderedAgain.turnStarts == #[0, second] &&
+              atRowStart text second &&
+              Editor.RichText.bytes text second (second + 4) == "> b\n" &&
+              (layout transcript).turnStarts ==
+                #[0, ("> a\n" ++ markdownSource ++ "\n").utf8ByteSize])
+            s!"{repr fromRecord.turnStarts} {repr renderedAgain.turnStarts} {repr text}" }]
+
+/-- The checks of `Repl/Redraw.lean`'s writes and its record. -/
+def writeChecks : List Check :=
   [{  name :=
         "whole of an empty transcript is one write of the marker alone, and its record holds the one blank queue piece"
       run := do
@@ -238,5 +324,10 @@ def redrawChecks : List Check :=
                 some #[shown, wholeShown {}] &&
               malformed.all (Shown.decode · == none))
             (repr shown).pretty }]
+
+/-- The checks of `Repl/Redraw.lean`: its writes and its record, then where
+the positions a command reads come from. -/
+def redrawChecks : List Check :=
+  writeChecks ++ layoutForChecks
 
 end ReplTest

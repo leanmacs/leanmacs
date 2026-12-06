@@ -27,7 +27,8 @@ imports the test modules and runs their checks:
   scripts (`Repl/Transcript.lean`);
 - `renderChecks`: how a transcript is drawn (`Repl/Render.lean`);
 - `redrawChecks`: a REPL buffer redrawn item by item, its writes, its
-  record of extents and its store's codec (`Repl/Redraw.lean`);
+  record of extents, where the positions a command reads come from
+  (`layoutFor`) and its store's codec (`Repl/Redraw.lean`);
 - `renderedChecks`: a REPL's Markdown items rendered, extended chunk by
   chunk and kept by item, on the stepped loop over the editor's models
   (`Repl/Rendered.lean`);

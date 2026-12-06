@@ -55,7 +55,9 @@ tail, which no write reaches; the marker is written by `whole` alone.
   keys), and otherwise from a fresh render, as acp's `rowMapFor` and
   `startsFor` read theirs.
 
-Pinned by `ReplTest.redrawChecks`.
+Pinned by `ReplTest.redrawChecks`, `layoutFor` by `ReplTest.layoutForChecks`;
+the positions a send's landing and the turn keys read after a rendered
+Markdown item, in the buffer, by the linked test's `renderedChecks`.
 -/
 
 namespace Repl.Redraw
