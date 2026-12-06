@@ -5,6 +5,8 @@ import Repl.EditorPackage
 import ReplTest.Check
 import ReplTest.Linked.Repl
 import ReplTest.Linked.Repl.Complete.Listed
+import ReplTest.Linked.Repl.Redraw
+import ReplTest.Linked.Repl.Rendered
 
 /-!
 # The linked test of the package `repl`
@@ -26,7 +28,12 @@ queues quit.
 Its checks are the REPL buffer's, in `ReplTest/Linked/Repl.lean`, which
 mirrors the module it tests (`replChecks`), its send queue among them; and
 completion at point in the input region, in
-`ReplTest/Linked/Repl/Complete/Listed.lean` (`completionChecks`). They are handed the context of
+`ReplTest/Linked/Repl/Complete/Listed.lean` (`completionChecks`); rich output,
+Markdown items rendered in the buffer, in `ReplTest/Linked/Repl/Rendered.lean`
+(`renderedChecks`), and the buffer written item by item with rich items'
+folds and command spans, in `ReplTest/Linked/Repl/Redraw.lean`
+(`redrawChecks`), both plain checks on stepped stages, with no real thread
+(docs/dev-practices/real-thread-checks.md). They are handed the context of
 a harness of hosts over the real elaborator
 (`Editor.Test.Linked.HostContext.run`), on the base a set that holds this
 Lake package elaborates config on, the config base `Editor` and this
@@ -52,7 +59,9 @@ def oleanDirectories : List String :=
 
 /-- Every check of the linked test, in the order they run, over `context`. -/
 def ReplTest.Linked.checks (context : Editor.Test.Linked.HostContext) : List ReplTest.Check :=
-  ReplTest.Linked.replChecks context ++ ReplTest.Linked.completionChecks context
+  ReplTest.Linked.replChecks context ++ ReplTest.Linked.completionChecks context ++
+    ReplTest.Linked.renderedChecks context ++
+    ReplTest.Linked.redrawChecks context
 
 /-- The root's check set (`Editor.CheckGroup`): its checks (`checks`), over
 the harness's context, in a plain group, since it holds no module of the

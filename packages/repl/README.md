@@ -18,6 +18,9 @@ or agent the editor talks to is read and typed to the same way.
   history of sent inputs, kept across a restart of the editor, `t` and `T`
   move to the next and previous turn (also `C-n` and `C-p` under the Vim
   scheme), and `i` goes to the input region.
+- Markdown items are rendered and rich items drawn with their faces, folds
+  and command spans, which the core's folds and links modes toggle and
+  follow; a change rewrites only the items it changed.
 - After a send from the input region the cursor lands on the first line of
   the turn's output and holds there while more output streams, so the reply
   is read from the top; a view whose cursor is in the input region follows
@@ -43,13 +46,17 @@ package does, at `ReplApi.Backend`.
    [`Repl/Input.lean`](Repl/Input.lean) (the input region),
    [`Repl/History.lean`](Repl/History.lean) (the history and its walk),
    [`Repl/Transcript.lean`](Repl/Transcript.lean) (what the buffer shows),
-   [`Repl/Render.lean`](Repl/Render.lean) (how it is drawn),
+   [`Repl/Render.lean`](Repl/Render.lean) (how it is drawn, piece by
+   piece), [`Repl/Redraw.lean`](Repl/Redraw.lean) (which pieces a change
+   rewrites, and the record of what the buffer shows),
    [`Repl/Navigate.lean`](Repl/Navigate.lean) (the turn keys),
    [`Repl/Generated/Follow.lean`](Repl/Generated/Follow.lean) (where the
    views go around a write), [`Repl/Landing.lean`](Repl/Landing.lean)
    (where a send lands the cursor) and [`Repl/Record.lean`](Repl/Record.lean)
    (a REPL's record, every transition of it, and its store); and
-   [`Repl/Generated.lean`](Repl/Generated.lean), which places the views.
+   [`Repl/Generated.lean`](Repl/Generated.lean), which applies the writes
+   and places the views, and [`Repl/Rendered.lean`](Repl/Rendered.lean),
+   which renders Markdown items and keeps their documents.
 
 ## Its tests
 
@@ -60,7 +67,9 @@ Vim scheme's name and the test scheme (`modeChecks`). The linked test,
 `repl-api`'s fake backend: opening, sending and streaming, interrupt and
 the refusals, the history across a restart, the turn keys, the landing and
 follow rules on a sized frame, a selection across writes, two backends at
-once, clear, restart and closing the buffer (`replChecks`).
+once, clear, restart and closing the buffer (`replChecks`), completion at
+point (`completionChecks`), Markdown items rendered (`renderedChecks`), and
+item-by-item writes, folds and command spans (`redrawChecks`).
 
 The buffer under the real Vim scheme, with every package of a set around
 it, is the fixture set's: the fixture package

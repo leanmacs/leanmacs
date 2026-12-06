@@ -2258,7 +2258,8 @@ core calls (`lean/Editor/Markdown/`).
   buffer, in process, and are never encoded. `acp`'s conversation keeps
   one a message and a prompt, keyed `item <i>`
   ([agent-hosting.md](agent-hosting.md), "Sessions and the conversation,
-  as built").
+  as built"), and `repl` one a Markdown item, keyed `repl item <item
+  key>` ([repl.md](repl.md), "Rich output").
 - **Parsed once, by the library; rendered by Lean.** The text is parsed
   once, whole, through one stateless request of the syntax tree port
   (`SyntaxTree.parseOnce`, `rust-library.md`, "A text parsed once"), with

@@ -1,14 +1,17 @@
 import BuffersApiTest.Fake
 import Editor.Api
 import Editor.File.Model
+import Editor.Folds
 import Editor.InputScheme.Test
 import Editor.Jumps
 import Editor.Links
+import Editor.SyntaxTree.Model
 import Editor.Test.AtPoint
 import Editor.Test.Editing
 import Editor.Test.Ex
 import Editor.Test.Linked.Host
 import Editor.Test.Linked.Keys
+import Editor.Test.Markdown
 import Editor.Test.Minibuffer
 import Editor.Test.Workspace
 import FilesApiTest.Fake
@@ -33,8 +36,16 @@ attach stand-in (a buffer that takes in a file gets the workspace at
 `/work/example`), `files-api`'s fake, `buffers-api`'s fake (whose
 `close-buffer` runs the hook `BuffersApi.Closing`), `repl`'s package,
 repl-api's test package that registers the two fake backends
-(`ReplApiTest.twoBackends`), a check's own extra packages, and then the
-check's own package. It is modelled on acp's stage
+(`ReplApiTest.twoBackends`), the core's links and folds modes and their
+commands (`Links.setup`, `Folds.setup`, as the default set's
+`link-commands` and `fold-commands` register them), a check's own extra
+packages, and then the check's own package. Its file fake holds
+`/work/example/lakefile.lean`, empty, and `/work/example/src/v.rs`, five
+rows. With `markdown`, its syntax tree is the fake syntax service over the
+model with the test grammars and the core's Markdown fixtures' canned
+answers (`Editor.Test.Markdown.canned`), so an item of a fixture's text
+renders as the core renders it; without it every Markdown parse is
+refused, and an item is drawn as its source. It is modelled on acp's stage
 (`packages/acp/AcpTest/Linked/Support/Stage.lean`), which this package may
 not import.
 
@@ -336,6 +347,16 @@ package and the stage's at-point probe. -/
 def completionPackages : Array Package :=
   #[Editor.Test.AtPoint.package, atPointProbePackage]
 
+/-- The links mode and its commands as a package, its `setup` the core's
+`Links.setup`, as the default set's `link-commands` registers it. -/
+def linksPackage : Package :=
+  { name := "test-links", setup := Links.setup }
+
+/-- The folds mode and its command as a package, its `setup` the core's
+`Folds.setup`, as the default set's `fold-commands` registers it. -/
+def foldsPackage : Package :=
+  { name := "test-folds", setup := Folds.setup }
+
 /-- The packages a stage's host is handed (the module docs), with `extra`
 before the check's own; with `withBackends` false, no backend is
 registered. -/
@@ -343,28 +364,49 @@ def stagePackages (extra : Array Package := #[]) (withBackends : Bool := true) :
   #[exLinePackage, Minibuffer.package, FilesApiTest.fake, BuffersApiTest.fake,
       attachPackage (Workspace.Found.ofMarker root), Repl.package] ++
     (if withBackends then #[twoBackends] else #[]) ++
+    #[linksPackage, foldsPackage] ++
     extra ++
     #[probePackage]
 
+/-- The path of the source file a Markdown item's `src/v.rs:4` links to. -/
+def sourcePath : String :=
+  "/work/example/src/v.rs"
+
+/-- The text of `sourcePath` in the file fake's model: five rows. -/
+def sourceText : String :=
+  "fn one() {}\nfn two() {}\nfn three() {}\nfn view() {}\nfn five() {}\n"
+
 /-- The file fake's model: `/work/example` holding an empty
-`lakefile.lean`. -/
+`lakefile.lean`, and `src/v.rs` holding `sourceText`. -/
 def files : FileModel :=
-  ((({} : FileModel).withDirectory "/").withDirectory "/work").withDirectory root |>.withFile opened
-    .empty
+  (((({} : FileModel).withDirectory "/").withDirectory "/work").withDirectory root |>.withFile
+          opened .empty).withDirectory
+      "/work/example/src" |>.withFile
+    sourcePath sourceText.toUTF8
 
 /-- Runs `check` against a host stepped on the check's thread over a stepped
 stage of `context`'s elaborator with no config, handed `stagePackages
 extra`, whose package service `repl-fake` is a fake whose `fake-lean` plays
-`lean` and whose `fake-agent` plays `agent` (`echo` by default). `check` is
+`lean` and whose `fake-agent` plays `agent` (`echo` by default). With
+`markdown`, the stage's syntax tree is the fake syntax service over the
+core's Markdown fixtures' canned answers (the module docs). `check` is
 handed the session and the fake. -/
 def withRepl (context : HostContext) (lean : Fake.Script) (check : Session → Fake → IO Bool)
-    (agent : Fake.Script := Fake.echo) (extra : Array Package := #[])
-    (withBackends : Bool := true) : IO Bool := do
+    (agent : Fake.Script := Fake.echo) (extra : Array Package := #[]) (withBackends : Bool := true)
+    (markdown : Bool := false) : IO Bool := do
   let fake ← Fake.new #[(fakeLean.name, lean), (fakeAgent.name, agent)]
   let stage ←
     Stage.new context context.elaborator (memorySource [])
         { packages := stagePackages extra withBackends }
   let stage ← stage.stepped files {} (packageFakes := #[fake.packageFake])
+  let stage ←
+    if markdown then
+      pure
+          (←
+              stage.fakeSyntaxService (model :=
+                  { SyntaxTreeModel.withTestGrammars with once := Editor.Test.Markdown.canned })).1
+    else
+      pure stage
   onStage stage fun drive stage => check (Session.ofStage drive "/" stage) fake
 
 /-- Types `line` on the kit's ex line: the command `ex` asks, `line` is

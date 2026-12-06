@@ -5,7 +5,9 @@ package `repl-api` (`packages/repl-api/`), its fake backend and its
 contract check. The REPL buffer is built (phase 2): the default package
 `repl` (`packages/repl/`), over the point, tested on the fake alone. The
 input region's send queue and its completion hook are built (phase 3).
-Every
+Rich output is built (phase 4): Markdown items rendered, rich content drawn
+with its faces, folds and command spans, and the buffer written item by
+item. Every
 real backend is a later phase of rdm:roadmap/repl-mode; nothing evaluates
 scratch input yet.
 
@@ -264,14 +266,17 @@ it shows and every rule it follows is decided by pure modules under
   and the notes `-- session ended: <how>` and `-- session restarted`. A
   diagnostic reads `<line>:<column>: <text>`. Each kind has its face:
   `repl.prompt`, `repl.input`, `repl.output`, `repl.error`, `repl.result`,
-  `repl.diagnostic` and `repl.note`. Markdown is drawn as its source and
-  rich content as its description's text, its parts dropped, until phase 4
-  renders both. The status fields are kept and not drawn.
+  `repl.diagnostic` and `repl.note`. Markdown is rendered and rich content
+  drawn with its parts (phase 4, "Rich output" below, R4): no kind face is
+  laid under rendered Markdown, and a Markdown item whose parse is refused
+  is drawn as its source in its kind's face. The status fields are kept and
+  not drawn.
 - **The transcript** (`Repl/Transcript.lean`) takes the session's events:
   a send adds a turn at once, so the input is shown before the backend
   takes it; `add` puts an item in the turn in flight, or, with none, among
   the opening items before a turn not yet started; `append` and `replace`
-  find their item by id wherever it is.
+  find the last item of their id (R3), so an earlier session's item of a
+  reused id is never rewritten.
 - **A turn that will get no more events is closed.** When the backend
   refuses an input, its turn is closed `-- failed: not taken` (after the
   refusal's note); when a session ends, by its `ended` event, a refusal of
@@ -281,9 +286,12 @@ it shows and every rule it follows is decided by pure modules under
   first turn neither started nor closed, and `add` the turn in flight, so a
   later session's events land in its own turn. A refusal that arrives after
   its session has ended, for an input of that session, is only noted.
-- **Each change rewrites the generated part whole**, one splice, around
-  which each view keeps its place or follows (below). Phase 4 replaces this
-  with acp's item-by-item redraw.
+- **Each change rewrites only the pieces that changed** (phase 4, R6): a
+  replace or an append rewrites its item's bytes alone, a new item is
+  inserted before the queue's rows, and a clear deletes; the buffer's first
+  write, and any write whose record of extents disagrees with the buffer,
+  is one splice of the whole. Around the writes each view keeps its text or
+  follows (below).
 
 ### The commands and their keys
 
@@ -329,7 +337,8 @@ edit or a send begins it again.
 
 ### Turn movement
 
-The turns' starts are the layout's (`Repl.Render.Layout.turnStarts`): each
+The turns' starts are the layout's (`Repl.Render.Positions.turnStarts`,
+read from the record of extents, R9): each
 turn's input row's first byte, and an opening input item's. `t` goes to
 the first strictly after the cursor and `T` to the last strictly before it
 (`Repl/Navigate.lean`), so `T` from inside a turn goes to its own start.
@@ -340,8 +349,10 @@ the first strictly after the cursor and `T` to the last strictly before it
   `Repl/Generated.lean`). Around each write a view whose cursor is in the
   input area keeps its place against the region and has its scroll placed
   so that the transcript's newest row is shown; every other view keeps
-  both ends of its selection and its top row, each at its row and column,
-  the transcript's last line included. Acp's rule that a cursor on the
+  both ends of its selection and its top row through the writes
+  (`Follow.through`, R8): on the same text outside the rewritten ranges,
+  and at its row and column within a rewritten range, clamped, the
+  transcript's last line included. Acp's rule that a cursor on the
   last line follows is dropped: a turn's first output line is often the
   transcript's last, and following it would scroll the reply away.
 - **A send lands the sending view** (`Repl/Landing.lean`). When the
@@ -352,7 +363,9 @@ the first strictly after the cursor and `T` to the last strictly before it
   turn's end a landing whose view shows the transcript's last row puts the
   cursor back at the region's end; one whose view does not is dropped. A
   moved cursor or a selection drops the landing, so nothing moves that
-  view again.
+  view again. A write that moves the landed cursor with its text, a
+  replace of an item above it, moves the landing with it (`Landing.moved`,
+  R8), so it stays live.
 
 ### The arguments codec and the record
 
@@ -497,6 +510,116 @@ occasion) and `ReplTest.Linked.completionChecks` (typing `/` in
 `fake-agent`'s region lists its annotated candidates, a backend with no
 triggers is asked nothing, and the transcript offers nothing).
 
+## Rich output (phase 4)
+
+The REPL draws a backend's Markdown and rich content as the core draws
+them, and writes its buffer item by item, so a replace or a streamed
+append rewrites one item's bytes and leaves the rest of the transcript,
+the region and every reader's place alone. Every decision below is an
+unattended default (2026-12-06); the owner may revise any of them.
+
+- **R1. Pieces** (`Repl/Render.lean`, `Render.pieces`). The generated part
+  is a sequence of pieces, each with a stable key (`Render.Piece.Key`),
+  each ending in a line feed, so each starts and ends at a row start: each
+  turn's input row (`.input t`), each item (`.item k`), each turn's ending
+  note (`.ending t`, empty while the turn runs and when it completed), each
+  REPL note (`.note n`) and the whole queue (`.queue`, empty when nothing is
+  queued), always last. A piece's source (the item, the input, the
+  ending, the note's text, or the queued inputs and pause) decides whether
+  it changed; rendering is never compared. An empty transcript is the one
+  empty `.queue` piece, and its first write is the marker alone.
+- **R2. An item's key** is `<id>#<n>` (`Render.itemKey`), `n` the count of
+  earlier items of the same id: 0 within a session, 1 or more only for a
+  later session's reuse of an id. Every fold an item's content declares is
+  scoped `<item key>: <fold key>` (`Render.scopeFolds`), so two items'
+  folds never share a key, and a rewrite of the item keeps their toggled
+  states (`Fold.merge`). A Markdown item's document is kept on the buffer
+  under `repl item <item key>` (`Rendered.documentKey`).
+- **R3. `append` and `replace` reach the last item of their id**
+  (`Transcript.apply`): the current session's, never an earlier session's
+  of the same id.
+- **R4. How content is drawn** (`Render.itemRows`). An input item keeps its
+  `> ` and a diagnostic its `<line>:<column>: ` before the content. Plain
+  text is drawn in its kind's face; Markdown as its document's rich text,
+  its folds scoped and ended by a line feed, with no kind face under it, or,
+  with no document (a refused parse), as its source in its kind's face;
+  rich content as its description (spans, stops, links, folds scoped,
+  indents), ended by a line feed; an empty item writes no row.
+- **R5. Render options** (`Rendered.options`). A relative `path:line`
+  resolves against the session's directory or workspace (none for the
+  editor's context); a `file:` link is a location, opened in the editor;
+  an `https` link stays a URL, followed through `link-follow`'s check and
+  the `url-open` job. acp's confirmation of a URL is acp's (below).
+- **R6. Item-by-item writes** (`Repl/Redraw.lean`, `Redraw.plan`). With the
+  previous transcript, the record of what the buffer shows (`Shown`: the
+  REPL's number, each piece's key and extent, and the keys the last redraw
+  wrote) and the next transcript: when the record agrees with the buffer
+  (its keys the previous pieces' keys, its byte total plus the marker the
+  generated part's length), the plan walks the next pieces against the
+  previous ones by key, keeps every piece of equal source, and makes one
+  write of each maximal run of removed, changed or new pieces between two
+  kept ones. A replace or an append is one write over exactly the item's
+  extent, a new item an insertion at the next kept piece's start, so before
+  the queue's rows and the marker, and a clear a deletion; a run whose old
+  bytes are empty and whose new pieces are all empty is no write. Writes
+  are in descending start, each `BufferId.spliceRichText`, so applied in
+  order they give exactly the whole render. Otherwise, and for the first
+  write, the plan is `whole`: one write of every piece and the marker. No
+  write but `whole` reaches the marker, and none the region.
+- **R7. Streamed Markdown is extended, not re-rendered**
+  (`Repl/Rendered.lean`, `Rendered.step`). Before a plan's writes, each
+  Markdown piece it writes (`Redraw.renders`) is rendered from the
+  document the buffer keeps for it: kept when its source is the item's
+  text, extended by the rest (`Markdown.appendDocument`) when its source is
+  a proper prefix, as an `append` makes it, and rendered whole otherwise.
+  The item's whole extent is then rewritten. The core pins that extending
+  equals rendering whole (`ModelTest.markdownAppendChecks`), so streaming a
+  Markdown item gives the buffer text and parts of sending it whole.
+- **R8. The cursor rule through writes** (`Follow.through`). A kept view's
+  selection ends and scroll anchor are read before the writes as offset,
+  row and column. After them each is at the same offset when before every
+  write's range; moved by the byte length change of the writes before it,
+  so on the same text, when at or after a write's stop; and at the same
+  row and column relative to the range's first row, clamped to the new
+  piece's rows and the row's length, when inside a range. A whole write is
+  one range, so phase 2's rule is kept exactly, and a streamed item holding
+  the cursor holds its row and column. Each kept view's head before and
+  after is answered, and a landing placed at the head before moves to the
+  head after (`Landing.moved`).
+- **R9. The extent store.** `Shown` is kept by the REPL's number in the
+  unscoped store `repl-shown` (`Redraw.shownStore`, not kept across a
+  restart), written by `redraw` and dropped when the buffer closes. The
+  landing's step, a send's landing and the turn keys read the positions
+  from it (`Redraw.layoutFor`, `Repl.positions`), and from a fresh render of
+  the kept documents (`Rendered.kept`) when it is missing or stale.
+- **R10. Folds and command spans are the core's.** `repl` adds no command,
+  key or mode for them. An item's folds are written with its piece and
+  toggled by the core's folds mode (`toggle`, `TAB` in the test scheme),
+  which writes no text; its links are written with it and followed by the
+  core's links mode, a command span running its command with its
+  arguments; `RET` off every link still reaches `repl-activate`, so the
+  region still sends.
+
+### What moved from acp
+
+- `Acp/Conversation/Rendered.lean`'s `Step`, `step`, `options`,
+  `renderItem`/`renderItems` and `kept` → `Repl/Rendered.lean`
+  (`renderItem`, `renderPieces`, `kept`).
+- `Acp/Conversation/Redraw.lean`'s `Extent`, `Shown`, `Write`, `Plan`,
+  `whole`, `renders`, `plan`, `rowMapFor`/`startsFor` (as `layoutFor`) and
+  the codec → `Repl/Redraw.lean`, generalised from a header and agent items
+  to the pieces of a transcript of repl-api items.
+- `AgentsApi.ConversationView.scope`'s and `terminated`'s rules →
+  `Repl/Render.lean` (`scopeFolds`, `terminated`).
+- `Acp.Generated.splice` → `Repl.Generated.keepingCursors` over a plan's
+  writes.
+
+What did not move: the URL guard (`References.guardUrls`,
+`agent-open-url`), the header, the tool calls' `whole` set and the row map
+of tool-call ids. acp's copies stay until phase 7. A Markdown item's kept
+document is dropped with the buffer, not when `repl-clear` drops the item,
+as acp's are.
+
 ## Ownership
 
 The input region, the prompt history, the turn movement and the follow
@@ -555,6 +678,13 @@ conventions; the owner may revise any of them.
     at point" above: region only, triggers from the backend's
     registration over a static set of ASCII punctuation, the mapping of a
     candidate, and asked once a session.
+13. **Rich output** (2026-12-06, phase 4): R2 to R5 and R8 of "Rich
+    output" above: an item keyed `<id>#<n>` with its folds scoped by it,
+    `append` and `replace` on the last item of their id, Markdown rendered
+    with no kind face under it and its source shown when its parse is
+    refused, links resolved in the session's directory with `file:` links
+    opened in the editor, and a kept view kept on its text through a write
+    above it.
 
 ## How the Vim behaviour is checked
 
@@ -591,7 +721,8 @@ conventions; the owner may revise any of them.
   `repl-api` (`ReplApi/Arguments.lean`) and the REPL buffer, above.
 - **Phase 3** (built) added the send queue, which keeps to one input a
   turn, and the at-point completion source over `Query.complete`, above.
-- **Phase 4** renders Markdown and rich content.
+- **Phase 4** (built) renders Markdown and rich content and writes the
+  buffer item by item, above.
 - **Phases 5 to 7** make `acp`'s agent chat a backend: its registration
   with a minor mode, its items as rich content, and resume.
 - **Phases 8 and 9** are the Lean backends, the editor's environment and a
@@ -609,3 +740,7 @@ conventions; the owner may revise any of them.
   asked only by a key, and any punctuation typed in a REPL buffer asks once.
   Letting a source's triggers depend on the buffer would end both; it is a
   core change, out of phase 3's scope.
+- **A guard on a backend's URLs.** acp asks before opening a URL an agent
+  wrote (`References.guardUrls`, `agent-open-url`); `repl` follows an
+  `https` link through the core's `link-follow` alone (R5). Whether `repl`
+  grows a guard before the chat moves over is for phases 5 to 7.

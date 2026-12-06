@@ -100,8 +100,10 @@ packages, in this order, each with the interface packages it requires:
 12. `repl` (`repl-api`, `buffers-api`, `evil-api`), the REPL: one REPL
     buffer for every backend registered at `ReplApi.Backend`, with its
     input region, history, turn keys and follow rule, the repl-mode
-    roadmap's phase 2, and its send queue and completion at point, phase 3
-    ([repl.md](repl.md)).
+    roadmap's phase 2, its send queue and completion at point, phase 3,
+    and its rich output, phase 4: Markdown rendered, rich content's folds
+    and command spans drawn for the core's modes, and the buffer written
+    item by item ([repl.md](repl.md)).
 
 Each has a directory under `packages/`, as each of the twenty-one interface
 packages has. "The module map", below, lists them with what each
@@ -5155,7 +5157,7 @@ points it registers at and reads, and the names it declares or reaches.
 | `kill-ring-api` | interface | none | none | none | declares five names, `kill-line`, `kill-region`, `kill-ring-save`, `yank` and `yank-pop`, and which of them count as a kill for appending (`KillRingApi.kills`, the first three) |
 | `kill-ring` | implementation | `kill-ring-api` | none | none | registers `kill-ring-api`'s names; its kills push entries labelled `kill-ring.kill` on the core's kill ring, or append after a kill; `yank` and `yank-pop` read the ring back, keeping where the yanked text is as the buffer value `kill-ring-yanked`; a kill writes the newest entry to the clipboard and `yank` takes in a foreign clipboard text, keeping the core's clipboard note in step with the clipboard |
 | `repl-api` | interface | none | none | none | declares the point `ReplApi.Backend`, a choice by name (`ReplApi.Backend.named`, an `Extension.named`, and `ReplApi.Backend.registered`, which lists each name once, at its first place, with its latest value), a session's vocabulary (its start and resume, the orders `input`, `interrupt` and `stop`, the completion query, and items keyed by id of plain text, Markdown or rich text, added, appended to or replaced, in turns, with a status and an end), the protocol's model, the fake backend with its package service `repl-fake` and its backend value, and the contract every backend runs, on the fake's pure model and in jobs, and the arguments codec a session's values cross to the editor thread through (`ReplApi/Arguments.lean`) |
-| `repl` | implementation | `repl-api`, `buffers-api`, `evil-api` | `BuffersApi.Closing` | `ReplApi.Backend` | registers the commands `repl`, `repl-send`, `repl-interrupt`, `repl-restart`, `repl-clear`, `repl-activate`, the history walk, the turn keys and `repl-goto-input`, the jobs `repl-session` and `repl-order`, and the mode `repl`, whose `C-n` and `C-p` are tuned for `EvilApi.schemeName`; keeps each REPL's record in the unscoped store `repl-sessions` through `repl-api`'s arguments codec, and each backend's history in `repl-history`, kept across a restart; draws the faces `repl.` |
+| `repl` | implementation | `repl-api`, `buffers-api`, `evil-api` | `BuffersApi.Closing` | `ReplApi.Backend` | registers the commands `repl`, `repl-send`, `repl-interrupt`, `repl-restart`, `repl-clear`, `repl-activate`, the history walk, the turn keys and `repl-goto-input`, the jobs `repl-session` and `repl-order`, and the mode `repl`, whose `C-n` and `C-p` are tuned for `EvilApi.schemeName`; keeps each REPL's record in the unscoped store `repl-sessions` through `repl-api`'s arguments codec, what each REPL's buffer shows, each piece's key and extent, in `repl-shown`, and each backend's history in `repl-history`, kept across a restart; draws Markdown items rendered, and rich items' folds and links, for the core's folds and links modes; draws the faces `repl.` |
 
 Four first-party packages live under `packages/` and have no row, as they
 are not of the default set: the agents packages, opt-in (owner decision,

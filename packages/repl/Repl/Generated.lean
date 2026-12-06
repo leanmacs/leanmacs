@@ -2,17 +2,23 @@ import Editor.Api
 import Editor.Jumps
 import Editor.Scroll
 import Repl.Generated.Follow
+import Repl.Redraw
 
 /-!
 # A REPL buffer's views around a write
 
 A REPL buffer is read-only, and the REPL writes its generated part from its
-record after each change (`Repl.lean`, `redraw`). Around each write, each
-view of the buffer keeps both ends of its selection, each at its row and
-column, clamped to the new text, and its top row (`keepingCursors`), unless
-its cursor is in the input area, on the marker's row or in the region:
-such a view follows, its cursor left where the core keeps it against the
-region and its scroll placed so that the transcript's newest row is shown.
+record after each change (`Repl.lean`, `redraw`), as a redraw's writes
+(`Repl/Redraw.lean`), each one `BufferId.spliceRichText`, applied in order
+(`keepingCursors`). Around the writes, each view of the buffer keeps both
+ends of its selection and its top row on the text they were on, or, inside
+a rewritten range, at their row and column within it, clamped
+(`Follow.through`), unless its cursor is in the input area, on the
+marker's row or in the region: such a view follows, its cursor left where
+the core keeps it against the region and its scroll placed so that the
+transcript's newest row is shown. `keepingCursors` answers each kept
+view's head before and after the writes, which a send's landing is moved
+by (`Landing.moved`).
 Lifted from acp's (`packages/acp/Acp/Generated.lean`), with only the input
 area following: a cursor on the transcript's last line is kept, so a reply
 being read is not scrolled away (`Repl/Generated/Follow.lean`). The sort of
@@ -30,10 +36,12 @@ reads the views and places them.
   output, and otherwise placed so that the row of the later of its cursor
   and the transcript's last byte is its last row (`Scroll.lineTo .bottom`;
   `showNewest`). A view with no text rows is not asked about.
-- **A kept view** has its anchor's point read before the write and put
-  back after it at that row, clamped to the last line, and that column,
-  clamped to the row's length (`keepAnchor`), so a rewrite of the range
-  that holds it moves neither its top row nor its cursor.
+- **A kept view** has its anchor's offset and point read before the writes
+  and placed after them through every write (`Follow.through`,
+  `keepAnchor`): kept on its text outside the rewritten ranges, and inside
+  one at its row, clamped to the last line, and its column, clamped to the
+  row's length, so a rewrite of the range that holds it moves neither its
+  top row nor its cursor, and a rewrite above it moves both with the text.
 
 A refusal of a scroll read or placement is dropped for that view, as the
 loop's follow drops it.
@@ -70,13 +78,13 @@ def followedLines (id : BufferId) (text : TextId) (trailer : Nat) : EditorM (Nat
   else
     return (← text.lineCount, none)
 
-/-- The point of the scroll anchor of the view `view`, if it has one that
-was not given up. -/
-def anchorPoint (view : ViewId) (text : TextId) : EditorM (Option Point) := do
+/-- The offset and point of the scroll anchor of the view `view`, if it has one
+that was not given up. -/
+def anchorAt (view : ViewId) (text : TextId) : EditorM (Option (Nat × Point)) := do
   let some target := (← editorState).target? view | return none
   match ← observing target.anchor with
   | .ok anchor =>
-    return some (← text.pointOf anchor.offset)
+    return some (anchor.offset, ← text.pointOf anchor.offset)
   | .error _ =>
     return none
 
@@ -90,40 +98,54 @@ def keptOffset (text : TextId) (count : Nat) (point : Point) : EditorM Nat := do
     Follow.keptPoint row point.column count ((← text.motion .lineEnd start) - start)
   (observing (text.offsetOf ⟨row, column⟩)).map fun placed => placed.toOption.getD start
 
-/-- Places the scroll anchor of the kept view `view` back at `point`, its
-point before the write, as `keptOffset` keeps it. A refusal is dropped. -/
-def keepAnchor (view : ViewId) (text : TextId) (count : Nat) (point : Point) : EditorM Unit := do
-  let some target := (← editorState).target? view | return
-  let offset ← keptOffset text count point
-  discard <| observing (target.scrollTo offset)
+/-- The offset a kept point at `offset`, on `point` before the writes
+`spliced`, is placed at after them (`Follow.through`): at the offset it
+gives, or at the row and column it gives, kept by `keptOffset` over the
+`count` lines. -/
+def placedThrough (text : TextId) (count : Nat) (spliced : Array Follow.Spliced) (offset : Nat)
+    (point : Point) : EditorM Nat :=
+  match Follow.through spliced offset point.row point.column with
+  | .at placed => pure placed
+  | .point row column => keptOffset text count ⟨row, column⟩
 
-/-- The ends of a kept view's selection, read before a write: the point of
-its head, and of its anchor when the anchor is outside the input area. -/
+/-- The ends of a kept view's selection, read before the writes, each as its
+offset and point. -/
 structure KeptEnds where
-  /-- The point of the head of the selection's primary range. -/
-  head : Point
-  /-- The point of its anchor; `none` when the anchor is in the input area,
-  where the core keeps it. -/
-  anchor : Option Point
+  /-- The head of the selection's primary range. -/
+  head : Nat × Point
+  /-- Its anchor; `none` when the anchor is in the input area, where the core
+  keeps it. -/
+  anchor : Option (Nat × Point)
 
-/-- Places the selection of the kept view `view` back at `ends`, read
-before the write, each end as `keptOffset` keeps it, as one range with its
-shape kept; an anchor in the input area is left where the core kept it. -/
-def keepSelection (view : ViewId) (text : TextId) (count : Nat) (ends : KeptEnds) : EditorM Unit :=
-  do
-  let .ok selection ← view.selection | return
-  let some range := selection.ranges[selection.primary]? | return
+/-- Places the selection of the kept view `view` back at `ends`, read before
+the writes `spliced`, each end as `placedThrough` places it, as one range
+with its shape kept; an anchor in the input area is left where the core
+kept it. The head's offset after, if the selection was placed. -/
+def keepSelection (view : ViewId) (text : TextId) (count : Nat) (spliced : Array Follow.Spliced)
+    (ends : KeptEnds) : EditorM (Option Nat) := do
+  let .ok selection ← view.selection | return none
+  let some range := selection.ranges[selection.primary]? | return none
   let anchor ←
     match ends.anchor with
-    | some point =>
-      keptOffset text count point
+    | some (offset, point) =>
+      placedThrough text count spliced offset point
     | none =>
       pure range.anchor
-  let head ← keptOffset text count ends.head
+  let head ← placedThrough text count spliced ends.head.1 ends.head.2
   discard <|
       view.select
         { selection with
           ranges := #[⟨anchor, head⟩], primary := 0 }
+  return some head
+
+/-- Places the scroll anchor of the kept view `view` back at `anchor`, its
+offset and point before the writes `spliced`, as `placedThrough` places it.
+A refusal is dropped. -/
+def keepAnchor (view : ViewId) (text : TextId) (count : Nat) (spliced : Array Follow.Spliced)
+    (anchor : Nat × Point) : EditorM Unit := do
+  let some target := (← editorState).target? view | return
+  let offset ← placedThrough text count spliced anchor.1 anchor.2
+  discard <| observing (target.scrollTo offset)
 
 /-- Whether the view `view` shows the row that holds `last`, the
 transcript's last byte (the module docs); none for a view with no text
@@ -195,16 +217,19 @@ def lastByte (id : BufferId) (text : TextId) (trailer : Nat) : EditorM (Option N
     let length ← text.byteLength
     return if length == 0 then none else some (length - 1)
 
-/-- Runs `write` on the buffer `id` with each of its views keeping both
-ends of its selection, each at its row and column, and its top row,
-clamped to the text `write` leaves (the module docs). The lines are those
-before the generated part's last `trailer` bytes, and a view whose head is
-at or after them is in the input area: one in the tail is left where the
-core keeps it, and one in the trailer keeps its distance from the
-generated part's end; each then has its scroll placed so that the
-transcript's newest row is shown. Nothing for a buffer there is none of. -/
-def keepingCursors (id : BufferId) (write : EditorM Unit) (trailer : Nat := 0) : EditorM Unit := do
-  let .ok text ← id.text | return
+/-- Applies `writes`, a redraw's, in descending start, each one
+`BufferId.spliceRichText`, to the buffer `id`, with each of its views
+keeping both ends of its selection and its top row as `Follow.through`
+places them (the module docs). The lines are those before the generated
+part's last `trailer` bytes, and a view whose head is at or after them is
+in the input area: one in the tail is left where the core keeps it, and one
+in the trailer keeps its distance from the generated part's end; each then
+has its scroll placed so that the transcript's newest row is shown. Answers
+each kept view's number with its head before and after the writes; nothing
+for a buffer there is none of. -/
+def keepingCursors (id : BufferId) (writes : Array Redraw.Write) (trailer : Nat := 0) :
+    EditorM (Array (Nat × Nat × Nat)) := do
+  let .ok text ← id.text | return #[]
   let state ← editorState
   let (_, transcriptEnd) ← followedLines id text trailer
   let generatedEnd ← id.generatedEnd text
@@ -230,25 +255,36 @@ def keepingCursors (id : BufferId) (write : EditorM Unit) (trailer : Nat := 0) :
         if Follow.inInput range.anchor transcriptEnd then
           pure none
         else
-          pure (some (← text.pointOf range.anchor))
+          pure (some (range.anchor, ← text.pointOf range.anchor))
       kept :=
         kept.push
-          (window.id, { head := headPoint, anchor : KeptEnds }, ← anchorPoint window.id text)
-  write
+          (window.id, { head := (head, headPoint), anchor : KeptEnds }, ← anchorAt window.id text)
+  let mut spliced : Array Follow.Spliced := #[]
+  for write in writes do
+    spliced :=
+      spliced.push
+        { start := write.start, stop := write.stop, startRow := (← text.pointOf write.start).row
+          stopRow := (← text.pointOf write.stop).row, length := write.piece.text.utf8ByteSize
+          rows := Follow.rowsOf write.piece.text }
+  for write in writes do
+    discard <| id.spliceRichText write.start write.stop write.piece
   let (count, _) ← followedLines id text trailer
   let generatedEnd ← id.generatedEnd text
+  let mut moves := #[]
   for (view, ends, _) in kept do
-    keepSelection view text (max count 1) ends
+    if let some head← keepSelection view text (max count 1) spliced ends then
+      moves := moves.push (view.index, ends.head.1, head)
   for (view, back) in trailing do
     Jumps.placeCursor view (generatedEnd - back)
-  for (view, _, point?) in kept do
-    if let some point := point? then
-      keepAnchor view text (max count 1) point
+  for (view, _, anchor?) in kept do
+    if let some anchor := anchor? then
+      keepAnchor view text (max count 1) spliced anchor
   let following := trailing.map (·.1) ++ region
   if following.isEmpty then
-    return
-  let some last ← lastByte id text trailer | return
+    return moves
+  let some last ← lastByte id text trailer | return moves
   for view in following do
     showNewest view last
+  return moves
 
 end Repl.Generated

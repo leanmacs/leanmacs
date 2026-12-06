@@ -12,7 +12,9 @@ import Repl.History
 import Repl.Input
 import Repl.Navigate
 import Repl.Record
+import Repl.Redraw
 import Repl.Render
+import Repl.Rendered
 import ReplApi.Arguments
 import ReplApi.Backend
 
@@ -108,15 +110,27 @@ record, calls the transition and writes the result.
 Completion at point in the input region (the at-point source `repl`, the
 jobs `repl-complete` and `repl-ask`) is `Repl/Complete/Listed.lean`'s.
 
-Each change of a record writes the buffer's generated part again, whole,
-from the record (`redraw`): one splice of the layout (`Repl/Render.lean`)
-inside `Repl.Generated.keepingCursors`, with the marker as its trailer, so
-each view keeps its place or follows the newest output as
-`Repl/Generated.lean` says; then each landing of the buffer is stepped
-(`Landing.step`), and the cursor placed as its step says.
+Each change of a record writes the buffer's generated part again item by
+item (`redraw`; docs/design/repl.md, "Rich output"): the Markdown items the
+plan writes are rendered first (`Repl/Rendered.lean`, `Redraw.renders`),
+then the plan from the transcript the buffer shows, as its record of
+extents in the unscoped store `repl-shown` says, to the record's
+(`Redraw.plan`, `whole` for the first write and when the record disagrees)
+is applied inside `Repl.Generated.keepingCursors`, with the marker as its
+trailer, so each view keeps its text or follows the newest output as
+`Repl/Generated.lean` says; the record of extents is kept, each landing
+moved with its view's head (`Landing.moved`) and stepped (`Landing.step`)
+over the positions read from the extents, and the cursor placed as its
+step says. A send's landing and the turn keys read the positions from the
+record of extents too (`positions`), and from a fresh render of the kept
+documents when it is stale. An item's folds and links are written with it
+and are the core's: the folds mode toggles a fold, writing nothing, and the
+links mode follows a link, a command span running its command with its
+arguments; `RET` off a link still reaches `repl-activate`.
 
 Closing a REPL buffer (`BuffersApi.Closing`) orders its session to stop,
-cancels its session job and drops its record and its walk.
+cancels its session job and drops its record, its record of extents and
+its walk.
 
 The rules settled for this phase, each a default the owner may revise, are
 in docs/design/repl.md, "Settled rules (defaults, 2026-12-06)".
@@ -314,7 +328,7 @@ def collapsedHead (view : ViewId) : EditorM (Option (Nat × Bool)) := do
 /-- Steps each landing of `record` after a write of its buffer, whose layout
 is `layout` (`Landing.step`): places the cursors they move, and keeps the
 landings that hold. -/
-def stepLandings (record : Record) (layout : Render.Layout) : EditorM Record := do
+def stepLandings (record : Record) (layout : Render.Positions) : EditorM Record := do
   let id : BufferId := ⟨record.buffer⟩
   let .ok text ← id.text | return record
   let last := if layout.transcriptEnd == 0 then none else some (layout.transcriptEnd - 1)
@@ -348,18 +362,55 @@ def stepLandings (record : Record) (layout : Render.Layout) : EditorM Record := 
       pure ()
   return { record with landings := kept }
 
-/-- Writes the buffer of `record` again from it (the module docs): its
-generated part whole, each view kept or following, then its landings
+/-- The record of what the buffer of the REPL `number` shows, if there is
+one (`Redraw.shownStore`). -/
+def shown? (number : Nat) : EditorM (Option Redraw.Shown) := do
+  return ((← editorState).workspaces.getUnscoped Redraw.shownStore).find? (·.number == number)
+
+/-- Keeps `shown` in place of its REPL's. -/
+def saveShown (shown : Redraw.Shown) : EditorM Unit := do
+  let all := (← editorState).workspaces.getUnscoped Redraw.shownStore
+  Workspace.setUnscoped Redraw.shownStore (all.filter (·.number != shown.number) |>.push shown)
+
+/-- Drops the record of what the buffer of the REPL `number` shows. -/
+def dropShown (number : Nat) : EditorM Unit := do
+  let all := (← editorState).workspaces.getUnscoped Redraw.shownStore
+  Workspace.setUnscoped Redraw.shownStore (all.filter (·.number != number))
+
+/-- Where things are in the buffer of `record` (`Redraw.layoutFor`): from
+the record of what it shows when that describes its transcript, and from a
+fresh render of its kept documents otherwise. -/
+def positions (record : Record) : EditorM Render.Positions := do
+  let rendered ← Rendered.kept ⟨record.buffer⟩ (Render.pieces record.transcript)
+  return Redraw.layoutFor rendered record.number record.transcript (← shown? record.number)
+
+/-- Writes the buffer of `record` again from it (the module docs): the pieces
+that changed since the record held, each Markdown one rendered first, each
+view kept or following; then its landings moved with their views and
 stepped; and keeps the record. -/
 def redraw (record : Record) : EditorM Unit := do
   let id : BufferId := ⟨record.buffer⟩
-  let layout := Render.layout record.transcript
-  Generated.keepingCursors id
-      (do
-        let .ok text ← id.text | return
-        discard <| id.spliceRichText 0 (← id.generatedEnd text) layout.rich)
-      (trailer := Input.markerBytes)
-  save (← stepLandings record layout)
+  let generatedLength ←
+    match ← id.text with
+    | .ok text =>
+      id.generatedEnd text
+    | .error _ =>
+      pure 0
+  let previous := (← record? record.number).map (·.transcript)
+  let shown ← shown? record.number
+  let keys := Redraw.renders previous shown record.number record.transcript generatedLength
+  let pieces := Render.pieces record.transcript
+  let rendered ← Rendered.renderPieces id record.context pieces keys
+  let plan := Redraw.plan rendered previous shown record.number record.transcript generatedLength
+  let moves ← Generated.keepingCursors id plan.writes (trailer := Input.markerBytes)
+  saveShown plan.shown
+  let landings :=
+    record.landings.map fun landing =>
+      match moves.find? (·.1 == landing.view) with
+      | some (_, before, after) => landing.moved before after
+      | none => landing
+  let positions := Render.layoutOf pieces (plan.shown.extents.map (·.bytes))
+  save (← stepLandings { record with landings } positions)
 
 /-- Applies `change` to the record of the REPL `number`, keeps it and
 writes its buffer again; nothing for a REPL there is none of. -/
@@ -666,7 +717,7 @@ def sendCommand (call : Call) : EditorM Unit := do
   let some held ← record? record.number | return
   unless held.turn == .pending do
     return
-  let some start := (Render.layout held.transcript).turnRows[turn]? | return
+  let some start := (← positions held).turnRows[turn]? | return
   let view := call.target.window.id
   Jumps.placeCursor view start
   Generated.scrollToTop view start
@@ -763,7 +814,7 @@ def moveToTurn (name side : String) (pick : Array Nat → Nat → Option Nat) (c
     EditorM Unit := do
   let some record ← ofCall? name call | return
   let some head ← Links.headOf call | return
-  match pick (Render.layout record.transcript).turnStarts head with
+  match pick (← positions record).turnStarts head with
   | some offset =>
     Jumps.placeCursor call.target.window.id offset
   | none =>
@@ -778,13 +829,15 @@ def previousTurnCommand (call : Call) : EditorM Unit :=
   moveToTurn previousTurnName "before" Navigate.before call
 
 /-- What closing a buffer does: a REPL buffer's session is ordered to stop,
-its session job cancelled, and its record and walk dropped. -/
+its session job cancelled, and its record, its record of extents and its
+walk dropped. -/
 def closing (id : BufferId) : EditorM Unit := do
   let some record ← ofBuffer? id | return
   if record.phase == .open then
     discard <| sendOrder replName record .stop
   cancelJob (sessionKey record.number)
   Workspace.setUnscoped store ((← records).filter (·.number != record.number))
+  dropShown record.number
   dropWalk record.number
 
 /-- The REPL buffer's major mode (the module docs): `activate` sends the
