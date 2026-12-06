@@ -220,7 +220,7 @@ of the package but its tests and the binding. -/
   globs :=
   #[.one `Acp.Codec, .one `Acp.Service, .one `Acp.ClaudeCode, .andSubmodules `Acp.Conversation,
     .andSubmodules `Acp.Generated, .andSubmodules `Acp.Permissions, .andSubmodules `Acp.Table,
-    .submodules `Acp.Repl, .one `Acp.Packages, .one `Acp.EditorPackage]
+    .andSubmodules `Acp.Repl, .one `Acp.Packages, .one `Acp.EditorPackage]
   plugins := lintPlugin
 
 /-- The Rust-backed binding, with the package's glue. -/

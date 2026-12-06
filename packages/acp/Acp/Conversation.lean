@@ -12,6 +12,7 @@ import Acp.Conversation.Store
 import Acp.Conversation.View
 import Acp.Generated
 import Acp.Permissions
+import Acp.Repl
 import Acp.Table
 import Acp.Table.Visit
 import BuffersApi
@@ -83,7 +84,9 @@ its name, so this module imports nothing of the crate's binding
   answered. It shares one path with the queue's answer (`answerTicket`).
   A pending request's option spans run it with two arguments, the ticket
   as a number and the option's id as one string, so an id with spaces is
-  not split; typed, its one text is split at spaces.
+  not split; typed, its one text is split at spaces. A REPL item's option
+  spans run it with a third argument, the REPL session's number, which
+  answers that session's request instead (`Acp/Repl.lean`).
 - **`agent-cancel`**: cancels the turn in flight, or says there is none.
 - **`agent-stop`**: cancels the session's job by its key, which ends its
   child, and notes `session stopped`.
@@ -882,8 +885,14 @@ def answerTicket (name : String) (conversation : Conversation) (ticket : Nat) (o
 
 /-- `agent-answer <ticket> <option-id>` (the module docs): typed, its one
 text argument split at spaces; run by a permission option's span, the
-ticket and the option's id as two arguments, the id kept whole. -/
+ticket and the option's id as two arguments, the id kept whole. With a
+third argument, a REPL session's number, as a REPL item's option span runs
+it, it answers that REPL session's request (`Acp.Repl.answer`), whatever
+the calling buffer. -/
 def answerCommand (call : Call) : EditorM Unit := do
+  if let .nat ticket :: .str optionId :: .nat session :: _ := call.arguments then
+    Acp.Repl.answer session ticket optionId
+    return
   let some conversation ← ofCall? answerName call | return
   match call.arguments with
   | .nat ticket :: .str optionId :: _ =>
@@ -1433,7 +1442,7 @@ at `AgentsApi.Agent`, the default view at `AgentsApi.ConversationView`, the
 default policy, which asks, at `AgentsApi.PermissionPolicy`, the commands,
 the jobs, the modes, the mode-line segment `agent-settings`, the transient
 `agent-settings` with its provider (`TransientApi.define`), the closing
-hook and the ex names. -/
+hook and the ex names; and acp's REPL backend (`Acp.Repl.register`). -/
 def setup : SetupM Unit := do
   Extension.add claudeCode
   Extension.add defaultView
@@ -1489,5 +1498,6 @@ def setup : SetupM Unit := do
   exCommand listName listName
   exCommand visitName visitName (takes := .text)
   exCommand setOptionName setOptionName (takes := .text)
+  Acp.Repl.register
 
 end Acp

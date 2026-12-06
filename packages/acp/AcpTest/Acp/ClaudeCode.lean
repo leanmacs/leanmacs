@@ -1,5 +1,6 @@
 import Acp.ClaudeCode
 import Acp.Conversation
+import Acp.Repl
 import AcpTest.Check
 import Editor.Config.Packages
 import TransientApi
@@ -17,7 +18,11 @@ asks, at `AgentsApi.PermissionPolicy`, the session and queue commands, their
 jobs and the conversation's and the queue's modes, and the transient
 `agent-settings` with its provider at `TransientApi.Transient` and
 `TransientApi.Provider`, bound under the conversation mode's localleader
-`o`, with nothing refused. The test driver's
+`o`, with nothing refused; and a REPL backend for Claude Code at
+`ReplApi.Backend` (repl-mode phase 5), with the commands `acp-repl-open`
+and `acp-repl-stop` and the jobs `acp-repl-session` and `acp-repl-answer`,
+the pump's arguments, its agent among them, read back whole. The test
+driver's
 root, `AcpTest/Model.lean`, runs them; it imports nothing of the crate's
 binding, so it builds `Acp.setup`'s package here rather than taking
 `Acp.package`.
@@ -136,6 +141,43 @@ def claudeCodeChecks : List Check :=
               registry.modes.any fun entry =>
                 entry.mode.name == Acp.Permissions.modeName &&
                   entry.mode.locals == [("a", Acp.Conversation.queueAnswerName)])
-            s!"refused {refused}; transients {transients.map (·.name)}; providers {providers.map (·.name)}" }]
+            s!"refused {refused}; transients {transients.map (·.name)}; providers {providers.map (·.name)}" },
+    { name :=
+        "acp's setup registers a REPL backend named claude-code, its input Markdown, started in a workspace, with no minor mode and no completion triggers, and the commands acp-repl-open and acp-repl-stop and the jobs acp-repl-session and acp-repl-answer, with nothing refused"
+      run := do
+        let (state, refused) : Config.State Unit Unit × Array String :=
+          Config.State.ofPackages #[conversationPackage]
+        let registry := state.registry
+        let backends := registeredAt ReplApi.Backend conversationPackage
+        let registrations := backends.map (·.toRegistration)
+        saw
+            (refused.isEmpty &&
+              registrations ==
+                #[{ name := "claude-code", language := "markdown", startsIn := .workspace
+                    minorMode := none, completionTriggers := #[] }] &&
+              [Acp.Repl.openName, Acp.Repl.stopName].all
+                (fun name => (registry.find? name).isSome) &&
+              [Acp.Repl.pumpJob, Acp.Repl.answerJob].all fun name =>
+                registry.jobs.any (·.registration.name == name))
+            s!"refused {refused}; backends {repr registrations}" },
+    { name :=
+        "the REPL pump's arguments read back whole: the session, the root, the resume and an agent with its arguments, environment and MCP servers, or none"
+      run := do
+        let agent : Agent :=
+          { name := "custom", program := "agent-bin", arguments := #["--acp", "-v"]
+            environment := { clear := true, set := #[("A", "1"), ("B", "")], unset := #["C"] }
+            mcpServers :=
+              #[{ name := "files", command := "mcp-files", arguments := #["--root", "/"]
+                  environment := #[("TOKEN", "x")] }] }
+        let full := Acp.Repl.pumpArguments 3 "/work/example" (some "sess-0001") (some agent)
+        let bare := Acp.Repl.pumpArguments 4 "/w" none none
+        let plain := Acp.Repl.pumpArguments 5 "/w" none (some Acp.claudeCode)
+        saw
+            (Acp.Repl.pumpArguments? full ==
+                some (3, "/work/example", some "sess-0001", some agent) &&
+              Acp.Repl.pumpArguments? bare == some (4, "/w", none, none) &&
+              Acp.Repl.pumpArguments? plain == some (5, "/w", none, some Acp.claudeCode) &&
+              Acp.Repl.pumpArguments? (full ++ [.nat 0]) == none)
+            s!"{repr full}" }]
 
 end AcpTest

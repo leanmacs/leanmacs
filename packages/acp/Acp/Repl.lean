@@ -1,0 +1,365 @@
+import Acp.ClaudeCode
+import Acp.Conversation.View
+import Acp.Repl.Render
+import Acp.Repl.Service
+import AgentsApi.Job
+import Editor.Api
+import Editor.Command.Call
+import ReplApi.Backend
+
+/-!
+# acp as a REPL backend
+
+A REPL backend (`ReplApi.Backend`) for each agent acp registers, so a REPL
+buffer runs an agent's session (docs/design/agent-hosting.md, "acp as a
+REPL backend, as built"). Every decision is pure (`Acp/Repl/State.lean`,
+`Acp/Repl/Map.lean`, `Acp/Repl/Render.lean`); this module is the wiring:
+
+- **The backend** (`backend`): named after its agent, its input Markdown,
+  its sessions started in a workspace, with no minor mode and no
+  completion triggers. It carries only the agent's name, resolved at each
+  open, so config's agent of that name is the one run. `start` mints a
+  session at the service `acp-repl` (`Acp/Repl/Service.lean`), posts
+  `acp-repl-open`, and waits until the pump reports it open or refused;
+  `next` is the service's long poll; an input is recorded at the service
+  and sent to the agents session, its reply told back; an interrupt sends
+  the agent's cancel only with a turn in flight; a stop is told to the
+  service, which queues the end and wakes a parked `next`, then posts
+  `acp-repl-stop`; a query completes nothing.
+- **The pump** (`acp-repl-session`, keyed `acp-repl-session <n>`,
+  registered over `AgentsApi.ConversationView`): opens the agent's session,
+  or loads it on a resume, through `AgentsApi.Job`, owns the agent's
+  child, tells the service it is open or refused, then applies each batch
+  of the agents session at the service and hands back the renders it owes,
+  drawn by the chosen view. It posts nothing to the editor per batch.
+- **`acp-repl-open <n> <agent> <root> [resume]`** resolves the agent by name
+  (`AgentsApi.Agent.named`) and starts the pump with its data, or with
+  none, which the pump reports as a refused open; **`acp-repl-stop <n>`**
+  cancels the pump, which ends the child as `agent-stop` does.
+- **The answer** (`answer`, `acp-repl-answer`): `agent-answer <ticket>
+  <option-id> <n>`, which a REPL item's option span runs, answers the
+  request of REPL session `n`: checked at the service, sent to the agents
+  session, then the answered request drawn and handed back; a refusal is
+  said under `agent-answer`.
+
+Pinned by `AcpTest.claudeCodeChecks` (the registration and the agent's
+codec), `AcpTest.replChecks` (repl-api's contract and the orders, on a
+stepped stage) and the fixtures `repl-*` of `packages/acp/tests/headless`.
+-/
+
+namespace Acp.Repl
+
+open Editor
+open AgentsApi (Agent ConversationView McpServer)
+
+/-- The name of the command that starts a session's pump. -/
+def openName : String :=
+  "acp-repl-open"
+
+/-- The name of the command that stops a session's pump. -/
+def stopName : String :=
+  "acp-repl-stop"
+
+/-- The name of the pump job. -/
+def pumpJob : String :=
+  "acp-repl-session"
+
+/-- The name of the job that answers a REPL session's permission request. -/
+def answerJob : String :=
+  "acp-repl-answer"
+
+/-- The key of session `session`'s pump. -/
+def pumpKey (session : Nat) : String :=
+  s!"{pumpJob} {session}"
+
+/-! ## The agent as arguments
+
+What the pump is handed of the agent, acp's own: its name, program,
+arguments, environment and MCP servers. -/
+
+/-- `items` as their count, then each written by `write`. -/
+def arrayArguments {α : Type} (write : α → List Argument) (items : Array α) : List Argument :=
+  .nat items.size :: items.toList.flatMap write
+
+/-- `count` items off the front of `arguments`, each read by `item?`. -/
+def arrayTake? {α : Type} (item? : List Argument → Option (α × List Argument)) :
+    Nat → List Argument → Option (Array α × List Argument)
+  | 0, rest => some (#[], rest)
+  | count + 1, arguments => do
+    let (item, rest) ← item? arguments
+    let (items, rest) ← arrayTake? item? count rest
+    return (#[item] ++ items, rest)
+
+/-- An array written by `arrayArguments`, off the front of `arguments`. -/
+def array? {α : Type} (item? : List Argument → Option (α × List Argument)) :
+    List Argument → Option (Array α × List Argument)
+  | .nat count :: rest => arrayTake? item? count rest
+  | _ => none
+
+/-- A string off the front. -/
+def string? : List Argument → Option (String × List Argument)
+  | .str text :: rest => some (text, rest)
+  | _ => none
+
+/-- A pair of strings off the front. -/
+def pair? : List Argument → Option ((String × String) × List Argument)
+  | .str name :: .str value :: rest => some ((name, value), rest)
+  | _ => none
+
+/-- `agent` as arguments. -/
+def agentArguments (agent : Agent) : List Argument :=
+  [.str agent.name, .str agent.program] ++
+    arrayArguments (fun text => [.str text]) agent.arguments ++
+    [.bool agent.environment.clear] ++
+    arrayArguments (fun (name, value) => [.str name, .str value]) agent.environment.set ++
+    arrayArguments (fun text => [.str text]) agent.environment.unset ++
+    arrayArguments
+      (fun (server : McpServer) =>
+        [.str server.name, .str server.command] ++
+          arrayArguments (fun text => [.str text]) server.arguments ++
+          arrayArguments (fun (name, value) => [.str name, .str value]) server.environment)
+      agent.mcpServers
+
+/-- An MCP server off the front. -/
+def server? : List Argument → Option (McpServer × List Argument)
+  | .str name :: .str command :: rest => do
+    let (arguments, rest) ← array? string? rest
+    let (environment, rest) ← array? pair? rest
+    return ({ name, command, arguments, environment }, rest)
+  | _ => none
+
+/-- The agent `agentArguments` wrote, off the front of `arguments`. -/
+def agent? : List Argument → Option (Agent × List Argument)
+  | .str name :: .str program :: rest => do
+    let (arguments, rest) ← array? string? rest
+    let .bool clear :: rest := rest | none
+    let (set, rest) ← array? pair? rest
+    let (unset, rest) ← array? string? rest
+    let (mcpServers, rest) ← array? server? rest
+    return ({ name, program, arguments, environment := { clear, set, unset }, mcpServers }, rest)
+  | _ => none
+
+/-- The pump's arguments: the session, the root, the session id to resume,
+if any, and the agent, if one is named so. -/
+def pumpArguments (session : Nat) (root : String) (resume : Option String) (agent : Option Agent) :
+    List Argument :=
+  [.nat session, .str root] ++ AgentsApi.Arguments.optionalString resume ++
+    match agent with
+    | some agent => .bool true :: agentArguments agent
+    | none => [.bool false]
+
+/-- The pump's arguments read back (`pumpArguments`). -/
+def pumpArguments? : List Argument → Option (Nat × String × Option String × Option Agent)
+  | .nat session :: .str root :: rest => do
+    let (resume, rest) ← AgentsApi.Arguments.optionalString? rest
+    match rest with
+    | [.bool false] =>
+      some (session, root, resume, none)
+    | .bool true :: rest =>
+      let (agent, rest) ← agent? rest
+      if rest.isEmpty then
+        some (session, root, resume, some agent)
+      else
+        none
+    | _ =>
+      none
+  | _ => none
+
+/-! ## The jobs -/
+
+/-- The view `views` choose, or acp's default. -/
+def chosen (views : Array ConversationView) : ConversationView :=
+  (ConversationView.choose views).getD Acp.Conversation.defaultView
+
+/-- Each render of `owed` drawn by `view` for session `session`, whose root
+is `root`. -/
+def renders (view : ConversationView) (session : Nat) (root : Option System.FilePath)
+    (owed : Array Owed) : Array (Nat × RichText) :=
+  owed.map fun owed => (owed.key, draw view session root owed.drawn)
+
+/-- Hands the service the renders of `owed`, if any. -/
+def handBack (view : ConversationView) (session : Nat) (root : Option System.FilePath)
+    (owed : Array Owed) : JobM Unit := do
+  unless owed.isEmpty do
+    discard <| Job.done (.rendered session (renders view session root owed))
+
+/-- The most batches a pump takes: more than any session lives for, as the
+chat's session job. -/
+def takeLimit : Nat :=
+  1000000000
+
+/-- The pump (the module docs). -/
+def pumpWork (views : Array ConversationView) (arguments : List Argument) : Work := fun _ => do
+  let some (session, root, resume, agent?) := pumpArguments? arguments
+    | throw s!"{pumpJob}: its arguments are not a session, a root, maybe a session id and maybe an agent"
+  let view := chosen views
+  let some agent := agent?
+    |
+    do
+      discard <| Job.done (.refused session "no such agent")
+      return pure ()
+  let reply ←
+    match resume with
+    | none =>
+      AgentsApi.Job.open agent root
+    | some id =>
+      AgentsApi.Job.load agent root id
+  match reply with
+  | .error refusal =>
+    discard <| Job.done (.refused session refusal.describe)
+    return pure ()
+  | .ok opened =>
+    discard <| Job.done (.opened session opened resume.isSome)
+    for _ in [0:takeLimit] do
+      match ← AgentsApi.Job.next opened.session with
+      | .error refusal =>
+        discard <| Job.done (.lost session refusal.describe)
+        return pure ()
+      | .ok batch =>
+        match ← Job.owed (.apply session batch.events) with
+        | .error _ =>
+          return pure ()
+        | .ok owed =>
+          handBack view session (some root) owed
+          if
+              batch.events.any fun event =>
+                match event with
+                | .ended _ => true
+                | _ => false then
+            return pure ()
+    discard <| Job.done (.lost session s!"no end after {takeLimit} batches")
+    return pure ()
+
+/-- The words of a refusal said under `agent-answer`. -/
+def refusalWords : ReplApi.Refusal → String
+  | .refused words => words
+  | refusal => refusal.describe
+
+/-- `acp-repl-answer`: answers the request `ticket` of REPL session `session`
+with `option` (the module docs). -/
+def answerWork (views : Array ConversationView) (arguments : List Argument) : Work := fun _ => do
+  let [.nat session, .nat ticket, .str option] := arguments
+    | throw s!"{answerJob}: its arguments are not a session, a ticket and an option"
+  let said (words : String) : EditorM Unit := message s!"{Acp.Conversation.answerName}: {words}"
+  match ← Job.agents (.answer session ticket option) with
+  | .error refusal =>
+    return said (refusalWords refusal)
+  | .ok agents =>
+    match ← AgentsApi.Job.send agents (.answer ticket option) with
+    | .error refusal =>
+      return said refusal.describe
+    | .ok _ =>
+      match ← Job.owed (.answered session ticket option) with
+      | .error refusal =>
+        return said (refusalWords refusal)
+      | .ok owed =>
+        handBack (chosen views) session none owed
+        return pure ()
+
+/-- Starts `acp-repl-answer` for the request `ticket` of REPL session
+`session`, answered `option`: `agent-answer`'s form with a session. -/
+def answer (session ticket : Nat) (option : String) : EditorM Unit := do
+  match ← startJob answerJob [.nat session, .nat ticket, .str option] with
+  | .error refusal =>
+    message s!"{Acp.Conversation.answerName}: {refusal.describe}"
+  | .ok () =>
+    pure ()
+
+/-! ## The commands -/
+
+/-- `acp-repl-open <n> <agent> <root> [resume]` (the module docs). -/
+def openCommand (call : Call) : EditorM Unit := do
+  let .nat session :: .str name :: .str root :: rest := call.arguments
+    | message s!"{openName}: give a session, an agent and a root"
+  let some (resume, []) := AgentsApi.Arguments.optionalString? rest
+    | message s!"{openName}: give a session, an agent and a root"
+  let agent ← Agent.named name
+  match
+    ←
+      startJob pumpJob (pumpArguments session root resume agent) (key :=
+          some (pumpKey session)) with
+  | .error refusal =>
+    message s!"{openName}: {refusal.describe}"
+  | .ok () =>
+    pure ()
+
+/-- `acp-repl-stop <n>`: cancels the pump of session `n`. -/
+def stopCommand (call : Call) : EditorM Unit := do
+  let [.nat session] := call.arguments | message s!"{stopName}: give a session"
+  cancelJob (pumpKey session)
+
+/-! ## The backend -/
+
+/-- The root a session starts in, or why it cannot start there. -/
+def rootOf : ReplApi.Context → Except ReplApi.Refusal String
+  | .workspace root => .ok root
+  | .directory path => .ok path
+  | .editor => .error (.refused "acp's sessions start in a workspace")
+
+/-- Hands session `session` the order `order` (the module docs). -/
+def order (session : Nat) : ReplApi.Order → JobM (Except ReplApi.Refusal Unit)
+  | .input text => do
+    match ← Job.agents (.prompted session text) with
+    | .error refusal =>
+      return .error refusal
+    | .ok agents =>
+      match ← AgentsApi.Job.send agents (.prompt text) with
+      | .ok sent =>
+        discard <| Job.done (.sent session sent.turn)
+        return .ok ()
+      | .error refusal =>
+        discard <| Job.done (.promptRefused session refusal.describe)
+        return .error (.refused refusal.describe)
+  | .interrupt => do
+    match ← Job.interrupt session with
+    | .error refusal =>
+      return .error refusal
+    | .ok none =>
+      return .ok ()
+    | .ok (some agents) =>
+      discard <| AgentsApi.Job.send agents .cancel
+      return .ok ()
+  | .stop => do
+    match ← Job.done (.stop session) with
+    | .error refusal =>
+      return .error refusal
+    | .ok () =>
+      post { command := stopName, arguments := [.nat session] }
+      return .ok ()
+
+/-- acp's REPL backend for the agent named `agent` (the module docs). -/
+def backend (agent : String) : ReplApi.Backend where
+  name := agent
+  language := "markdown"
+  startsIn := .workspace
+  start start := do
+    match rootOf start.context with
+    | .error refusal =>
+      return .error refusal
+    | .ok root =>
+      match ← Job.create start.resume with
+      | .error refusal =>
+        return .error refusal
+      | .ok session =>
+        post {
+              command := openName
+              arguments :=
+                [.nat session, .str agent, .str root] ++
+                  AgentsApi.Arguments.optionalString start.resume }
+        Job.awaitOpened session
+  next session := Job.next session
+  order := order
+  ask _ query :=
+    match query with
+    | .complete .. => pure (.ok none)
+
+/-- What acp registers for its REPL backend: a backend for Claude Code, the
+commands and the jobs. -/
+def register : SetupM Unit := do
+  Extension.add (backend Acp.claudeCode.name)
+  commandWith openName openCommand
+  commandWith stopName stopCommand
+  Extension.workJob ConversationView pumpJob pumpWork
+  Extension.workJob ConversationView answerJob answerWork
+
+end Acp.Repl
