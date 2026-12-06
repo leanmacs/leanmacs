@@ -42,8 +42,10 @@ that builds the library.
   (`Acp.Generated` and the module under it), the queue of permission
   requests, the policy's application and the audit log (`Acp.Permissions`
   and the modules under it), the agent table, its agents lists, the stall
-  watchdog and resume (`Acp.Table` and the modules under it), its list of
-  packages and its entry module. It requires `buffers-api` for the hook
+  watchdog and resume (`Acp.Table` and the modules under it), acp as a
+  REPL backend (`Acp.Repl` and the modules under it), its list of
+  packages and its entry module. It requires `repl-api` for the point
+  `ReplApi.Backend` it registers a backend at, `buffers-api` for the hook
   `BuffersApi.Closing`, at which a closed conversation buffer stops its
   session, and `transient-api` for the transient `agent-settings`, the
   conversation's settings menu. `AcpReal` is the Rust-backed binding alone,
@@ -75,6 +77,11 @@ package acp where
   leanOptions := #[⟨`linter.all, true⟩, ⟨`warningAsError, true⟩]
 
 require «agents-api» from ".." / "agents-api"
+
+/-- The interface package of REPL backends: the point `ReplApi.Backend` acp
+registers a backend at for each agent (`Acp.Repl`), and, in its tests, the
+protocol's model and the contract. -/
+require «repl-api» from ".." / "repl-api"
 
 /-- The interface package of the buffer commands: the hook `BuffersApi.Closing`,
 at which closing a conversation buffer stops its session. -/
@@ -213,7 +220,7 @@ of the package but its tests and the binding. -/
   globs :=
   #[.one `Acp.Codec, .one `Acp.Service, .one `Acp.ClaudeCode, .andSubmodules `Acp.Conversation,
     .andSubmodules `Acp.Generated, .andSubmodules `Acp.Permissions, .andSubmodules `Acp.Table,
-    .one `Acp.Packages, .one `Acp.EditorPackage]
+    .submodules `Acp.Repl, .one `Acp.Packages, .one `Acp.EditorPackage]
   plugins := lintPlugin
 
 /-- The Rust-backed binding, with the package's glue. -/

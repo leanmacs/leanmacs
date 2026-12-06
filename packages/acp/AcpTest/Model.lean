@@ -18,6 +18,9 @@ import AcpTest.Acp.Permissions.Audit
 import AcpTest.Acp.Permissions.Outbox
 import AcpTest.Acp.Permissions.Policy
 import AcpTest.Acp.Permissions.Queue
+import AcpTest.Acp.Repl.Map
+import AcpTest.Acp.Repl.Render
+import AcpTest.Acp.Repl.State
 import AcpTest.Acp.Service
 import AcpTest.Acp.Table.List
 import AcpTest.Acp.Table.Visit
@@ -124,7 +127,16 @@ test modules and runs their checks:
 - `listChecks`: a project's agents list, its order by attention, each
   row's words, its header and its map of rows (`Acp/Table/List.lean`,
   the default view's `listed`);
-- `visitChecks`: what a visit of an agent does (`Acp/Table/Visit.lean`).
+- `visitChecks`: what a visit of an agent does (`Acp/Table/Visit.lean`);
+- `replMapChecks`: a conversation's changes as a REPL's items, their ids
+  scoped by turn, a turn's ending and the status's changed fields
+  (`Acp/Repl/Map.lean`);
+- `replStateChecks`: the REPL sessions' state of acp's backend over the
+  agents fake's scripts, accepted by `repl-api`'s protocol model, its
+  renders owed, its waits, its turns and its end (`Acp/Repl/State.lean`);
+- `replRenderChecks`: a tool call and a permission request drawn for a REPL
+  item, the request's option spans naming the REPL session
+  (`Acp/Repl/Render.lean`).
 
 The service over the real crate, with `agents-api`'s contract, is the
 linked test's (`AcpTest/Linked.lean`).
@@ -151,7 +163,10 @@ def AcpTest.checks : List AcpTest.Check :=
     AcpTest.auditChecks ++
     AcpTest.outboxChecks ++
     AcpTest.listChecks ++
-    AcpTest.visitChecks
+    AcpTest.visitChecks ++
+    AcpTest.replMapChecks ++
+    AcpTest.replStateChecks ++
+    AcpTest.replRenderChecks
 
 /-- Runs the checks and prints each that failed; the exit status is 1 when
 one did. -/
