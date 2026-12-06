@@ -1088,6 +1088,23 @@ minute later while a list is open, and closing the last list cancels it.
 An age is that time less the record's last activity, `-` when either is
 unknown.
 
+Each list has a filter (`Acp.Table.ListFilter`, agent-launcher-and-list
+phase 4), kept by its buffer in an unscoped, session-only store
+(`acp-agent-list-filters`) and dropped when the list is closed: whether it
+shows archived sessions, which `agent-list-all` sets and `agent-list`
+clears, and the text it is narrowed to (`agent-list-narrow`), kept across
+every redraw until cleared. Archived sessions shown go under a trailing
+group `Archived`, out of the counts; the header's first line ends ` · all`
+and ` · names with "<text>"` when they apply. The map of rows the keys
+read is drawn with the list's own filter (`Acp.Table.listed?`). The
+list's mode binds, under its localleader, `o` (and `RET`, its `activate`)
+to visit, `n`/`p` to move between session rows, `a` to answer the row's
+first pending permission, `k` to stop its session, `r` to rename it, `x`
+to archive it, `/` to narrow, `N` to open `agent-new` and `g` (and its
+`refresh`) to refresh, which writes every list again and restarts the
+list's clock at once (`Acp/Conversation.lean`, "The agent table, the list
+and resume").
+
 **Resume: `session/load`, never `session/resume`.** The phase asks for the
 history to be shown; `session/resume` returns none, so showing history
 after it would need the editor's own copy of the transcript. `session/load`

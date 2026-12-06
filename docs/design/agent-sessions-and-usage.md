@@ -274,16 +274,42 @@ Idle
   next and previous session, `a` answer the first pending permission of
   the session on the row, `k` stop it, `r` rename it, `x` archive it, `/`
   narrow by name, `N` new session (`agent-new`), `g` refresh.
+  *As built* (agent-launcher-and-list phase 4): each key is a named
+  command with an ex name, bound under the list mode's localleader
+  (`Acp.Conversation.listMode`), so config can rebind it: `o`, and RET as
+  the mode's `activate`, run `agent-visit`; `n`/`p` run
+  `agent-list-next`/`agent-list-previous`, which move between session
+  rows past group rows and folded groups and say so at either end; `a`
+  runs `agent-list-answer`, which answers the request the row's "wants"
+  cell shows, asking `Answer <ticket> (<ids>): ` as the queue does, and
+  says so when none is pending; `k` runs `agent-list-stop`, with no
+  confirmation, as the conversation's `k` asks none; `r` runs
+  `agent-list-rename`, asking `Rename <id>: ` prefilled with the name (an
+  empty answer gives the derived name back); `x` runs
+  `agent-list-archive`, which refuses a running session ("stop it first
+  (k)") and one archived already; `/` runs `agent-list-narrow`, asking for
+  text a name must hold, ignoring case, prefilled with the current
+  narrowing (empty clears it; the header says it, and it lasts until
+  cleared or the list is closed); `N` opens `agent-new`; and `g`, also the
+  mode's `refresh`, runs `agent-list-refresh`, which writes the lists
+  again and restarts their clock. A command acting on the row's session
+  says there is no agent on a header or group row; one acting on the list
+  works from any row of it. Unarchiving by key is not built: a session
+  leaves the archive by running again.
 - **Rename** sets a user name on the record that the derived name never
   overwrites. The identity table already says the display name "changes
   freely"; this adds who may change it. Built in the record
-  (`Change.renamed`, agent-launcher-and-list phase 2); the key is not.
+  (`Change.renamed`, agent-launcher-and-list phase 2), and the key `r`
+  (phase 4).
 - **Archive** marks an ended session archived: hidden from the list unless
   `agent-list-all`, kept in the table so it can still be visited and
   resumed. Nothing is deleted. Built in the record (`Change.archived`,
   taken only once the session ended, agent-launcher-and-list phase 2),
-  and archived rows are hidden (phase 3); the key and `agent-list-all`
-  are not.
+  archived rows are hidden (phase 3), and the key `x` and
+  `agent-list-all` are built (phase 4): `agent-list-all`, a command with
+  an ex name and no key, shows the list with its archived sessions under
+  a trailing group `Archived` (its fold keyed `group archived`), in id
+  order, the header ending ` · all` and its counts leaving them out.
 - **Preview**, optional: with `agent-list-preview` on, moving the cursor
   shows the conversation of the row in the other window without marking
   it seen, as dired's and magit's previews do.

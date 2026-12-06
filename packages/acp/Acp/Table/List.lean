@@ -10,24 +10,33 @@ The description of a project's agents list, pure, from each session's
 cells as the chosen view lists them (`ConversationView.listed`) and each
 cell's measured width (agent-launcher-and-list phase 3):
 
-- **What is shown.** Every session of the project's agent table not
-  archived (`visible`), in the list's order (`AgentsApi.Table.ordered`: by
-  attention, then by id). An archived session has no row, no count and no
-  place in the map of rows.
+- **What is shown.** Every session of the project's agent table the
+  list's filter (`ListFilter`) keeps (`visible`), in the list's order
+  (`AgentsApi.Table.ordered`: by attention, then by id). With `all` unset
+  an archived session has no row, no count and no place in the map of
+  rows; with it set (`agent-list-all`) the archived sessions are shown too,
+  under a group of their own. A narrowing (`name`) keeps only the sessions
+  whose display name (`AgentRecord.name`) holds its text, ignoring case.
 - **A session's row** (`rows`) is its cells, each one row (a line feed in a
   cell reads as a space), its trailing empty cells dropped, and two spaces
   before its first cell, so it sits under its group's row.
-- **The header** (`header`) is `agents · <project>`, then the counts
-  `<w> waiting · <k> working · <i> idle` (each count shown, even 0), or
-  `no sessions` when none is shown, then an empty row. A finished, unread
-  session is not counted.
-- **The groups.** The rows go under a group row for each attention a
-  shown session has, in the order `Waiting`, `Finished, unread`, `Working`
-  and `Idle` (`groupTitle`); a group with no session is not shown. Each
-  group is a fold (`Editor.Foldable`) over its group row through its last
-  session row's line feed, keyed `group <attention>` (`groupKey`), its
-  placeholder `<title> (<k>)`, declared unfolded; the key keeps a toggled
-  group's state across the list's rewrite (`Fold.merge`).
+- **The header** (`header`) is `agents · <project>`, ending ` · all`
+  when the list shows archived sessions and ` · names with "<text>"` while
+  it is narrowed, then the counts `<w> waiting · <k> working · <i> idle`
+  of the rows shown, archived ones left out (each count shown, even 0), or
+  `no sessions` when no row is shown, then an empty row. A finished,
+  unread session is not counted.
+- **The groups.** The rows not archived go under a group row for each
+  attention a shown session has, in the order `Waiting`, `Finished,
+  unread`, `Working` and `Idle` (`groupTitle`); a group with no session is
+  not shown. The archived rows, shown only with `all`, go last, under the
+  group row `Archived` (`archivedTitle`), in id order: being under it is
+  their mark, and their cells are the view's, unchanged. Each group is a
+  fold (`Editor.Foldable`) over its group row through its last session
+  row's line feed, keyed `group <attention>` (`groupKey`) or `group
+  archived` (`archivedKey`), its placeholder `<title> (<k>)`, declared
+  unfolded; the key keeps a toggled group's state across the list's
+  rewrite (`Fold.merge`).
 - **The columns** line up across every group (`render`): one set of
   column starts over every session row (`Columns.starts`), each column past
   the widest cell of the one before it and the gap, the cells joined by a
@@ -38,8 +47,10 @@ cell's measured width (agent-launcher-and-list phase 3):
 
 With the description comes the map of rows: for each row, the id of the
 agent it shows, none for the header's rows and a group's, which
-`agent-visit` reads to find the agent on the cursor's row (`rowOf` gives an
-agent's row).
+`agent-visit` and the list's keys read to find the agent on the cursor's
+row (`rowOf` gives an agent's row), and over which `agent-list-next` and
+`agent-list-previous` move from session row to session row
+(`nextSession`, `previousSession`).
 -/
 
 namespace Acp.Table
@@ -47,13 +58,25 @@ namespace Acp.Table
 open AgentsApi
 open Editor (RichText)
 
-/-- A session's row: its id, its attention and its cells, as the list
-shows them (the module docs). -/
+/-- What a list shows of its project's sessions (the module docs): with
+`all`, the archived ones too; with `name`, only those whose display name
+holds the text, ignoring case. -/
+structure ListFilter where
+  /-- Whether archived sessions are shown (`agent-list-all`). -/
+  all : Bool := false
+  /-- The text the list is narrowed to, if any (`agent-list-narrow`). -/
+  name : Option String := none
+  deriving DecidableEq, Repr
+
+/-- A session's row: its id, its attention, whether it is archived and its
+cells, as the list shows them (the module docs). -/
 structure ListedRow where
   /-- The agent's id. -/
   id : Nat
   /-- Where it stands, which picks its group. -/
   attention : Attention
+  /-- Whether the session is archived, which puts it under `Archived`. -/
+  archived : Bool := false
   /-- Its cells, the first indented under its group's row. -/
   cells : Array ListedCell
   deriving DecidableEq, Repr
@@ -76,9 +99,25 @@ def groupKey : Attention → String
   | .working => "group working"
   | .idle => "group idle"
 
-/-- The sessions of `records` the list shows, in its order: none archived. -/
-def visible (records : Array AgentRecord) : Array AgentRecord :=
-  (Table.ordered records).filter (!·.archived)
+/-- The title of the group of archived sessions. -/
+def archivedTitle : String :=
+  "Archived"
+
+/-- The fold key of the group of archived sessions. -/
+def archivedKey : String :=
+  "group archived"
+
+/-- Whether `text` holds `part`, ignoring case. -/
+def holds (text part : String) : Bool :=
+  part.isEmpty || (text.toLower.splitOn part.toLower).length > 1
+
+/-- Whether `filter` keeps `record` (the module docs). -/
+def ListFilter.keeps (filter : ListFilter) (record : AgentRecord) : Bool :=
+  (filter.all || !record.archived) && filter.name.all (holds record.name)
+
+/-- The sessions of `records` the list shows under `filter`, in its order. -/
+def visible (filter : ListFilter) (records : Array AgentRecord) : Array AgentRecord :=
+  (Table.ordered records).filter filter.keeps
 
 /-- `cells` as a row of the list (the module docs): each one row, its
 trailing empty cells dropped, and the first indented by two spaces. -/
@@ -89,22 +128,28 @@ def rowCells (cells : Array ListedCell) : Array ListedCell :=
   | some first => kept.set! 0 { first with text := "  " ++ first.text }
   | none => #[{ text := "  " }]
 
-/-- The rows of the sessions of `records` the list shows (`visible`), as
-`view` lists each, `shown` saying what to show of it. -/
-def rows (view : ConversationView) (records : Array AgentRecord)
+/-- The rows of the sessions of `records` the list shows under `filter`
+(`visible`), as `view` lists each, `shown` saying what to show of it. -/
+def rows (view : ConversationView) (filter : ListFilter) (records : Array AgentRecord)
     (shown : AgentRecord → ListedShown) : Array ListedRow :=
-  (visible records).map fun record =>
-    { id := record.id, attention := record.attention
+  (visible filter records).map fun record =>
+    { id := record.id, attention := record.attention, archived := record.archived
       cells := rowCells (view.listed record (shown record)) }
 
-/-- The list's header (the module docs): its project, the counts of
-`rows`, and an empty row. -/
-def header (project : String) (rows : Array ListedRow) : Array String :=
-  let count (attention : Attention) := (rows.filter (·.attention == attention)).size
+/-- The list's header (the module docs): its project and what `filter`
+shows, the counts of `rows` not archived, and an empty row. -/
+def header (project : String) (filter : ListFilter) (rows : Array ListedRow) : Array String :=
+  let counted := rows.filter (!·.archived)
+  let count (attention : Attention) := (counted.filter (·.attention == attention)).size
   let counts :=
     if rows.isEmpty then "no sessions"
     else s!"{count .waiting} waiting · {count .working} working · {count .idle} idle"
-  #[s!"agents · {project}", counts, ""]
+  let all := if filter.all then " · all" else ""
+  let narrowed :=
+    match filter.name with
+    | some text => s!" · names with \"{text}\""
+    | none => ""
+  #[s!"agents · {project}{all}{narrowed}", counts, ""]
 
 /-- The description of one session's row, its cells at `starts`, ended by a
 line feed. -/
@@ -117,30 +162,34 @@ def rowRich (row : ListedRow) (starts : Array Nat) : RichText :=
         ({ start := offset, stop := offset + cell.text.utf8ByteSize, face } : Editor.Decoration)
   { text := text ++ "\n", stops := Editor.Columns.stopsAt offsets starts, spans }
 
-/-- The description of the agents list of `project` showing `rows`, each
-cell `widths` wide (row by row, cell by cell) with `gap` points between
-columns, and for each row the id of the agent it shows, if any (the module
-docs). -/
-def render (project : String) (rows : Array ListedRow) (widths : Array (Array Nat)) (gap : Nat) :
-    RichText × Array (Option Nat) :=
+/-- The description of the agents list of `project` showing `rows` under
+`filter`, each cell `widths` wide (row by row, cell by cell) with `gap`
+points between columns, and for each row the id of the agent it shows, if
+any (the module docs). -/
+def render (project : String) (filter : ListFilter) (rows : Array ListedRow)
+    (widths : Array (Array Nat)) (gap : Nat) : RichText × Array (Option Nat) :=
   Id.run do
     let starts := Editor.Columns.starts widths gap
-    let top := header project rows
+    let top := header project filter rows
     let mut rich := ConversationView.lines top
     let mut map : Array (Option Nat) := top.map fun _ => none
-    for attention in groups do
-      let members := rows.filter (·.attention == attention)
+    let live := rows.filter (!·.archived)
+    let archived := (rows.filter (·.archived)).insertionSort fun a b => a.id < b.id
+    let sections :=
+      (groups.map fun attention =>
+            (groupTitle attention, groupKey attention, live.filter (·.attention == attention))).push
+        (archivedTitle, archivedKey, archived)
+    for (title, key, members) in sections do
       if members.isEmpty then
         continue
       let start := rich.text.utf8ByteSize
-      rich := rich.append (ConversationView.lines #[groupTitle attention])
+      rich := rich.append (ConversationView.lines #[title])
       map := map.push none
       for row in members do
         rich := rich.append (rowRich row starts)
         map := map.push (some row.id)
       let fold : Editor.Foldable :=
-        { start, stop := rich.text.utf8ByteSize, key := groupKey attention
-          text := s!"{groupTitle attention} ({members.size})" }
+        { start, stop := rich.text.utf8ByteSize, key, text := s!"{title} ({members.size})" }
       rich := { rich with folds := rich.folds.push fold }
     return (rich, map)
 
@@ -154,5 +203,17 @@ def branchOf (workspaces : Editor.Workspace.Table) (location : Editor.Location) 
 /-- The row of `map` that shows the agent `id`, if one does. -/
 def rowOf (map : Array (Option Nat)) (id : Nat) : Option Nat :=
   map.findIdx? (· == some id)
+
+/-- The first session row of `map` after `row` that `hidden` does not hide
+(a row inside a folded group), if one is: where `agent-list-next` goes. -/
+def nextSession (map : Array (Option Nat)) (hidden : Nat → Bool) (row : Nat) : Option Nat :=
+  ((List.range map.size).filter fun index => row < index).find? fun index =>
+    (map[index]?.join).isSome && !hidden index
+
+/-- The last session row of `map` before `row` that `hidden` does not hide,
+if one is: where `agent-list-previous` goes. -/
+def previousSession (map : Array (Option Nat)) (hidden : Nat → Bool) (row : Nat) : Option Nat :=
+  ((List.range (min row map.size)).reverse).find? fun index =>
+    (map[index]?.join).isSome && !hidden index
 
 end Acp.Table

@@ -337,6 +337,12 @@ of the open prompt: `prompt: <label>`, or `prompt: none`. -/
 def promptProbe : String :=
   "test-probe-prompt"
 
+/-- The name of the check's command that says, in the echo area, the label
+of the open prompt and the text its minibuffer holds, such as a prefilled
+answer: `prompt-text: <label>[<text>]`, or `prompt-text: none`. -/
+def promptTextProbe : String :=
+  "test-probe-prompt-text"
+
 /-- The name of the check's command that says, in the echo area, the texts
 of the fields `acp`'s mode-line segment `agent-settings` gives for the
 focused buffer: `mode-line: [<text>, …]`. -/
@@ -532,18 +538,21 @@ conversation `n` keeps (`settingsLine`); `test-show-conversation <n>`, which sho
 `n` in the focused view; `test-read-only`, which says whether the focused
 buffer is read-only; `test-store`, which says the number of every conversation in the
 store, of every queue buffer in acp's queue store, of every agents list in its list
-store and the id of every agent whose stall watchdog is armed; `test-table`, which says each record of the focused buffer's project's agent
+store, the id of every agent whose stall watchdog is armed and the number of
+every agents list with a filter in its filter store; `test-table`, which says each record of the focused buffer's project's agent
 table (`recordLine`); `test-facts`, which says the facts the agents list
 reads of each of those records (`factsLine`); `test-rename <id> <name>` and
 `test-archive <id>`, which rename and archive an agent through
-`Acp.Table.change`, as the list's commands will; `test-cursor-to-agent <id>`, which places the cursor on the
-agent's first row of the focused agents list (`Acp.Table.rowOf`); and
+`Acp.Table.change` directly, which phase 2's restart check keeps; `test-cursor-to-agent <id>`, which places the cursor on the
+agent's first row of the focused agents list, as it is drawn with its
+own filter (`Acp.Table.listed?`, `Acp.Table.rowOf`); and
 `test-to-reachable`, which gives the focused buffer a workspace
 where commands cannot run; `test-jump-back`, which moves the focused view
 one step back through its jump list (`Jumps.move view (-1)`), the core
 call the Vim scheme's `C-o` (evil's `jump-backward`) makes, since the test
 scheme binds no jump key; `test-probe-prompt`, which says the open
-prompt's label; `test-probe-candidates`, which says the open prompt's label
+prompt's label; `test-probe-prompt-text`, which says the open prompt's
+label and the text its minibuffer holds; `test-probe-candidates`, which says the open prompt's label
 and its candidates, each `text=label`; `test-probe-mode-line`, which says
 the texts of the fields `acp`'s segment `agent-settings` gives for the
 focused buffer; `test-probe-transient`, which says the transient open
@@ -793,7 +802,7 @@ def probePackage : Package :=
       exCommand Acp.Conversation.showOutputName Acp.Conversation.showOutputName (takes := .text)
       commandWith storeName fun _ => do
           message
-              s!"store: {((← Acp.Conversation.conversations).map (·.number)).toList}, queues {(← Acp.Permissions.queueBuffers).toList}, lists {(← Acp.Table.listBuffers).toList}, armed {(← Acp.Table.armedIds).toList}"
+              s!"store: {((← Acp.Conversation.conversations).map (·.number)).toList}, queues {(← Acp.Permissions.queueBuffers).toList}, lists {(← Acp.Table.listBuffers).toList}, armed {(← Acp.Table.armedIds).toList}, filters {((← editorState).workspaces.getUnscoped Acp.Table.filterStore).toList.map (·.1)}"
       commandWith tableName fun call => do
           let some (_, project) := (← editorState).workspaceOf? call.target.window.buffer
             | message "table: none"
@@ -815,8 +824,7 @@ def probePackage : Package :=
       exCommand archiveName archiveName (takes := .text)
       commandWith cursorToAgent fun call => do
           let some [id] := (wordsOf call).mapM String.toNat? | return
-          let some (project, held) ← Acp.Table.listOf? call.target.window.buffer | return
-          let (_, map) ← Acp.Table.drawn project held
+          let some (_, map) ← Acp.Table.listed? call.target.window.buffer | return
           let some row := Acp.Table.rowOf map id | return
           let offset ← call.target.buffer.text.offsetOf ⟨row, 0⟩
           Jumps.placeCursor call.target.window.id offset
@@ -828,6 +836,12 @@ def probePackage : Package :=
       commandWith promptProbe fun _ => do
           let label := ((← editorState).prompt.map (·.label)).getD "none"
           message s!"prompt: {label}"
+      commandWith promptTextProbe fun _ => do
+          let state ← editorState
+          let some asked := state.prompt | message "prompt-text: none"
+          let some minibuffer := state.target? asked.view | message "prompt-text: none"
+          let text := minibuffer.buffer.text
+          message s!"prompt-text: {asked.label}[{← text.slice 0 (← text.byteLength)}]"
       commandWith candidatesProbe fun _ => do
           let some asked := (← editorState).prompt | message "candidates: none"
           let shown :=
@@ -1089,6 +1103,12 @@ def linkRanges (echo : String) : Array (Nat × Nat) :=
           return (← start.toNat?, ← stop.toNat?)
         | _ => none).toArray
   | _ => #[]
+
+/-- Steps the session to rest, moves the clock a pause, and steps again. -/
+def settledAfter (session : Session) : IO Unit := do
+  session.step
+  session.clock.advance Acp.Conversation.batchPause
+  session.step
 
 /-- The echo area's text after `test-store`. -/
 def storeProbe (session : Session) : IO String := do

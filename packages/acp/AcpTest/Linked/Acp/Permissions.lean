@@ -100,12 +100,6 @@ def prompted (session : Session) : IO Bool := do
   session.step
   return true
 
-/-- Steps the session to rest, moves the clock a pause, and steps again. -/
-def settledAfter (session : Session) : IO Unit := do
-  session.step
-  session.clock.advance Acp.Conversation.batchPause
-  session.step
-
 /-- The queue's row of a pending request of the conversation `number`,
 ticket 1, as the default view lists it. -/
 def requestRow (number : Nat) : String :=

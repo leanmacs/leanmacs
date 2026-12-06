@@ -22,6 +22,12 @@ import AcpTest.Support.View
 - **Criterion 6**: the workspace cell is the branch its workspace reports
   in the workspace table (`branchOf`), or the root's last segment, never
   the root.
+- **Agent-launcher-and-list phase 4**: the list's filter (`ListFilter`):
+  archived sessions kept only with `all`, under a trailing `Archived`
+  group with its own fold and out of the counts (criterion 4), and a
+  narrowing by display name with the header saying it; and the moves to
+  the next and previous session row over the map of rows, skipping hidden
+  rows (`nextSession`, `previousSession`).
 - **Supporting**: the cells of every row aligned in columns at one set of
   stops, a cell's face drawn over it, trailing empty cells dropped and a
   line feed in a cell read as a space; each group a fold over its rows;
@@ -62,12 +68,17 @@ def fourAgents : Array AgentRecord :=
 def charWidths (rows : Array Acp.Table.ListedRow) : Array (Array Nat) :=
   rows.map (·.cells.map (·.text.length))
 
-/-- The agents list of `example` as `view` lists `records`, every session
-running, with `charWidths` and a gap of 2. -/
+/-- The agents list of `example` under `filter` as `view` lists `records`,
+every session running, with `charWidths` and a gap of 2. -/
+def listWith (filter : Acp.Table.ListFilter) (view : ConversationView)
+    (records : Array AgentRecord) : Editor.RichText × Array (Option Nat) :=
+  let rows := Acp.Table.rows view filter records fun _ => { running := true }
+  Acp.Table.render "example" filter rows (charWidths rows) 2
+
+/-- The agents list of `example` as `view` lists `records`, unfiltered. -/
 def listOf (view : ConversationView) (records : Array AgentRecord) :
     Editor.RichText × Array (Option Nat) :=
-  let rows := Acp.Table.rows view records fun _ => { running := true }
-  Acp.Table.render "example" rows (charWidths rows) 2
+  listWith {} view records
 
 /-- The byte where row `row` of `lines` starts, each line ended by a line
 feed. -/
@@ -217,7 +228,7 @@ def listChecks : List Check :=
               keptRows[1]? == some "0 waiting · 0 working · 2 idle" &&
               keptRows[5]? == some "  9 claude-code 9 claude-code example -" &&
               keptMap.contains (some 9) &&
-              Acp.Table.visible #[{ ended with archived := true }] == #[])
+              Acp.Table.visible {} #[{ ended with archived := true }] == #[])
             s!"{rows}; {keptRows}" },
     { name :=
         "every session row's cells sit at one set of stops, each column past the widest cell of the one before it and the gap; a cell's face is drawn over its bytes; trailing empty cells are dropped and a line feed in a cell reads as a space"
@@ -275,6 +286,84 @@ def listChecks : List Check :=
               (defaultView.listed record shown).push { text := "more" } }
         let lines := textRows (listOf view #[{ agentRecord 1 with awaiting := true }]).1
         saw (lines[4]? == some "  1 claude-code 1 claude-code example - nothing in flight more")
-            s!"{lines}" }]
+            s!"{lines}" },
+    { name :=
+        "phase 4: the filter keeps archived sessions only with all set, and a narrowing keeps the sessions whose display name holds its text, ignoring case, in the list's order"
+      run := do
+        let records :=
+          #[{ agentRecord 3 with userName := some "Fix Flake root" }, agentRecord 2,
+            { agentRecord 1 with title := some "the flake in CI" },
+            { agentRecord 4 with
+              ended := some "session stopped", archived := true }]
+        let ids (filter : Acp.Table.ListFilter) := (Acp.Table.visible filter records).map (·.id)
+        saw
+            (ids {} == #[1, 2, 3] && ids { all := true } == #[1, 2, 3, 4] &&
+              ids { name := some "FLAKE" } == #[1, 3] &&
+              ids { name := some "claude-code 2" } == #[2] &&
+              ids { name := some "nothing" } == #[])
+            s!"{ids {}} {ids { all := true }} {ids { name := some "FLAKE" }}" },
+    { name :=
+        "phase 4's criterion 4: with all set, an archived session's row goes under a trailing Archived group, folded by the key group archived with the placeholder Archived (1), its map entry its id, and the counts leave it out"
+      run := do
+        let archived :=
+          { agentRecord 9 with
+            ended := some "session stopped", archived := true }
+        let other :=
+          { agentRecord 7 with
+            ended := some "session stopped", archived := true }
+        let (rich, map) := listWith { all := true } defaultView #[agentRecord 1, archived, other]
+        let lines := textRows rich
+        let (one, _) := listWith { all := true } defaultView #[agentRecord 1, archived]
+        let oneLines := textRows one
+        saw
+            (lines ==
+                #["agents · example · all", "0 waiting · 0 working · 1 idle", "", "Idle",
+                  "  1 claude-code 1 claude-code example -", "Archived",
+                  "  7 claude-code 7 claude-code example -",
+                  "  9 claude-code 9 claude-code example -"] &&
+              map == #[none, none, none, none, some 1, none, some 7, some 9] &&
+              rich.folds.back? ==
+                some
+                  { start := rowStart lines 5, stop := rowStart lines 8, key := "group archived"
+                    text := "Archived (2)" } &&
+              one.folds.back?.map (·.text) == some "Archived (1)" &&
+              oneLines[5]? == some "Archived")
+            s!"{lines}; {map}; {repr rich.folds}" },
+    { name :=
+        "phase 4: a narrowed list's header ends with the narrowing and counts only the rows shown; with neither all nor a narrowing the header is unchanged"
+      run := do
+        let records :=
+          #[{ agentRecord 1 with pending := #[1] },
+            { agentRecord 2 with userName := some "Fix flake" }]
+        let narrowed := textRows (listWith { name := some "flake" } defaultView records).1
+        let both := textRows (listWith { all := true, name := some "flake" } defaultView records).1
+        let plain := textRows (listOf defaultView records).1
+        saw
+            (narrowed.extract 0 2 ==
+                #["agents · example · names with \"flake\"", "0 waiting · 0 working · 1 idle"] &&
+              narrowed.size == 5 &&
+              both[0]? == some "agents · example · all · names with \"flake\"" &&
+              plain.extract 0 2 == #["agents · example", "1 waiting · 0 working · 1 idle"])
+            s!"{narrowed}; {both}; {plain}" },
+    { name :=
+        "phase 4: next and previous session skip the header's rows, group rows and hidden rows, go from a group row to its first session or the last above it, and find none past either end"
+      run := do
+        -- Rows: header 0-2, Waiting 3, agent 2 at 4, Idle 5, agent 4 at 6, agent 6 at 7.
+        let map : Array (Option Nat) := #[none, none, none, none, some 2, none, some 4, some 6]
+        let shown (_ : Nat) := false
+        let hidden (row : Nat) := row == 6 || row == 7
+        let next := Acp.Table.nextSession map shown
+        let previous := Acp.Table.previousSession map shown
+        saw
+            (next 0 == some 4 && next 4 == some 6 && next 3 == some 4 && next 5 == some 6 &&
+              next 7 == none &&
+              previous 7 == some 6 &&
+              previous 6 == some 4 &&
+              previous 5 == some 4 &&
+              previous 4 == none &&
+              previous 0 == none &&
+              Acp.Table.nextSession map hidden 4 == none &&
+              Acp.Table.previousSession map hidden 7 == some 4)
+            s!"{next 0} {next 4} {previous 7} {previous 4}" }]
 
 end AcpTest

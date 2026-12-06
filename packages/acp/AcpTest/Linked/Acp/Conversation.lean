@@ -1,6 +1,7 @@
 import Acp.ClaudeCode
 import Acp.Conversation
 import AcpTest.Check
+import AcpTest.Linked.Support.List
 import AcpTest.Linked.Support.Stage
 import AcpTest.Support.View
 import AgentsApiTest.Fake
@@ -219,6 +220,28 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
   only order sent. A start request naming a session's item (phase 3) shows
   its label in the conversation's header, in the row after the title's,
   and in the session's row of `agent-list`.
+- **The agents list's keys** (`listKeyChecks`, agent-launcher-and-list
+  phase 4), over `Fake.table` with a working agent 1 and an idle agent 2
+  (`workingAndIdle`) unless a check says otherwise, each key pressed under
+  the test scheme's localleader (`pressLocal`), `RET` and the refresh by
+  their roles (`pressRole`), on a row the check's `test-cursor-to-agent`
+  or `test-cursor-to-row` puts the cursor on: `o` and `RET` visit the
+  row's conversation (`test-probe-shown`); `n` and `p` move between
+  session rows past the group rows and the header, skip the rows of a
+  folded group and say so at either end (`test-probe-cursor`); `a` on a
+  waiting row asks `Answer 1 (…): ` and sends the option given to that
+  session, and on an idle row says it has no pending permission and sends
+  nothing (criterion 2); `k` stops the row's session, and says so of one
+  not running; `r` asks `Rename 1: ` prefilled with the name
+  (`test-probe-prompt-text`), the new name emptied in first with the kit's
+  `minibuffer-delete-to-start`, the prefilled name accepted as it is pins
+  it, and an empty answer gives the derived name back (`test-facts`); `x`
+  refuses a running session and hides an ended one, its count going
+  (criterion 3); `/` narrows the list by name and, answered empty, shows
+  every row again; `N` opens `agent-new` (`test-probe-transient`); `g`
+  restarts the list's clock, so an age reads the job clock now; and
+  `agent-list-all` shows an archived session under `Archived`, which `x`
+  refuses as archived already and `agent-list` hides again (criterion 4).
 
 None is of the wiring set: the root runs them in a plain group.
 -/
@@ -2771,6 +2794,331 @@ def selectionChecks (context : HostContext) (packages : Array Package) : List Ch
           saw (before == some cursor && after == some cursor)
               s!"lines {lines}; before {before}; after {after}" }]
 
+/-- The echo area's text after `test-probe-prompt-text`. -/
+def promptTextOf (session : Session) : IO String := do
+  session.ask [.run promptTextProbe]
+  session.echo
+
+/-- Puts the cursor on agent `id`'s row of the focused agents list. -/
+def onAgent (session : Session) (id : Nat) : IO Bool :=
+  exStepped session s!"{cursorToAgent} {id}"
+
+/-- The row of a working agent 1 in the list, as `workingAndIdle` leaves it. -/
+def workingRow (name : String) : String :=
+  listRow 1 name "now" "1 in flight (Run the tests)"
+
+/-- The checks of the agents list's keys (agent-launcher-and-list phase 4,
+the module docs). -/
+def listKeyChecks (context : HostContext) (packages : Array Package) : List Check :=
+  [{  name := "phase 4's criterion 1, visit: o and RET on agent 2's row show conversation 2"
+      run :=
+        withConversation context packages Fake.table fun session _ _ => do
+          unless ← workingAndIdle session do
+            return false
+          unless ← onAgent session 2 do
+            return false
+          pressLocal session "o"
+          let byO ← echoAfter session shownProbe
+          unless ← exStepped session Acp.Conversation.listName do
+            return false
+          unless ← onAgent session 2 do
+            return false
+          pressRole session Role.activate
+          let byReturn ← echoAfter session shownProbe
+          saw (says byO "shown: conversation 2" && says byReturn "shown: conversation 2")
+              s!"o {byO}; RET {byReturn}" },
+    { name :=
+        "phase 4's criterion 1, next and previous: from the header n lands on agent 1's row, then past the Idle group's row on agent 2's, says so at the end and stays; p goes back; with Idle folded n skips its rows"
+      run :=
+        withConversation context packages Fake.table fun session _ _ => do
+          unless ← workingAndIdle session do
+            return false
+          -- Rows: the header's three, `Working`, agent 1, `Idle`, agent 2.
+          unless ← exStepped session s!"{cursorToRow} 0" do
+            return false
+          pressLocal session "n"
+          let first ← cursorOf session
+          pressLocal session "n"
+          let second ← cursorOf session
+          pressLocal session "n"
+          let atEnd ← session.echo
+          let stayed ← cursorOf session
+          pressLocal session "p"
+          let back ← cursorOf session
+          pressLocal session "p"
+          let atStart ← session.echo
+          let stayedFirst ← cursorOf session
+          unless ← exStepped session s!"{cursorToRow} 5" do
+            return false
+          pressRole session Role.toggle
+          unless ← exStepped session s!"{cursorToRow} 0" do
+            return false
+          pressLocal session "n"
+          pressLocal session "n"
+          let folded ← session.echo
+          let foldedAt ← cursorOf session
+          saw
+              (says first "cursor: 4" && says second "cursor: 6" &&
+                says atEnd "agent-list-next: no next session" &&
+                says stayed "cursor: 6" &&
+                says back "cursor: 4" &&
+                says atStart "agent-list-previous: no previous session" &&
+                says stayedFirst "cursor: 4" &&
+                says folded "agent-list-next: no next session" &&
+                says foldedAt "cursor: 4")
+              s!"first {first}; second {second}; end {atEnd} {stayed}; back {back}; start {atStart} {stayedFirst}; folded {folded} {foldedAt}" },
+    { name :=
+        "phase 4's criterion 1, answer: a on a waiting row asks Answer 1 with the request's options, and the option given is sent to that session"
+      run :=
+        withConversation context packages Fake.table fun session fake _ => do
+          session.ask [.reload]
+          session.ask [.open opened]
+          session.step
+          unless ← startedWith session "ask" do
+            return false
+          settledAfter session
+          unless ← exStepped session Acp.Conversation.listName do
+            return false
+          unless ← onAgent session 1 do
+            return false
+          pressLocal session "a"
+          let asked ← promptTextOf session
+          unless ← acceptAnswer session "allow-once" do
+            return false
+          settledAfter session
+          let orders ← ordersOf fake
+          let table ← tableText session
+          saw
+              (says asked "prompt-text: Answer 1 (allow-once, allow-session, reject): []" &&
+                orders == #[.prompt "ask", .answer 1 "allow-once"] &&
+                !says table "|waiting|")
+              s!"asked {asked}; orders {repr orders}; table {table}" },
+    { name :=
+        "phase 4's criterion 2: a on a row with no pending permission says so in the echo area, leaves the session's record as it was and sends no answer"
+      run :=
+        withConversation context packages Fake.table fun session fake _ => do
+          unless ← workingAndIdle session do
+            return false
+          let before ← tableText session
+          unless ← onAgent session 2 do
+            return false
+          pressLocal session "a"
+          let said ← session.echo
+          let prompt ← promptTextOf session
+          let after ← tableText session
+          let answers := (← ordersOf fake).filter (· matches .answer ..)
+          saw
+              (says said "agent-list-answer: claude-code 2 has no pending permission" &&
+                says prompt "prompt-text: none" &&
+                after == before &&
+                answers.isEmpty)
+              s!"said {said}; prompt {prompt}; before {before}; after {after}; answers {repr answers}" },
+    { name :=
+        "phase 4's criterion 1, stop: k on the working row stops its session, its record ending session stopped; k again says it is not running"
+      run :=
+        withConversation context packages Fake.table fun session _ _ => do
+          unless ← workingAndIdle session do
+            return false
+          unless ← onAgent session 1 do
+            return false
+          pressLocal session "k"
+          let table ← tableText session
+          unless ← onAgent session 1 do
+            return false
+          pressLocal session "k"
+          let again ← session.echo
+          saw
+              (table.startsWith "1|sess-0001|claude-code 1|" &&
+                says ((table.splitOn " ; ").headD "") "|session stopped" &&
+                says again "agent-list-stop: claude-code 1 is not running")
+              s!"table {table}; again {again}" },
+    { name :=
+        "phase 4's criterion 1, rename: r asks Rename 1 prefilled with the name; the new name answered renames the row; the prefilled name accepted pins it; an empty answer gives the derived name back"
+      run :=
+        withConversation context packages Fake.table fun session _ _ => do
+          unless ← workingAndIdle session do
+            return false
+          unless ← onAgent session 1 do
+            return false
+          pressLocal session "r"
+          let asked ← promptTextOf session
+          unless ← answerOver session "Fix flake" do
+            return false
+          let renamed ← listLines session
+          let renamedFacts ← factsText session
+          unless ← onAgent session 1 do
+            return false
+          pressLocal session "r"
+          let prefilled ← promptTextOf session
+          unless ← answerOver session "" do
+            return false
+          let derived ← listLines session
+          let derivedFacts ← factsText session
+          unless ← onAgent session 1 do
+            return false
+          pressLocal session "r"
+          unless ← acceptAnswer session "" do
+            return false
+          let pinned ← factsText session
+          saw
+              (says asked "prompt-text: Rename 1: [claude-code 1]" &&
+                renamed[4]? == some (workingRow "Fix flake") &&
+                says renamedFacts "1|Fix flake|Fix flake|" &&
+                says prefilled "prompt-text: Rename 1: [Fix flake]" &&
+                derived[4]? == some (workingRow "claude-code 1") &&
+                says derivedFacts "1|claude-code 1|-|" &&
+                says pinned "1|claude-code 1|claude-code 1|")
+              s!"asked {asked}; renamed {renamed} {renamedFacts}; prefilled {prefilled}; derived {derived} {derivedFacts}; pinned {pinned}" },
+    { name :=
+        "phase 4's criterion 3: x on a running session is refused with a message, the row and the record unchanged; once k stopped it, x hides its row and its count goes"
+      run :=
+        withConversation context packages Fake.table fun session _ _ => do
+          unless ← workingAndIdle session do
+            return false
+          let rows ← listLines session
+          let facts ← factsText session
+          unless ← onAgent session 1 do
+            return false
+          pressLocal session "x"
+          let refused ← session.echo
+          let keptRows ← listLines session
+          let keptFacts ← factsText session
+          unless ← onAgent session 2 do
+            return false
+          pressLocal session "k"
+          let stopped ← listLines session
+          unless ← onAgent session 2 do
+            return false
+          pressLocal session "x"
+          let archived ← listLines session
+          let archivedFacts ← factsText session
+          saw
+              (says refused "agent-list-archive: claude-code 1 is running; stop it first (k)" &&
+                keptRows == rows &&
+                keptFacts == facts &&
+                stopped[1]? == some "0 waiting · 1 working · 1 idle" &&
+                (stopped.any (·.startsWith "  2 ")) &&
+                archived ==
+                  #["agents · example", "0 waiting · 1 working · 0 idle", "", "Working",
+                    workingRow "claude-code 1"] &&
+                says archivedFacts "2|claude-code 2|-|archived true")
+              s!"refused {refused}; rows {rows}; kept {keptRows}; facts {facts} {keptFacts}; stopped {stopped}; archived {archived} {archivedFacts}" },
+    { name :=
+        "phase 4's criterion 4: agent-list-all shows an archived session under the trailing Archived group, the header ending · all, x refusing it as archived already; agent-list hides it again"
+      run :=
+        withConversation context packages Fake.table fun session _ _ => do
+          unless ← workingAndIdle session do
+            return false
+          unless ← onAgent session 2 do
+            return false
+          pressLocal session "k"
+          unless ← onAgent session 2 do
+            return false
+          pressLocal session "x"
+          unless ← exStepped session Acp.Conversation.listAllName do
+            return false
+          let all ← listLines session
+          unless ← onAgent session 2 do
+            return false
+          pressLocal session "x"
+          let again ← session.echo
+          unless ← exStepped session Acp.Conversation.listName do
+            return false
+          let hidden ← listLines session
+          saw
+              (all.extract 0 5 ==
+                  #["agents · example · all", "0 waiting · 1 working · 0 idle", "", "Working",
+                    workingRow "claude-code 1"] &&
+                all[5]? == some "Archived" &&
+                (all[6]?.any (·.startsWith "  2 claude-code 2 claude-code example ")) &&
+                all.size == 7 &&
+                says again "agent-list-archive: claude-code 2 is archived already" &&
+                hidden.size == 5 &&
+                hidden[0]? == some "agents · example")
+              s!"all {all}; again {again}; hidden {hidden}" },
+    { name :=
+        "phase 4's criterion 1, narrow: / asks with an empty prompt; code 2 leaves agent 2's row alone, the header saying the narrowing; / again is prefilled with it, and answered empty brings every row back"
+      run :=
+        withConversation context packages Fake.table fun session _ _ => do
+          unless ← workingAndIdle session do
+            return false
+          let rows ← listLines session
+          pressLocal session "/"
+          let asked ← promptTextOf session
+          unless ← acceptAnswer session "code 2" do
+            return false
+          let narrowed ← listLines session
+          pressLocal session "/"
+          let prefilled ← promptTextOf session
+          unless ← answerOver session "" do
+            return false
+          let cleared ← listLines session
+          saw
+              (says asked "prompt-text: Narrow to names containing: []" &&
+                narrowed ==
+                  #["agents · example · names with \"code 2\"", "0 waiting · 0 working · 1 idle",
+                    "", "Idle", listRow 2 "claude-code 2" "-" ""] &&
+                says prefilled "prompt-text: Narrow to names containing: [code 2]" &&
+                cleared == rows)
+              s!"asked {asked}; narrowed {narrowed}; prefilled {prefilled}; cleared {cleared}; rows {rows}" },
+    { name := "phase 4's criterion 1, new: N in the list opens the transient agent-new"
+      run :=
+        withMenu context packages Fake.table fun session _ _ => do
+          unless ← workingAndIdle session do
+            return false
+          unless ← onAgent session 1 do
+            return false
+          pressLocal session "N"
+          let opened ← transientOf session
+          saw (says opened s!"transient: {Acp.Launcher.name}") s!"opened {opened}" },
+    { name :=
+        "phase 4's criterion 1, refresh: with the list shown and an activity 30 s later, the row still reads now at 119 s from the last tick, and after g it reads 1m; the refresh role reads the clock again too"
+      run :=
+        withConversation context packages Fake.table fun session fake _ => do
+          unless ← workingAndIdle session do
+            return false
+          -- Shown at 50 ms, the list's clock ticking a minute later; each
+          -- advance stops at a tick, so the tick reads its own time.
+          advanced session 30000
+          fake.agentSends 1 [.event (.chunk (some "msg-w") " More.")]
+          session.step
+          advanced session 30000
+          advanced session 59000
+          let before ← listLines session
+          pressLocal session "g"
+          let refreshed ← listLines session
+          -- `g` restarted the clock, its next tick a minute on. Past the
+          -- stall timeout from the activity, the row is written again with
+          -- the time `g` read, then refreshed by the role.
+          advanced session 40000
+          let stale ← listLines session
+          pressRole session Role.refresh
+          let byRole ← listLines session
+          saw
+              (before[4]? == some (workingRow "claude-code 1") &&
+                refreshed[4]? ==
+                  some (listRow 1 "claude-code 1" "1m" "1 in flight (Run the tests)") &&
+                stale[4]? == some (listRow 1 "claude-code 1" "1m" "activity unknown") &&
+                byRole[4]? == some (listRow 1 "claude-code 1" "2m" "activity unknown"))
+              s!"before {before}; refreshed {refreshed}; stale {stale}; role {byRole}" },
+    { name :=
+        "the list's commands that act on a session say there is no agent on a group's row, and those that act on the list say they are not in one elsewhere"
+      run :=
+        withConversation context packages Fake.table fun session _ _ => do
+          unless ← workingAndIdle session do
+            return false
+          unless ← exStepped session s!"{cursorToRow} 3" do
+            return false
+          pressLocal session "k"
+          let onGroup ← session.echo
+          unless ← exStepped session s!"{showConversation} 1" do
+            return false
+          let elsewhere ← echoAfter session Acp.Conversation.listNextName
+          saw
+              (says onGroup "agent-list-stop: no agent on this line" &&
+                says elsewhere "agent-list-next: not in an agents list")
+              s!"group {onGroup}; elsewhere {elsewhere}" }]
+
 /-- The checks of a conversation through the stepped host, over `packages`,
 the packages the root hands in (`Acp.packages`). -/
 def conversationChecks (context : HostContext) (packages : Array Package) : List Check :=
@@ -2956,6 +3304,6 @@ def conversationChecks (context : HostContext) (packages : Array Package) : List
     navigationChecks context packages ++ followChecks context packages ++
     inputChecks context packages ++ historyChecks context packages ++
     autoscrollChecks context packages ++ selectionChecks context packages ++
-    acpStartChecks context packages
+    acpStartChecks context packages ++ listKeyChecks context packages
 
 end AcpTest.Linked
