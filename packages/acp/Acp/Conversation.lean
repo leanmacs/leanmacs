@@ -614,13 +614,8 @@ def sentCommand (number : Nat) (origin : Permissions.Origin) (sender : String) (
     (reply : Except Refusal Sent) : EditorM Unit := do
   if let some said := Settings.refused? sender order reply then
     message said
-  match order, reply with
-  | .answer ticket optionId, .ok _ =>
-    Permissions.audit #[.answered number ticket optionId origin]
-  | .answer ticket optionId, .error refusal =>
-    Permissions.audit #[.refused number ticket optionId origin refusal.describe]
-  | _, _ =>
-    pure ()
+  if let .answer ticket optionId := order then
+    Permissions.audit (Permissions.sentRecords number ticket optionId origin reply)
   match order, reply with
   | .prompt _, .ok sent =>
     Acp.Table.change number #[.sent sent.turn]
@@ -679,14 +674,8 @@ def eventsCommand (call : Call) : EditorM Unit := do
   update number (·.applyBatch batch)
   Acp.Table.change number (#[.heardAt time] ++ batch.events.map .event)
   let some conversation ← conversation? number | return
-  let policy ← PermissionPolicy.named
-  let decided := Permissions.decisions policy conversation batch
-  Permissions.audit
-      (Permissions.recordsOf (← Permissions.projectName conversation.location) conversation batch
-        policy.name decided)
-  for (request, answer) in decided do
-    if let some option := answer then
-      discard <| sendOrder answerName conversation (.answer request.ticket option.id) .policy
+  for (request, option) in ← Permissions.settle conversation batch do
+    discard <| sendOrder answerName conversation (.answer request.ticket option.id) .policy
   -- Closed once audited: `recordsOf` read them pending.
   if (endingOf batch).isSome then
     update number (·.closePending)
@@ -1181,7 +1170,7 @@ def cancelCommand (call : Call) : EditorM Unit := do
 def stopCommand (call : Call) : EditorM Unit := do
   let some conversation ← ofCall? stopName call | return
   cancelJob (sessionKey conversation.number)
-  closeTickets conversation "session stopped"
+  closeTickets conversation Permissions.stoppedReason
   Acp.Table.change conversation.number #[.stopped "session stopped"]
   update conversation.number fun conversation =>
       { conversation.closePending with

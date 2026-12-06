@@ -49,6 +49,16 @@ were made, and a record leaves the outbox only once it is written: two
 jobs at once could land out of order, and a keyed job would cancel an
 older one. The only order sent for the log is an append, after a
 make of its directory: nothing saves over it, removes it or reads it.
+
+## The policy
+
+`settle` is the one path a batch's requests take to the policy and the
+log, for a chat's conversation (`agent-events`) and for a REPL session of
+acp's REPL backend (`acp-repl-events`, `Acp/Repl.lean`), whose records name
+it `repl=<n>` (`Holder`): the chosen policy decides each request the batch
+leaves pending, the batch's records are audited, and the answers the
+policy chose are handed back for the caller to send with the origin
+`policy`.
 -/
 
 namespace Acp.Permissions
@@ -142,13 +152,14 @@ def auditWork (arguments : List Argument) : Work := fun _ => do
         pure none
   return audited count path.toString refusal
 
-/-- Appends `records` to the audit log (the module docs): the outbox's
-`Outbox.enqueue` of their lines. Nothing with no state directory. -/
-def audit (records : Array Record) : EditorM Unit := do
+/-- Appends `records`, their requests held by `holder`, to the audit log (the
+module docs): the outbox's `Outbox.enqueue` of their lines. Nothing with no
+state directory. -/
+def audit (records : Array Record) (holder : Holder := .conversation) : EditorM Unit := do
   if records.isEmpty || (← editorState).stateDirectory.isNone then
     return
   let (outbox, write) :=
-    ((← editorState).workspaces.getUnscoped auditStore).enqueue (records.map (·.line))
+    ((← editorState).workspaces.getUnscoped auditStore).enqueue (records.map (·.line holder))
   startWrite outbox write
 
 /-! ## The queue -/
@@ -215,5 +226,21 @@ def showQueue (asking : ViewId) (location : Location) (project : Project) (opene
       pure id
   redrawQueues
   discard <| id.display asking opener
+
+/-! ## The policy -/
+
+/-- Decides, by the policy chosen at `PermissionPolicy`, each request `batch`
+leaves pending in `conversation`, the conversation after it, held by
+`holder`, and audits the batch's records (`decisions`, `recordsOf`): the
+requests the policy answers, each with its option, for the caller to send
+with the origin `policy`. The one path of the chat's `agent-events` and of
+a REPL session's batches (the module docs). -/
+def settle (conversation : Conversation) (batch : Batch) (holder : Holder := .conversation) :
+    EditorM (Array (PermissionRequest × PermissionOption)) := do
+  let policy ← PermissionPolicy.named
+  let decided := decisions policy conversation batch
+  audit (recordsOf (← projectName conversation.location) conversation batch policy.name decided)
+      holder
+  return decided.filterMap fun (request, answer) => answer.map (request, ·)
 
 end Acp.Permissions

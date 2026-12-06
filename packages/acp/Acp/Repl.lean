@@ -1,5 +1,6 @@
 import Acp.ClaudeCode
 import Acp.Conversation.View
+import Acp.Permissions
 import Acp.Repl.Render
 import Acp.Repl.Service
 import AgentsApi.Job
@@ -31,24 +32,37 @@ REPL backend, as built"). Every decision is pure (`Acp/Repl/State.lean`,
   or loads it on a resume, through `AgentsApi.Job`, owns the agent's
   child, tells the service it is open or refused, then applies each batch
   of the agents session at the service and hands back the renders it owes,
-  drawn by the chosen view. It posts nothing to the editor per batch. A
+  drawn by the chosen view. It posts to the editor only a batch the policy
+  or the audit log reads, as its permit (`acp-repl-events`). A
   session whose start was cancelled before it opened (repl's close of a
   buffer whose session is starting) is abandoned at the service, which
   refuses the pump's report that it opened, or its next batch: the pump
-  then ends, and its child with it.
+  then ends, and its child with it. A lost agents session ends the session
+  `failed`, and the pump finishes by auditing `closed` the tickets that
+  end closed.
 - **`acp-repl-open <n> <agent> <root> [resume]`** resolves the agent by name
   (`AgentsApi.Agent.named`) and starts the pump with its data, or with
-  none, which the pump reports as a refused open; **`acp-repl-stop <n>`**
-  cancels the pump, which ends the child as `agent-stop` does.
+  none, which the pump reports as a refused open; **`acp-repl-stop <n>
+  [ticket…]`** cancels the pump, which ends the child as `agent-stop`
+  does, and audits `closed` the tickets the stop closed.
+- **The policy and the audit log** are the chat's (`Acp/Permissions.lean`):
+  **`acp-repl-events <n> <permit>`** hands a batch's permit
+  (`Acp/Repl/Permit.lean`) to `Acp.Permissions.settle`, the one path of
+  the chat's `agent-events` too, which has the chosen policy decide each
+  request the batch leaves pending and audits the batch's records, its
+  requests named `repl=<n>`; each answer the policy chose is sent by
+  `acp-repl-answer` with the origin `policy`.
 - **The answer** (`answer`, `acp-repl-answer`): `agent-answer <ticket>
   <option-id> <n>`, which a REPL item's option span runs, answers the
   request of REPL session `n`: checked at the service, sent to the agents
-  session, then the answered request drawn and handed back; a refusal is
-  said under `agent-answer`.
+  session, its reply audited `answered` or `refused` by its origin, the
+  user's or the policy's, then the answered request drawn and handed back;
+  a refusal is said under `agent-answer`.
 
 Pinned by `AcpTest.claudeCodeChecks` (the registration and the agent's
-codec), `AcpTest.Linked.replChecks` (repl-api's contract and the orders, on a
-stepped stage) and the fixtures `repl-*` of `packages/acp/tests/headless`.
+codec), `AcpTest.Linked.replChecks` (repl-api's contract, the orders, the
+policy and the audit log, on a stepped stage) and the fixtures `repl-*` of
+`packages/acp/tests/headless`.
 -/
 
 namespace Acp.Repl
@@ -63,6 +77,11 @@ def openName : String :=
 /-- The name of the command that stops a session's pump. -/
 def stopName : String :=
   "acp-repl-stop"
+
+/-- The name of the command that hands a batch's permit to the policy and
+the audit log. -/
+def eventsName : String :=
+  "acp-repl-events"
 
 /-- The name of the pump job. -/
 def pumpJob : String :=
@@ -192,6 +211,17 @@ chat's session job. -/
 def takeLimit : Nat :=
   1000000000
 
+/-- Tells the service the pump lost session `session`'s agents session, for
+`words`: what the pump's job finishes with, the tickets the end closes
+audited `closed`. -/
+def lost (session : Nat) (words : String) : JobM (EditorM Unit) := do
+  match ← Job.closed (.lost session words) with
+  | .ok tickets =>
+    return Acp.Permissions.audit
+        (Acp.Permissions.closedOf session tickets (Acp.Permissions.endedReason words)) .repl
+  | .error _ =>
+    return pure ()
+
 /-- The pump (the module docs). -/
 def pumpWork (views : Array ConversationView) (arguments : List Argument) : Work := fun _ => do
   let some (session, root, resume, agent?) := pumpArguments? arguments
@@ -219,22 +249,22 @@ def pumpWork (views : Array ConversationView) (arguments : List Argument) : Work
     for _ in [0:takeLimit] do
       match ← AgentsApi.Job.next opened.session with
       | .error refusal =>
-        discard <| Job.done (.lost session refusal.describe)
-        return pure ()
+        return ← lost session refusal.describe
       | .ok batch =>
-        match ← Job.owed (.apply session batch.events) with
+        match ← Job.applied session batch.events with
         | .error _ =>
           return pure ()
-        | .ok owed =>
+        | .ok (owed, permit) =>
           handBack view session (some root) owed
+          if let some permit := permit then
+            post { command := eventsName, arguments := .nat session :: permit.toArguments }
           if
               batch.events.any fun event =>
                 match event with
                 | .ended _ => true
                 | _ => false then
             return pure ()
-    discard <| Job.done (.lost session s!"no end after {takeLimit} batches")
-    return pure ()
+    lost session s!"no end after {takeLimit} batches"
 
 /-- The words of a refusal said under `agent-answer`. -/
 def refusalWords : ReplApi.Refusal → String
@@ -244,28 +274,39 @@ def refusalWords : ReplApi.Refusal → String
 /-- `acp-repl-answer`: answers the request `ticket` of REPL session `session`
 with `option` (the module docs). -/
 def answerWork (views : Array ConversationView) (arguments : List Argument) : Work := fun _ => do
-  let [.nat session, .nat ticket, .str option] := arguments
-    | throw s!"{answerJob}: its arguments are not a session, a ticket and an option"
+  let [.nat session, .nat ticket, .str option, .str word] := arguments
+    | throw s!"{answerJob}: its arguments are not a session, a ticket, an option and an origin"
+  let some origin :=
+    Acp.Permissions.Origin.ofWord? word | throw s!"{answerJob}: {word} is no origin"
   let said (words : String) : EditorM Unit := message s!"{Acp.Conversation.answerName}: {words}"
   match ← Job.agents (.answer session ticket option) with
   | .error refusal =>
     return said (refusalWords refusal)
   | .ok agents =>
-    match ← AgentsApi.Job.send agents (.answer ticket option) with
+    let reply ← AgentsApi.Job.send agents (.answer ticket option)
+    let audited :=
+      Acp.Permissions.audit (Acp.Permissions.sentRecords session ticket option origin reply) .repl
+    match reply with
     | .error refusal =>
-      return said refusal.describe
+      return do
+        audited
+        said refusal.describe
     | .ok _ =>
       match ← Job.owed (.answered session ticket option) with
       | .error refusal =>
-        return said (refusalWords refusal)
+        return do
+          audited
+          said (refusalWords refusal)
       | .ok owed =>
         handBack (chosen views) session none owed
-        return pure ()
+        return audited
 
 /-- Starts `acp-repl-answer` for the request `ticket` of REPL session
-`session`, answered `option`: `agent-answer`'s form with a session. -/
-def answer (session ticket : Nat) (option : String) : EditorM Unit := do
-  match ← startJob answerJob [.nat session, .nat ticket, .str option] with
+`session`, answered `option` by `origin`: `agent-answer`'s form with a
+session, the user's, or the policy's answer (`eventsCommand`). -/
+def answer (session ticket : Nat) (option : String) (origin : Acp.Permissions.Origin := .user) :
+    EditorM Unit := do
+  match ← startJob answerJob [.nat session, .nat ticket, .str option, .str origin.word] with
   | .error refusal =>
     message s!"{Acp.Conversation.answerName}: {refusal.describe}"
   | .ok () =>
@@ -289,10 +330,29 @@ def openCommand (call : Call) : EditorM Unit := do
   | .ok () =>
     pure ()
 
-/-- `acp-repl-stop <n>`: cancels the pump of session `n`. -/
+/-- `acp-repl-stop <n> [ticket…]`: cancels the pump of session `n`, and
+audits closed the tickets its stop closed. -/
 def stopCommand (call : Call) : EditorM Unit := do
-  let [.nat session] := call.arguments | message s!"{stopName}: give a session"
+  let .nat session :: rest := call.arguments | message s!"{stopName}: give a session"
+  let some tickets :=
+    rest.mapM fun argument =>
+      match argument with
+      | .nat ticket => some ticket
+      | _ => none
+    | message s!"{stopName}: give a session and the tickets it closed"
   cancelJob (pumpKey session)
+  Acp.Permissions.audit
+      (Acp.Permissions.closedOf session tickets.toArray Acp.Permissions.stoppedReason) .repl
+
+/-- `acp-repl-events <n> <permit>`: the permit of a batch of REPL session `n`
+handed to the policy and the audit log, as the chat's `agent-events` hands
+its batch (`Acp.Permissions.settle`), and each answer the policy chose sent
+by `acp-repl-answer` with the origin `policy`. -/
+def eventsCommand (call : Call) : EditorM Unit := do
+  let .nat session :: rest := call.arguments | return
+  let some permit := Permit.ofArguments? rest | return
+  for (request, option) in ← Acp.Permissions.settle permit.conversation permit.batch .repl do
+    answer session request.ticket option.id .policy
 
 /-! ## The backend -/
 
@@ -326,11 +386,11 @@ def order (session : Nat) : ReplApi.Order → JobM (Except ReplApi.Refusal Unit)
       discard <| AgentsApi.Job.send agents .cancel
       return .ok ()
   | .stop => do
-    match ← Job.done (.stop session) with
+    match ← Job.closed (.stop session) with
     | .error refusal =>
       return .error refusal
-    | .ok () =>
-      post { command := stopName, arguments := [.nat session] }
+    | .ok tickets =>
+      post { command := stopName, arguments := .nat session :: tickets.toList.map .nat }
       return .ok ()
 
 /-- acp's REPL backend for the agent named `agent` (the module docs). -/
@@ -343,7 +403,7 @@ def backend (agent : String) : ReplApi.Backend where
     | .error refusal =>
       return .error refusal
     | .ok root =>
-      match ← Job.create start.resume with
+      match ← Job.create agent root start.resume with
       | .error refusal =>
         return .error refusal
       | .ok session =>
@@ -365,6 +425,7 @@ def register : SetupM Unit := do
   Extension.add (backend Acp.claudeCode.name)
   commandWith openName openCommand
   commandWith stopName stopCommand
+  commandWith eventsName eventsCommand
   Extension.workJob ConversationView pumpJob pumpWork
   Extension.workJob ConversationView answerJob answerWork
 

@@ -126,6 +126,24 @@ def auditChecks : List Check :=
                         .withdrawn 3] }).answered
             1 "allow-once"
         let records := closedRecords after "session stopped"
-        saw (records == #[.closed 1 2 "session stopped"]) s!"{records.map (·.line)}" }]
+        saw (records == #[.closed 1 2 "session stopped"]) s!"{records.map (·.line)}" },
+    { name :=
+        "a request held by a REPL session names it repl=<n> where a chat's names conversation=<n>, every other field as the chat's"
+      run := do
+        let wrong :=
+          goldenRecords.filter fun (record, line) =>
+            record.line .repl != line.replace "\tconversation=" "\trepl="
+        saw wrong.isEmpty s!"{wrong.map fun (record, _) => record.line .repl}" },
+    { name :=
+        "an answer's reply is audited answered by its origin when the service took it, and refused with its words when it did not"
+      run := do
+        let taken := sentRecords 2 1 "allow-once" .policy (.ok { turn := none })
+        let refused :=
+          sentRecords 2 1 "allow-once" .user
+            (.error (.service (.refused "the ticket 1 is not parked")))
+        saw
+            (taken == #[.answered 2 1 "allow-once" .policy] &&
+              refused == #[.refused 2 1 "allow-once" .user "refused: the ticket 1 is not parked"])
+            s!"{(taken ++ refused).map (·.line)}" }]
 
 end AcpTest

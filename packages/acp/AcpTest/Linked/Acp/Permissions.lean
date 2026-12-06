@@ -1,6 +1,5 @@
-import Acp.Permissions
 import AcpTest.Acp.Permissions.Audit
-import AcpTest.Linked.Support.Stage
+import AcpTest.Linked.Support.Audit
 
 /-!
 # Linked tests: `Acp/Permissions.lean`
@@ -63,14 +62,6 @@ open Editor.Test
 open Editor.Test.Linked
 open AgentsApi
 open AgentsApiTest
-
-/-- The state directory of the stages that keep an audit log. -/
-def stateDirectory : System.FilePath :=
-  "/state"
-
-/-- The audit log of `stateDirectory`. -/
-def auditLog : System.FilePath :=
-  Acp.Permissions.logPath stateDirectory
 
 /-- The queue's text the scene shows: the first view whose text starts as
 a queue's does. -/
@@ -159,28 +150,9 @@ def appended (orders : Array FileRequest) : String :=
       | .append _ more => bytes ++ more
       | _ => bytes
 
-/-- The log as the file fake's model holds it, as text. -/
-def logHeld (fakes : Stage.Fakes) : IO String := do
-  return (((← fakes.services.files.model).file? auditLog).map fun file =>
-          String.fromUTF8! file.bytes).getD
-      ""
-
-/-- The records' lines, each ended by a line feed. -/
-def logText (lines : List String) : String :=
-  String.join (lines.map (· ++ "\n"))
-
 /-- The line of a decision of the default policy, `decision` its word. -/
 def decidedLine (decision : String) : String :=
   s!"decided\tconversation=1\tticket=1\tpolicy=default\tdecision={decision}"
-
-/-- A package after acp's that registers, under the default name, a policy
-that answers `allow_once`: so it is the latest `default`. -/
-def allowOncePolicy : Package :=
-  { name := "acp-test-policy"
-    setup :=
-      Extension.add
-        ({  name := PermissionPolicy.defaultName
-            decide := fun request => .ofKind request "allow_once" } : PermissionPolicy) }
 
 /-- The `closed` line of ticket 1 when the agent exits 0 with it parked. -/
 def exitedClosedLine : String :=

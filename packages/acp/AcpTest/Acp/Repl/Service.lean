@@ -43,13 +43,14 @@ def replSubject : JobContract.PackageSubject :=
 nothing queued. -/
 def replParked : JobContract.PackageParked :=
   { setup :=
-      [(Request.create none).toPackage,
+      [(Request.create "claude-code" "/work/example" none).toPackage,
         (Request.opened 1 { session := 1, sessionId := "sess-0001" } false).toPackage]
     held := (Request.next 1).toPackage }
 
 /-- One of each request. -/
 def everyRequest : List Request :=
-  [.create none, .create (some "sess-0001"),
+  [.create "claude-code" "/work/example" none,
+    .create "claude-code" "/work/example" (some "sess-0001"),
     .opened 1 { session := 2, sessionId := "sess-0001", mode := some "mode-auto" } true,
     .refused 1 "no", .awaitOpened 1, .next 1,
     .apply 1 #[.chunk (some "msg-1") "Do", .toolCall Fake.editPending, .turnEnded 1 "end_turn"],
@@ -82,8 +83,8 @@ def replServiceChecks : List Check :=
           else
             return none
         let isNone (reply : Option Reply) := reply.isNone
-        discard <| ask 1 (.create none)
-        discard <| ask 2 (.create (some "sess-9"))
+        discard <| ask 1 (.create "claude-code" "/work/example" none)
+        discard <| ask 2 (.create "claude-code" "/work/example" (some "sess-9"))
         let awaiting ← ask 3 (.awaitOpened 1)
         let refusedWait ← ask 4 (.awaitOpened 2)
         let quietWhileHeld := !(← made.quiescent)

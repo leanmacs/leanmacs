@@ -58,7 +58,8 @@ def renders? : Nat → List Argument → Option (Array (Nat × Editor.RichText))
 
 /-- The operation's word and its arguments. -/
 def parts : Request → String × List Argument
-  | .create resume => ("create", AgentsApi.Arguments.optionalString resume)
+  | .create agent root resume =>
+    ("create", [.str agent, .str root] ++ AgentsApi.Arguments.optionalString resume)
   | .opened session reported loaded =>
     ("opened", .nat session :: .bool loaded :: reported.toArguments)
   | .refused session words => ("refused", [.nat session, .str words])
@@ -86,8 +87,8 @@ def ofPackage? (request : PackageRequest) : Option Request :=
   if request.service != serviceName then none
   else
     match request.operation, request.arguments with
-    | "create", rest =>
-      (AgentsApi.Arguments.whole AgentsApi.Arguments.optionalString? rest).map .create
+    | "create", .str agent :: .str root :: rest =>
+      (AgentsApi.Arguments.whole AgentsApi.Arguments.optionalString? rest).map (.create agent root)
     | "opened", .nat session :: .bool loaded :: rest =>
       (AgentsApi.Opened.ofArguments? rest).map fun reported => .opened session reported loaded
     | "refused", [.nat session, .str words] => some (.refused session words)
@@ -184,9 +185,32 @@ def agents (request : Request) : Editor.JobM (Except ReplApi.Refusal Nat) := do
   | .error refusal =>
     return .error refusal
 
-/-- Mints a session, resuming `resume`. -/
-def create (resume : Option String) : Editor.JobM (Except ReplApi.Refusal Nat) := do
-  match ← ask (.create resume) with
+/-- Asks `apply`: the renders owed and the batch's permit. -/
+def applied (session : Nat) (events : Array AgentsApi.Event) :
+    Editor.JobM (Except ReplApi.Refusal (Array Owed × Option Permit)) := do
+  match ← ask (.apply session events) with
+  | .ok (.applied reply) =>
+    return reply
+  | .ok _ =>
+    return .error mismatched
+  | .error refusal =>
+    return .error refusal
+
+/-- Asks `request`, a `stop` or a `lost`: the tickets the end closes. -/
+def closed (request : Request) : Editor.JobM (Except ReplApi.Refusal (Array Nat)) := do
+  match ← ask request with
+  | .ok (.closed reply) =>
+    return reply
+  | .ok _ =>
+    return .error mismatched
+  | .error refusal =>
+    return .error refusal
+
+/-- Mints a session of the agent named `agent` in the workspace at `root`,
+resuming `resume`. -/
+def create (agent root : String) (resume : Option String) :
+    Editor.JobM (Except ReplApi.Refusal Nat) := do
+  match ← ask (.create agent root resume) with
   | .ok (.created session) =>
     return .ok session
   | .ok _ =>

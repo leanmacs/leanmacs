@@ -957,6 +957,19 @@ does everything that acts.
   them unclosed. There is no time stamp: the job
   port has no wall clock, and the order of the lines is the order of the
   events.
+- **REPL sessions share the policy and the log.** A session of acp's REPL
+  backend ("acp as a REPL backend, as built") takes the same path: each
+  batch that holds a request, a withdrawal or the session's end is handed
+  to the editor (`acp-repl-events`) and through `Acp.Permissions.settle`,
+  the one function the chat's `agent-events` calls too, so the configured
+  policy decides each request it leaves pending and its records are
+  written as the chat's. Its records name the session `repl=<n>` where a
+  chat's name `conversation=<n>` (`Acp.Permissions.Holder`), every other
+  field the same. Its answers, the user's from an item's option span or
+  the policy's, are audited `answered` or `refused` by their origin; and
+  the tickets still pending when it ends are audited `closed` once: by
+  the batch of the agent's end, the stop (`acp-repl-stop`) or the pump's
+  lost session, whichever ends it first.
 - **The writer.** Records go to an outbox in an unscoped store, whose
   rules are pure (`Acp/Permissions/Outbox.lean`); when no write is in
   flight its lines are handed to one job, `agent-audit`, which makes the
@@ -1520,16 +1533,36 @@ pinned by `acp`'s `lake test`; the jobs, commands and service are wiring.
   turn ends `interrupted` from the agent's `cancelled`. A stop is told to
   the service, which queues the end, `stopped`, after the turn in flight's
   end, `interrupted`, wakes a parked `next` and refuses later requests
-  `ended`; then `acp-repl-stop <n>` cancels the pump, which ends the child
-  as `agent-stop` does.
+  `ended`, answering the tickets still pending; then `acp-repl-stop <n>
+  [ticket…]` cancels the pump, which ends the child as `agent-stop` does,
+  and audits those tickets `closed`.
 - **The pump** (`acp-repl-session`, keyed `acp-repl-session <n>`,
   registered over `AgentsApi.ConversationView`), one job a session, owns
   the agent's child ([concurrency.md](concurrency.md), "A long-lived job
   owns a handed-over child"): it opens or loads the session through
   `AgentsApi.Job`, tells the service, then applies each agents batch
   (`apply`), whose reply is the renders it owes, draws them with the chosen
-  view and hands them back (`rendered`). It posts nothing to the editor.
-  The agent's end, or a refused `next`, ends the session `failed`.
+  view and hands them back (`rendered`). It posts to the editor only a
+  batch the policy or the audit log reads (below). The agent's end, or a
+  refused `next`, ends the session `failed`.
+- **The policy and the audit log are the chat's.** A session is minted
+  with its agent's name and its workspace's root, so its requests name
+  them as the chat's do. An apply whose batch holds a permission request,
+  a withdrawal or the session's end answers, beside the renders owed, the
+  batch's permit (`Acp/Repl/Permit.lean`): the conversation after the
+  batch, kept to its number, agent, workspace, session id, end and
+  pending requests, with the batch. The pump posts it,
+  `acp-repl-events <n> <permit>`, and the command hands it to
+  `Acp.Permissions.settle`, the one function the chat's `agent-events`
+  calls: the policy chosen at `AgentsApi.PermissionPolicy` decides each
+  request the batch leaves pending, once, and the batch's records are
+  audited, the session named `repl=<n>` ("Permissions, as built", "REPL
+  sessions share the policy and the log"). An answer the policy chose is
+  sent by `acp-repl-answer` with the origin `policy`. A stop or the pump's
+  lost session answers the tickets still pending, settled closed at the
+  service, which `acp-repl-stop` or the pump's end audits `closed`; a
+  session the agent's end already ended answers none, since its batch's
+  permit closed them.
 - **The items** (`Acp/Repl/Map.lean`). A conversation's turn ordinal at an
   item is the number of prompts and replayed user's messages at or before
   it. A message is `<t>/message/<agent message id>` (`#<index>` with no
@@ -1567,7 +1600,8 @@ pinned by `acp`'s `lake test`; the jobs, commands and service are wiring.
   name REPL session `n` (`Render.retarget`), since the calling buffer is no
   conversation's. With that third argument, `agent-answer` starts
   `acp-repl-answer`, which checks the ticket is pending at the service,
-  sends the answer to the agents session, and hands back the answered
+  sends the answer to the agents session, audits its reply `answered` or
+  `refused` by its origin (`by=user` here), and hands back the answered
   form; a refusal is said under `agent-answer`. The two-argument form is
   the chat's, unchanged.
 - **Resume in a REPL buffer** waits for repl's own route (phase 6); a
@@ -1576,10 +1610,13 @@ pinned by `acp`'s `lake test`; the jobs, commands and service are wiring.
 
 Pinned by `AcpTest.replMapChecks`, `replStateChecks` (every scripted
 sequence of the agents fake accepted by `repl-api`'s protocol model),
-`replRenderChecks`, `replServiceChecks` (the package contract),
-`claudeCodeChecks` (the registration), the linked `replChecks` (repl-api's
-contract through the backend on a stepped stage, the answer and the
-interrupt) and the fixtures `packages/acp/tests/headless/repl-*`.
+`replPermitChecks`, `replRenderChecks`, `replServiceChecks` (the package
+contract), `claudeCodeChecks` (the registration), the linked `replChecks`
+(repl-api's contract through the backend on a stepped stage, the answer,
+the interrupt, a start cancelled while the session opens, and the policy
+and the audit log: the records of a request answered from its item and of
+one closed by the stop, and a configured policy's answer) and the
+fixtures `packages/acp/tests/headless/repl-*`.
 
 ### Upgrading the SDK
 

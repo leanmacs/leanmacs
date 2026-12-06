@@ -28,6 +28,14 @@ So every request has an answer record: `answered`, `withdrawn` or
 `closed`. There is no time stamp: the job port has no wall clock, and the
 order of the lines is the order of the events. This module is pure; the
 writer is `Acp/Permissions.lean`'s.
+
+A request is held by a chat's conversation or by a REPL session of acp's
+REPL backend (`Holder`), which share the policy and the log: a record
+names its holder by its number in the field `conversation` or `repl`, so
+a chat's conversation 1 and REPL session 1 are told apart.
+
+The records of an answer's reply (`sentRecords`) and of tickets closed
+(`closedOf`) are made here for both holders.
 -/
 
 namespace Acp.Permissions
@@ -81,12 +89,30 @@ def contentFields : ToolContent → List (String × String)
   | .diff path old new =>
     [("diff", path)] ++ (old.map fun old => [("old", old)]).getD [] ++ [("new", new)]
 
-/-- The fields that name a request: its conversation and ticket. -/
-def named (conversation ticket : Nat) : List (String × String) :=
-  [("conversation", toString conversation), ("ticket", toString ticket)]
+/-- What holds a request (the module docs): a chat's conversation or a
+REPL session. -/
+inductive Holder where
+  /-- A chat's conversation, by its number. -/
+  | conversation
+  /-- A REPL session of acp's REPL backend, by its number. -/
+  | repl
+  deriving DecidableEq, Repr, Inhabited
 
-/-- The record as one line, with no line feed. -/
-def Record.line : Record → String
+/-- The field a record names its holder's number in. -/
+def Holder.field : Holder → String
+  | .conversation => "conversation"
+  | .repl => "repl"
+
+/-- The fields that name a request: its holder's number, in `holder`'s
+field, and its ticket. -/
+def named (holder : Holder) (number ticket : Nat) : List (String × String) :=
+  [(holder.field, toString number), ("ticket", toString ticket)]
+
+/-- The record as one line, with no line feed, its request held by
+`holder`. -/
+def Record.line (record : Record) (holder : Holder := .conversation) : String :=
+  let named := named holder
+  match record with
   | .asked project conversation request =>
     lineOf "asked"
       ([("project", project), ("root", request.root), ("agent", request.agent),
@@ -110,14 +136,31 @@ def Record.line : Record → String
   | .closed conversation ticket reason =>
     lineOf "closed" (named conversation ticket ++ [("reason", reason)])
 
+/-- A `closed` record, for `reason`, for each of `tickets`, held by `number`. -/
+def closedOf (number : Nat) (tickets : Array Nat) (reason : String) : Array Record :=
+  tickets.map fun ticket => .closed number ticket reason
+
 /-- A `closed` record, for `reason`, for each ticket of `conversation` still
 pending as it ends. -/
 def closedRecords (conversation : Conversation) (reason : String) : Array Record :=
-  conversation.pending.map fun ticket => .closed conversation.number ticket reason
+  closedOf conversation.number conversation.pending reason
 
 /-- The reason of the `closed` records of a session that ended `how`. -/
 def endedReason (how : String) : String :=
   s!"session ended: {how}"
+
+/-- The reason of the `closed` records of a session the user stopped. -/
+def stoppedReason : String :=
+  "session stopped"
+
+/-- The record of the reply `reply` to the answer `optionId` of the request
+`ticket` held by `number`, given by `origin`: `answered` when the service
+took it, `refused` with its words when it did not. -/
+def sentRecords (number ticket : Nat) (optionId : String) (origin : Origin)
+    (reply : Except Refusal Sent) : Array Record :=
+  match reply with
+  | .ok _ => #[.answered number ticket optionId origin]
+  | .error refusal => #[.refused number ticket optionId origin refusal.describe]
 
 /-- The records of `batch` applied to `conversation`, the conversation after
 it, in the project `project`, in event order: each request's `asked`, then

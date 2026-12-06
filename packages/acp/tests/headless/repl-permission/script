@@ -1,7 +1,9 @@
 # A REPL buffer on acp's backend whose agent asks permission (repl-mode
 # phase 5's criterion 4), run stepped by the fixture harness on the fakes
 # of `repl-reply` (its script says how). The input `ask` gives the pending
-# edit's tool call and a pending permission request, drawn by the chat's
+# edit's tool call and a pending permission request; the pump posts the
+# batch that brought it to `acp-repl-events` (its `job 5 acp-repl-session:
+# ok`), where the default policy asks. The request is drawn by the chat's
 # view as one item whose option spans run `agent-answer <ticket>
 # <option-id> <session>`; the search puts the cursor on the `Yes` span and
 # `<Enter>` follows it, which answers the request: the agent gets the

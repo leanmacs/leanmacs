@@ -202,7 +202,7 @@ def replStateChecks : List Check :=
           match
             client.ask
               (.apply session #[.toolCall Fake.editPending, .chunk (some "msg-1") "Hi"]) with
-          | (some (.owed (.ok owed)), client) => (owed, client)
+          | (some (.applied (.ok (owed, _))), client) => (owed, client)
           | (_, client) => (#[], client)
         let (held, client) := client.take session
         let client := client.drawn session owed
@@ -269,7 +269,7 @@ def replStateChecks : List Check :=
         "a withdrawn awaitOpened, parked or completed and not taken, is never completed and abandons its session: the pump's report that it opened is refused ended, and so is its next batch"
       run := do
         let minted (client : Client) : Nat × Client :=
-          match client.ask (.create none) with
+          match client.ask Client.create with
           | (some (.created number), client) => (number, client)
           | (_, client) => (0, client)
         let opened : AgentsApi.Opened := { session := 1, sessionId := "s" }
@@ -288,7 +288,7 @@ def replStateChecks : List Check :=
         let (late, client) := client.ask (.apply second #[.chunk (some "msg-1") "Hi"])
         let refusedEnded (reply : Option Reply) : Bool :=
           match reply with
-          | some (.done (.error .ended)) | some (.owed (.error .ended)) => true
+          | some (.done (.error .ended)) | some (.applied (.error .ended)) => true
           | _ => false
         saw
             (!client.completed.contains parked && refusedEnded reported && refusedEnded applied &&
@@ -387,7 +387,7 @@ def replStateChecks : List Check :=
         let (offered, client) := client.ask (.answer session 1 "allow-once")
         let (other, _) := client.ask (.answer session 1 "nope")
         let (resumed, number) :=
-          match ({} : Client).ask (.create (some "sess-9")) with
+          match ({} : Client).ask (Client.create (some "sess-9")) with
           | (some (.created number), client) =>
             (client.tell (.refused number "no such session"), number)
           | (_, client) => (client, 0)
@@ -438,10 +438,48 @@ def replStateChecks : List Check :=
         let (later, _) := client.take session
         saw (refused.isEmpty && !later.contains .turnStarted && !later.isEmpty)
             s!"{repr refused} {repr later}" },
+    { name :=
+        "an apply that brings a permission request answers its permit, of the session's agent and root, and a stop answers the tickets still pending, once; an apply of chunks alone answers none, and a stop after the agent's end closes nothing"
+      run := do
+        let (client, session) := Client.opened
+        let (_, client) := client.take session
+        let client := client.tell (.prompted session "ask")
+        let (quiet, client) := client.ask (.apply session #[.chunk (some "msg-1") "Asking."])
+        let (asked, client) :=
+          client.ask (.apply session #[.permission 1 (some 1) Fake.editAsked Fake.adapterOptions])
+        let (stopped, client) := client.ask (.stop session)
+        let (again, _) := client.ask (.stop session)
+        -- the agent's end, then a stop
+        let (other, number) := Client.opened
+        let other := other.tell (.prompted number "ask")
+        let other :=
+          other.drawAll number #[.permission 1 (some 1) Fake.editAsked Fake.adapterOptions]
+        let (ending, other) := other.ask (.apply number #[.ended (.exited 0)])
+        let (late, _) := other.ask (.stop number)
+        let permitOf (reply : Option Reply) : Option Permit :=
+          match reply with
+          | some (.applied (.ok (_, permit))) => permit
+          | _ => none
+        let closedOf (reply : Option Reply) : Option (Array Nat) :=
+          match reply with
+          | some (.closed (.ok tickets)) => some tickets
+          | _ => none
+        let askedOk :=
+          (permitOf asked).any fun permit =>
+            permit.conversation.agent == "claude-code" &&
+              permit.conversation.root == "/work/example" &&
+              permit.conversation.pending == #[1]
+        let endingOk := (permitOf ending).any fun permit => permit.conversation.pending == #[1]
+        saw
+            ((permitOf quiet).isNone && askedOk && closedOf stopped == some #[1] &&
+              closedOf again == some #[] &&
+              endingOk &&
+              closedOf late == some #[])
+            s!"stopped {repr stopped}; again {repr again}; late {repr late}" },
     { name := "a refused open that is no resume answers awaitOpened with the refusal's own words"
       run := do
         let (client, number) :=
-          match ({} : Client).ask (.create none) with
+          match ({} : Client).ask Client.create with
           | (some (.created number), client) =>
             (client.tell (.refused number "no such agent"), number)
           | (_, client) => (client, 0)

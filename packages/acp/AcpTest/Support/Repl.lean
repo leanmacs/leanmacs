@@ -61,7 +61,7 @@ def drawn (client : Client) (session : Nat) (owed : Array Owed) : Client :=
 drawn. -/
 def drawAll (client : Client) (session : Nat) (events : Array AgentsApi.Event) : Client :=
   match client.ask (.apply session events) with
-  | (some (.owed (.ok owed)), client) => client.drawn session owed
+  | (some (.applied (.ok (owed, _))), client) => client.drawn session owed
   | (_, client) => client
 
 /-- The events session `session` hands over now: a `next`'s batch, or none
@@ -73,13 +73,18 @@ def take (client : Client) (session : Nat) : Array ReplApi.Event × Client :=
   | (none, client) =>
     (#[], { client with state := State.withdraw (client.nextId - 1) client.state })
 
-/-- A session minted and opened as `opened`, loaded or not: the client and
-its number. -/
+/-- The request that mints a session of `claude-code` in `/work/example`,
+resuming `resume`. -/
+def create (resume : Option String := none) : Request :=
+  .create "claude-code" "/work/example" resume
+
+/-- A session minted (`create`) and opened as `opened`, loaded or not: the
+client and its number. -/
 def opened (client : Client := {}) (resume : Option String := none)
     (opened : AgentsApi.Opened :=
       { session := 1, sessionId := "sess-0001", mode := some "mode-auto", modes := Contract.modes })
     (loaded : Bool := false) : Client × Nat :=
-  match client.ask (.create resume) with
+  match client.ask (create resume) with
   | (some (.created number), client) => (client.tell (.opened number opened loaded), number)
   | (_, client) => (client, 0)
 

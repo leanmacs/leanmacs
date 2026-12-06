@@ -1,4 +1,5 @@
 import Acp.Repl.Map
+import Acp.Repl.Permit
 import ReplApi.Session
 
 /-!
@@ -42,6 +43,14 @@ started, the queue of events not yet taken, and whether its end is queued.
   session, queues the end, `failed`, the same way. Nothing follows the end:
   a request of an ended session is refused `ended`, and its `next` once the
   end is taken.
+- **Its permission requests** go to the chat's policy and audit log
+  (`Acp/Repl/Permit.lean`): a session is minted with its agent's name and
+  its workspace's root, which a request names; an apply answers, beside
+  the renders owed, the batch's permit when the policy or the log reads
+  the batch; and a stop or the pump's lost session answers the tickets
+  still pending as it ended, which the end closes, once: none when the
+  session had ended already, as by the agent's own end, whose batch's
+  permit closes them.
 
 ## The waits
 
@@ -129,8 +138,9 @@ structure Session where
 
 /-- A request of the service `acp-repl`. -/
 inductive Request where
-  /-- Mint a session, resuming the agent's session `resume`, if given. -/
-  | create (resume : Option String)
+  /-- Mint a session of the agent named `agent` in the workspace at `root`,
+  resuming the agent's session `resume`, if given. -/
+  | create (agent root : String) (resume : Option String)
   /-- The pump opened session `session`: the agents session, loaded from the
   agent's store or not. -/
   | opened (session : Nat) (opened : Opened) (loaded : Bool)
@@ -155,9 +165,10 @@ inductive Request where
   /-- What an interrupt cancels: the agents session, or none with no turn in
   flight. -/
   | interrupt (session : Nat)
-  /-- Stop session `session`. -/
+  /-- Stop session `session`: the tickets it closes. -/
   | stop (session : Nat)
-  /-- The pump lost session `session`'s agents session, for `words`. -/
+  /-- The pump lost session `session`'s agents session, for `words`: the
+  tickets it closes. -/
   | lost (session : Nat) (words : String)
   /-- An answer of the pending request `ticket` with `option`: the agents
   session's number. -/
@@ -178,6 +189,12 @@ inductive Reply where
   | done (reply : Except Refusal Unit)
   /-- What a request that changes items answers: the renders owed. -/
   | owed (reply : Except Refusal (Array Owed))
+  /-- `apply`'s: the renders owed, and the batch's permit, if the policy or
+  the audit log reads it. -/
+  | applied (reply : Except Refusal (Array Owed × Option Permit))
+  /-- `stop`'s and `lost`'s: the tickets still pending as the session ended,
+  which the end closes; none when it had ended already. -/
+  | closed (reply : Except Refusal (Array Nat))
   /-- The agents session to send to. -/
   | agents (reply : Except Refusal Nat)
   /-- `interrupt`'s: the agents session to cancel, or none. -/
@@ -198,9 +215,11 @@ structure State where
 
 namespace Session
 
-/-- A fresh session `number`, resuming `resume`. -/
-def new (number : Nat) (resume : Option String) : Session :=
-  { number, resume, conversation := { number, agent := "", location := .local "/" } }
+/-- A fresh session `number` of the agent named `agent` in the workspace at
+`root`, resuming `resume`. -/
+def new (number : Nat) (resume : Option String) (agent : String := "") (root : String := "/") :
+    Session :=
+  { number, resume, conversation := { number, agent, location := .local root } }
 
 /-- The events `session` can hand over now: its queue up to the first render
 owed, and the rest. -/
@@ -340,6 +359,17 @@ def applyBatch (session : Session) (events : Array AgentsApi.Event) : Session ×
       (session, #[])
   (session.status before, owed)
 
+/-- `session` ended as `ending` (`finish`), and the tickets still pending as
+it ended, which the end closes, settled closed: none when it had ended
+already, so a ticket is closed once. -/
+def close (session : Session) (ending : ReplApi.Ending) (turnEnding : ReplApi.TurnEnding) :
+    Session × Array Nat :=
+  if session.ended then (session, #[])
+  else
+    let tickets := session.conversation.pending
+    ({ (session.finish ending turnEnding) with conversation := session.conversation.closePending },
+      tickets)
+
 /-- `session` with each render of `renders` in place of the render owed of
 its key, as the item `id` drawn: an add or a replace as was decided when it
 was owed. A render whose key is owed no more is dropped. -/
@@ -401,10 +431,10 @@ def wake (state : State) : State × List UInt64 :=
 /-- The reply to `request` decided at its start, with `state` after it; none
 for a request whose reply is made when it is taken. -/
 def decide (state : State) : Request → Option Reply × State
-  | .create resume =>
+  | .create agent root resume =>
     let number := state.sessions.size + 1
     (some (.created number),
-      { state with sessions := state.sessions.push (Session.new number resume) })
+      { state with sessions := state.sessions.push (Session.new number resume agent root) })
   | .next number =>
     if (state.session? number).isSome then (none, state)
     else (some (.batch (.error (.noSession number))), state)
@@ -420,7 +450,7 @@ def decide (state : State) : Request → Option Reply × State
 where
   /-- The session `request` names. -/
   number : Request → Nat
-    | .create _ => 0
+    | .create .. => 0
     | .opened session .. | .refused session _ | .awaitOpened session | .next session |
       .apply session _ | .rendered session _ | .prompted session _ | .sent session _ |
       .promptRefused session _ | .interrupt session | .stop session | .lost session _ |
@@ -428,7 +458,9 @@ where
   /-- `request`'s reply when it is refused for `why`. -/
   refusal (request : Request) (why : Refusal) : Reply :=
     match request with
-    | .apply .. | .answered .. => .owed (.error why)
+    | .apply .. => .applied (.error why)
+    | .stop _ | .lost .. => .closed (.error why)
+    | .answered .. => .owed (.error why)
     | .prompted .. | .answer .. => .agents (.error why)
     | .interrupt _ => .interrupt (.error why)
     | .awaitOpened _ => .started (.error why)
@@ -458,10 +490,10 @@ where
         { session with
           opening := .refused refusal, ended := true })
     | .apply _ events =>
-      if session.ended then (.owed (.error .ended), session)
+      if session.ended then (.applied (.error .ended), session)
       else
         let (session, owed) := session.applyBatch events
-        (.owed (.ok owed), session)
+        (.applied (.ok (owed, Permit.of? session.conversation { events })), session)
     | .rendered _ renders => (.done (.ok ()), session.fill renders)
     | .prompted _ text =>
       match session.agents with
@@ -488,8 +520,12 @@ where
       | .ok agents =>
         (.interrupt (.ok (if session.inTurn || session.awaiting then some agents else none)),
           session)
-    | .stop _ => (.done (.ok ()), { (session.finish .stopped .interrupted) with stopped := true })
-    | .lost _ words => (.done (.ok ()), session.finish (.failed words) (.failed words))
+    | .stop _ =>
+      let (session, tickets) := session.close .stopped .interrupted
+      (.closed (.ok tickets), { session with stopped := true })
+    | .lost _ words =>
+      let (session, tickets) := session.close (.failed words) (.failed words)
+      (.closed (.ok tickets), session)
     | .answer _ ticket option =>
       match session.agents with
       | .error why => (.agents (.error why), session)

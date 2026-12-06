@@ -19,6 +19,7 @@ import AcpTest.Acp.Permissions.Outbox
 import AcpTest.Acp.Permissions.Policy
 import AcpTest.Acp.Permissions.Queue
 import AcpTest.Acp.Repl.Map
+import AcpTest.Acp.Repl.Permit
 import AcpTest.Acp.Repl.Render
 import AcpTest.Acp.Repl.Service
 import AcpTest.Acp.Repl.State
@@ -135,6 +136,8 @@ test modules and runs their checks:
 - `replStateChecks`: the REPL sessions' state of acp's backend over the
   agents fake's scripts, accepted by `repl-api`'s protocol model, its
   renders owed, its waits, its turns and its end (`Acp/Repl/State.lean`);
+- `replPermitChecks`: what the policy and the audit log read of a REPL
+  session's batch, and its arguments (`Acp/Repl/Permit.lean`);
 - `replRenderChecks`: a tool call and a permission request drawn for a REPL
   item, the request's option spans naming the REPL session
   (`Acp/Repl/Render.lean`);
@@ -171,6 +174,7 @@ def AcpTest.checks : List AcpTest.Check :=
     AcpTest.visitChecks ++
     AcpTest.replMapChecks ++
     AcpTest.replStateChecks ++
+    AcpTest.replPermitChecks ++
     AcpTest.replRenderChecks ++
     AcpTest.replServiceChecks
 

@@ -1,3 +1,5 @@
+import AcpTest.Acp.Permissions.Audit
+import AcpTest.Linked.Support.Audit
 import AcpTest.Linked.Support.Stage
 import ReplApi.Backend
 import ReplApiTest.Contract
@@ -38,6 +40,13 @@ thread (`Contract.inJob`).
   as repl's close of a buffer whose session is starting cancels its
   session job; stepped to rest, the pump has ended, the agent's child is
   killed and nothing holds a request.
+- **The policy and the audit log** (`replPermissionChecks`), on a stage
+  with a state directory: a REPL session's requests are audited as the
+  chat's are, under `repl=<n>`: `asked` and `decided` by the default
+  policy, which asks, `answered` by the user from the item's span, and a
+  request still pending at the stop `closed`; and a configured policy that
+  answers `allow_once` (`allowOncePolicy`) sends its answer, audited
+  `by=policy`, and the turn ends.
 
 None is of the wiring set: the root runs them in a plain group.
 -/
@@ -104,18 +113,27 @@ def replScenario : ReplApiTest.Contract.Scenario :=
   { context := .workspace root, inputs := ("Read notes.txt.", "Again."), interruptible := "work"
     query := .complete "/" 1, resumable := some "sess-0001" }
 
-/-- Runs `work` as the check's job on a stage over `Fake.resumable`, steps
-to rest, and hands `check` what the job said and the fake. -/
-def onReplStage (context : HostContext) (packages : Array Package)
-    (work : ReplApi.Backend → JobM String) (check : String → Fake → IO Bool) : IO Bool :=
-  withConversation context packages Fake.resumable (extra := #[checkPackage work])
-    fun session fake _ => do
+/-- Runs `work` as the check's job on a stage over `Fake.resumable`, with the
+state directory `state` and the packages `extra` before the check's own,
+steps to rest, and hands `check` what the job said, the fake and the
+stage's fakes. -/
+def onReplStageWith (context : HostContext) (packages : Array Package)
+    (work : ReplApi.Backend → JobM String) (check : String → Fake → Stage.Fakes → IO Bool)
+    (state : Option System.FilePath := none) (extra : Array Package := #[]) : IO Bool :=
+  withConversation context packages Fake.resumable (state := state) (extra :=
+    extra.push (checkPackage work)) fun session fake fakes => do
     session.ask [.reload]
     session.ask [.open opened]
     session.step
     session.ask [.run replCheckName]
     session.step
-    check (← session.echo) fake
+    check (← session.echo) fake fakes
+
+/-- Runs `work` as the check's job on a stage over `Fake.resumable`, steps
+to rest, and hands `check` what the job said and the fake. -/
+def onReplStage (context : HostContext) (packages : Array Package)
+    (work : ReplApi.Backend → JobM String) (check : String → Fake → IO Bool) : IO Bool :=
+  onReplStageWith context packages work fun echo fake _ => check echo fake
 
 /-- Reads `session`'s batches in a job until one holds an event `done`
 accepts: every event read, or none past `ReplApiTest.Contract.readBound`
@@ -137,6 +155,93 @@ def takeUntil (backend : ReplApi.Backend) (session : Nat) (done : ReplApi.Event 
 def stopRepl (backend : ReplApi.Backend) (session : Nat) : JobM Unit := do
   discard <| backend.order session .stop
   discard <| takeUntil backend session fun event => event matches .ended _
+
+/-- The command a REPL permission item's option span `option` runs, among
+`events`: the span of the first add of `permission/<ticket>`. -/
+def answerSpan? (events : Array ReplApi.Event) (ticket : Nat) (option : String) :
+    Option Invocation :=
+  events.findSome? fun event =>
+    match event with
+    | .add { id, content := .rich rich, .. } =>
+      if id != s!"permission/{ticket}" then none
+      else
+        rich.links.findSome? fun link =>
+          match link.target with
+          | .command invocation =>
+            if invocation.arguments.take 2 == [.nat ticket, .str option] then some invocation
+            else none
+          | _ => none
+    | _ => none
+
+/-- Whether `event` adds the item `id`. -/
+def adds (id : String) (event : ReplApi.Event) : Bool :=
+  match event with
+  | .add item => item.id == id
+  | _ => false
+
+/-- The `asked` line of the request the table's `ask` parks as ticket
+`ticket` of turn `turn`, held by REPL session `session`. -/
+def replAskedLine (session ticket turn : Nat) : String :=
+  (askedLine.replace "conversation=1" s!"repl={session}").replace "\tticket=1\tturn=1"
+    s!"\tticket={ticket}\tturn={turn}"
+
+/-- The checks of acp's REPL backend's permission requests: the policy and
+the audit log they share with the chat. -/
+def replPermissionChecks (context : HostContext) (packages : Array Package) : List Check :=
+  [{  name :=
+        "a REPL session's permission requests are audited as the chat's are, under repl=<n>: asked and decided by the default policy, answered by the user from the item's span, and a request pending at the stop closed"
+      run := do
+        onReplStageWith context packages (state := some stateDirectory)
+            (fun backend => do
+              let .ok started ← backend.start { context := .workspace root } | return "not started"
+              let n := started.session
+              discard <| backend.order n (.input "ask")
+              let asked ← takeUntil backend n (adds "permission/1")
+              let some invocation := answerSpan? asked 1 "allow-once"
+                | return s!"no answer link: {repr asked}"
+              post invocation
+              discard <| takeUntil backend n fun event => event matches .turnEnded _
+              discard <| backend.order n (.input "ask")
+              discard <| takeUntil backend n (adds "permission/2")
+              stopRepl backend n
+              return s!"session {n}")
+            fun echo fake fakes => do
+            let held ← logHeld fakes
+            let orders ← ordersOf fake
+            let expected :=
+              logText
+                [replAskedLine 1 1 1, "decided\trepl=1\tticket=1\tpolicy=default\tdecision=ask",
+                  "answered\trepl=1\tticket=1\toption=allow-once\tby=user", replAskedLine 1 2 2,
+                  "decided\trepl=1\tticket=2\tpolicy=default\tdecision=ask",
+                  "closed\trepl=1\tticket=2\treason=session stopped"]
+            saw
+                (says echo "session 1" && held == expected &&
+                  orders == #[.prompt "ask", .answer 1 "allow-once", .prompt "ask"])
+                s!"{echo}; held {repr held}; orders {repr orders}" },
+    { name :=
+        "a REPL session's permission request is decided by the configured policy: one that answers allow_once sends the answer, audited by=policy, and the turn ends"
+      run := do
+        onReplStageWith context packages (state := some stateDirectory) (extra :=
+            #[allowOncePolicy])
+            (fun backend => do
+              let .ok started ← backend.start { context := .workspace root } | return "not started"
+              let n := started.session
+              discard <| backend.order n (.input "ask")
+              let events ← takeUntil backend n fun event => event matches .turnEnded _
+              stopRepl backend n
+              return s!"ended {events.contains (.turnEnded .completed)}")
+            fun echo fake fakes => do
+            let held ← logHeld fakes
+            let orders ← ordersOf fake
+            let expected :=
+              logText
+                [replAskedLine 1 1 1,
+                  "decided\trepl=1\tticket=1\tpolicy=default\tdecision=allow-once",
+                  "answered\trepl=1\tticket=1\toption=allow-once\tby=policy"]
+            saw
+                (says echo "ended true" && held == expected &&
+                  orders == #[.prompt "ask", .answer 1 "allow-once"])
+                s!"{echo}; held {repr held}; orders {repr orders}" }]
 
 /-- The checks of acp's REPL backend. -/
 def replChecks (context : HostContext) (packages : Array Package) : List Check :=
@@ -265,6 +370,7 @@ def replChecks (context : HostContext) (packages : Array Package) : List Check :
                 (killedBefore.isEmpty && openedBefore == 0 && killed == #[agentChild.command] &&
                   quiescent &&
                   unquiet.isEmpty)
-                s!"killed before {repr killedBefore}; opened before {openedBefore}; killed {repr killed}; quiescent {quiescent}; unquiet {unquiet}" }]
+                s!"killed before {repr killedBefore}; opened before {openedBefore}; killed {repr killed}; quiescent {quiescent}; unquiet {unquiet}" }] ++
+    replPermissionChecks context packages
 
 end AcpTest.Linked
