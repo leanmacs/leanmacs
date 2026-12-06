@@ -1,6 +1,7 @@
 import Editor.Job
 import Editor.Job.Fake
 import Editor.PackageService
+import ReplApi.Arguments
 import ReplApi.Backend
 import ReplApiTest.Fake
 
@@ -26,8 +27,9 @@ and the contract runs in a job over it (`ReplApiTest/Linked/Contract.lean`).
   job's `Fake.stepJob`, the contract's `advance` in a job) or a check's own
   call (`Fake.step`), which wakes a pending `next` through the completion
   the service last given to the runner recorded.
-- **It records** every request (`Fake.log`) and says when it holds none
-  (`Fake.quiescent`).
+- **It records** every request (`Fake.log`), each start with its
+  context, resume, tag and buffer among them (`Fake.starts`), and says when
+  it holds none (`Fake.quiescent`).
 
 It is made once and given to the runner over a table of waits: as a
 `PackageService` directly (`Fake.service`), or on a stepped stage as a
@@ -99,7 +101,11 @@ def toPackage : Request → Editor.PackageRequest
         .str backend :: contextArguments how.context ++
           (match how.resume with
           | none => [.bool false]
-          | some id => [.bool true, .str id]) }
+          | some id => [.bool true, .str id]) ++
+          ReplApi.Arguments.optionalString how.tag ++
+          (match how.buffer with
+          | none => [.bool false]
+          | some buffer => [.bool true, .nat buffer]) }
   | .next backend session =>
     { service := serviceName, operation := "next", arguments := [.str backend, .nat session] }
   | .order backend session given =>
@@ -111,22 +117,34 @@ def toPackage : Request → Editor.PackageRequest
   | .step backend session =>
     { service := serviceName, operation := "step", arguments := [.str backend, .nat session] }
 
-/-- The start `arguments` say. -/
-def start? : List Editor.Argument → Option Start
-  | .str "editor" :: resume => resumed .editor resume
-  | [.str "directory", .str path, .bool false] => some { context := .directory path }
-  | [.str "directory", .str path, .bool true, .str id] =>
-    some { context := .directory path, resume := some id }
-  | [.str "workspace", .str root, .bool false] => some { context := .workspace root }
-  | [.str "workspace", .str root, .bool true, .str id] =>
-    some { context := .workspace root, resume := some id }
+/-- The context off the front of `arguments`, as `contextArguments` writes
+it, and the rest. -/
+def context? : List Editor.Argument → Option (Context × List Editor.Argument)
+  | .str "editor" :: rest => some (.editor, rest)
+  | .str "directory" :: .str path :: rest => some (.directory path, rest)
+  | .str "workspace" :: .str root :: rest => some (.workspace root, rest)
   | _ => none
-where
-  /-- The start in `context` that `resume` says. -/
-  resumed (context : Context) : List Editor.Argument → Option Start
-    | [.bool false] => some { context }
-    | [.bool true, .str id] => some { context, resume := some id }
-    | _ => none
+
+/-- The start `arguments` say: its context, its resume, its tag and its
+buffer, read wholly. -/
+def start? (arguments : List Editor.Argument) : Option Start := do
+  let (context, rest) ← context? arguments
+  let (resume, rest) ←
+    match rest with
+    | .bool false :: rest =>
+      some (none, rest)
+    | .bool true :: .str id :: rest =>
+      some (some id, rest)
+    | _ =>
+      none
+  let (tag, rest) ← ReplApi.Arguments.optionalString? rest
+  match rest with
+  | [.bool false] =>
+    some { context, resume, tag }
+  | [.bool true, .nat buffer] =>
+    some { context, resume, tag, buffer := some buffer }
+  | _ =>
+    none
 
 /-- The order `arguments` say. -/
 def order? : List Editor.Argument → Option Order
@@ -333,6 +351,19 @@ def step (fake : Fake) (backend : String) (session : Nat) : BaseIO Unit := do
 /-- Every request the fake was handed, oldest first. -/
 def log (fake : Fake) : BaseIO (Array Request) :=
   return (← fake.state.get).log
+
+/-- The session `number` of `backend`, as the fake holds it now, if it
+started one: whether its end is queued among what it says. -/
+def sessionOf (fake : Fake) (backend : String) (number : Nat) : BaseIO (Option Session) :=
+  return ((← fake.state.get).backend backend).session? number
+
+/-- Every start the fake was handed, oldest first, each with the backend it
+names: the context, resume, tag and buffer each session was started
+with. -/
+def starts (fake : Fake) : BaseIO (Array (String × Start)) :=
+  return (← fake.log).filterMap fun
+      | .start backend how => some (backend, how)
+      | _ => none
 
 /-- Asks the fake service `request` from a job, and reads its reply. -/
 def asked (request : Request) : Editor.JobM (Except Refusal Reply) := do

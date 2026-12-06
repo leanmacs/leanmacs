@@ -15,8 +15,9 @@ read as the loop runs a command (`hostedAsked`): the registry lists both
 of `twoBackends`' backends with their names, languages, contexts and
 minor modes, in order; `named` finds each by its name; config's backend of
 a package's name is listed once, in the package's place, with config's
-value; nothing is listed with no package; and the pure `list` and
-`choose` agree on arrays built by hand. The backends are the fake's
+value; nothing is listed with no package; the pure `list` and
+`choose` agree on arrays built by hand; and a backend's `urlCommand` is
+kept by the registry and the choice. The backends are the fake's
 (`Fake.backend`), as the REPL's own tests register them. The test driver's
 root, `ReplApiTest/Model.lean`, runs them.
 -/
@@ -100,6 +101,20 @@ def backendChecks : List Check :=
             (listed == #[configLean, { fakeAgent with minorMode := none }, fakePython] &&
               chosen == some { fakeAgent with minorMode := none } &&
               unknown == none)
-            s!"{(repr listed).pretty}, {(repr chosen).pretty}" }]
+            s!"{(repr listed).pretty}, {(repr chosen).pretty}" },
+    { name :=
+        "a backend that names the command its URLs run keeps it through the registry and the choice, and one that names none keeps none"
+      run := do
+        let guarded : Registration :=
+          { fakeAgent with
+            name := "fake-guarded", urlCommand := some "fake-open-url" }
+        let registry := hostedRegistry #[twoBackends] (Extension.add (Fake.backend guarded))
+        let chosen := chosenIn registry "fake-guarded"
+        let plain := chosenIn registry "fake-agent"
+        saw
+            ((chosen.bind id).bind (·.urlCommand) == some "fake-open-url" &&
+              plain == some (some fakeAgent) &&
+              fakeAgent.urlCommand == none)
+            s!"{(repr chosen).pretty}, {(repr plain).pretty}" }]
 
 end ReplApiTest

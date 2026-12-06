@@ -2,10 +2,13 @@ import ReplApiTest.Check
 import ReplApiTest.ReplApi.Arguments
 import ReplApiTest.ReplApi.Backend
 import ReplApiTest.ReplApi.Item
+import ReplApiTest.ReplApi.Layout
+import ReplApiTest.ReplApi.Open
 import ReplApiTest.ReplApi.Session
 import ReplApiTest.ReplApiTest.Contract
 import ReplApiTest.ReplApiTest.Fake
 import ReplApiTest.ReplApiTest.Fake.Service
+import ReplApiTest.ReplApiTest.OpenFake
 import ReplApiTest.ReplApiTest.Protocol
 
 /-!
@@ -32,12 +35,20 @@ imports the test modules and runs their checks:
   package's two fake backends registered from its `setup` and listed with
   their names, languages and minor modes, the choice by name, config's
   backend of a package's name, and the pure listing and choice;
+- `layoutChecks`: the fold-key layout (`ReplApi/Layout.lean`), keys read
+  back as their item's id, occurrence and inner key, and an unscoped key
+  as none;
+- `openChecks`: the open request (`ReplApi/Open.lean`), its codec, its
+  refusals' words, and `ReplApi.open` with no REPL registered;
 - `fakeChecks`: the fake backend's pure state machine
   (`ReplApiTest/Fake.lean`): beats, an interrupt, a stop, a resume, a
   completion, an unknown session and the rich script's item;
 - `serviceChecks`: the fake's package service
   (`ReplApiTest/Fake/Service.lean`) at the runner's port: its requests'
   codec and when a `next` completes;
+- `openFakeChecks`: the open fake's bookkeeping of a buffer
+  (`ReplApiTest/OpenFake.lean`), its first input, its sends idle and
+  mid-turn, and its record's codec;
 - `contractChecks`: the contract (`ReplApiTest/Contract.lean`) on the
   fake's pure model, holding of every script that keeps the protocol and
   failing each flawed one on its rule.
@@ -51,8 +62,11 @@ def ReplApiTest.checks : List ReplApiTest.Check :=
   ReplApiTest.protocolChecks ++ ReplApiTest.itemChecks ++ ReplApiTest.sessionChecks ++
     ReplApiTest.argumentsChecks ++
     ReplApiTest.backendChecks ++
+    ReplApiTest.layoutChecks ++
+    ReplApiTest.openChecks ++
     ReplApiTest.fakeChecks ++
     ReplApiTest.serviceChecks ++
+    ReplApiTest.openFakeChecks ++
     ReplApiTest.contractChecks
 
 /-- Runs the checks and prints each that failed; the exit status is 1 when

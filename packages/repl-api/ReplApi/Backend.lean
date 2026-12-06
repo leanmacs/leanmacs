@@ -13,8 +13,9 @@ package's (`docs/design/extension-points.md`, "A hook, or a choice").
 
 - **The registration** (`Registration`, plain data): the backend's name,
   the language its input is written in, what its sessions are started in,
-  the minor mode its buffers get, if any, and the characters after which
-  the REPL asks it for completions.
+  the minor mode its buffers get, if any, the characters after which the
+  REPL asks it for completions, and the command its items' URLs run, if
+  any.
 - **The operations**, each a `JobM` request keyed by the backend's number
   for the session, as a session of `agents-api` is: `start`, `next`, the
   long poll of the session's events, `order`, and `ask`, the query. The
@@ -42,6 +43,10 @@ structure Registration where
   minorMode : Option String := none
   /-- The characters after which the REPL asks it for completions. -/
   completionTriggers : Array Char := #[]
+  /-- The command each link of its items whose target is a URL runs, with the
+  URL as its one argument, in place of opening it: a guard of its own on
+  the URLs its sessions write; none opens them as any link. -/
+  urlCommand : Option String := none
   deriving DecidableEq, Repr, Inhabited
 
 /-- A backend: its registration and its operations. The extension point, a

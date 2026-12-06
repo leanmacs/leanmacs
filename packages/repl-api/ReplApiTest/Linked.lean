@@ -1,8 +1,13 @@
+import Editor
 import Editor.RealHost
 import Editor.Test.Jobs
+import Editor.Test.Linked.Host
+import Editor.Test.Linked.Services
 import ReplApiTest.Check
 import ReplApiTest.Fake.Service
 import ReplApiTest.Linked.Contract
+import ReplApiTest.Linked.OpenContract
+import ReplApiTest.OpenFake
 
 /-!
 # The linked test of the package `repl-api`
@@ -16,21 +21,29 @@ all hold, 1 after naming on stderr the ones that do not, and 2 for a
 command line that is not the three directories, with `--wiring` after them
 or not. Its check set (`ReplApiTest.Linked.checks`) holds no module of the
 wiring set, so with `--wiring` it selects no check and exits 0
-(`Editor.CheckGroup.running`), and `wiring-modules` prints none.
+(`Editor.CheckGroup.running`), and `wiring-modules` prints none. The exit
+is explicit, after the library's services are shut down and its queues
+quit.
 
 It runs the contract (`ReplApiTest/Contract.lean`) in jobs on the runner
 (`Contract.inJob`, `ReplApiTest/Linked/Contract.lean`), each property one
 job, through the fake's backend value (`Fake.backend`) over its service,
 with a rig's table of waits and fake clock (`Editor.Test.Rig.new`): so the
 job path a real backend's linked test runs is held to the fake's pure
-model, which the package's `lake test` runs the same properties on. It uses
-no real service of the library, so it is no module of the wiring set.
+model, which the package's `lake test` runs the same properties on. And it
+runs the open contract (`ReplApiTest/Linked/OpenContract.lean`) on the open
+fake (`ReplApiTest/OpenFake.lean`), the model of the open request, each
+property on a stepped stage, handed the context of a harness of hosts over
+the real elaborator (`Editor.Test.Linked.HostContext.run`, on the config
+base `Editor`, which it imports for the link alone). It uses no real
+service of the library, so it is no module of the wiring set.
 
 - `contractInJobChecks`: the contract holds in jobs of the fake's `rich`,
   `resumable` and `completing` backends.
 - `backendInJobChecks`: the fake's `completing` backend, asked in a job
   through its backend value (`Fake.backend`), answers its script's
   candidates.
+- `openFakeContractChecks`: the open contract holds of the open fake.
 -/
 
 namespace ReplApiTest.Linked
@@ -88,10 +101,16 @@ def backendInJobChecks : List Check :=
             (fun saw => s!"it answered {saw}") outcome
         saw failed.isNone s!"{failed}" }]
 
-/-- The root's check set (`Editor.CheckGroup`): its checks, in a plain
-group, since it holds no module of the wiring set. They need no context. -/
-def checks : List (Editor.CheckGroup Unit Check) :=
-  [.plain fun () => contractInJobChecks ++ backendInJobChecks]
+/-- The open contract's checks on the open fake. -/
+def openFakeContractChecks (context : Editor.Test.Linked.HostContext) : List Check :=
+  openContractChecks context #[OpenFake.package]
+
+/-- The root's check set (`Editor.CheckGroup`): its checks, over the
+harness's context, in a plain group, since it holds no module of the wiring
+set. -/
+def checks : List (Editor.CheckGroup Editor.Test.Linked.HostContext Check) :=
+  [.plain fun context =>
+      contractInJobChecks ++ backendInJobChecks ++ openFakeContractChecks context]
 
 /-- The usage, on stderr, and status 2. -/
 private def usage : IO UInt32 := do
@@ -108,17 +127,21 @@ def main (arguments : List String) : IO UInt32 := do
     for module in Editor.CheckGroup.modules ReplApiTest.Linked.checks do
       IO.println module
     return 0
-  | _ :: _ :: _ :: rest =>
+  | sysroot :: oleans :: _ :: rest =>
     match Editor.CheckGroup.Mode.ofArguments? rest with
     | some mode =>
       Editor.CheckGroup.running mode ReplApiTest.Linked.checks do
-          let checks := Editor.CheckGroup.select mode ReplApiTest.Linked.checks ()
-          let failed ← ReplApiTest.failures checks
-          for name in failed do
-            IO.eprintln s!"FAILED: {name}"
-          if failed.isEmpty then
-            IO.println s!"repl-api linked test: {checks.length} {mode.what} passed"
+          let failed ←
+            Editor.Test.Linked.HostContext.run sysroot oleans #[] fun context => do
+                let checks := Editor.CheckGroup.select mode ReplApiTest.Linked.checks context
+                let failed ← ReplApiTest.failures checks
+                for name in failed do
+                  IO.eprintln s!"FAILED: {name}"
+                if failed.isEmpty then
+                  IO.println s!"repl-api linked test: {checks.length} {mode.what} passed"
+                return failed
           (← IO.getStdout).flush
+          Editor.Test.Linked.shutdown
           IO.Process.exit (if failed.isEmpty then 0 else 1)
     | none =>
       ReplApiTest.Linked.usage

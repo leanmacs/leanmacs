@@ -6,7 +6,9 @@ import ReplApiTest.Fake.Service
 
 `serviceChecks`: the fake backend's service, at the port the runner reaches
 it through, over a table of waits whose completions it finishes at once:
-each request read back as written and a malformed one refused; a `next`
+each request read back as written, a start's tag and buffer among them,
+and a malformed one refused; each start recorded with its tag and
+buffer (`Fake.starts`); a `next`
 completed at once when its session has events, and a pending one on a step
 or an order; a withdrawn `next` never completed; two backends' sessions
 kept apart; a query answered with the script's candidates; and a fresh
@@ -63,9 +65,13 @@ def serviceChecks : List Check :=
           [.start "lean" { context := .editor },
             .start "lean"
               { context := .directory "/work/example", resume := some "fake-session-1" },
-            .start "agent" { context := .workspace "/work/project" }, .next "lean" 2,
-            .order "lean" 1 (.input "1 + 1"), .order "lean" 1 .interrupt, .order "lean" 1 .stop,
-            .ask "agent" 3 (.complete "#ev" 3), .step "agent" 4]
+            .start "agent" { context := .workspace "/work/project" },
+            .start "agent"
+              { context := .workspace "/work/project", resume := some "fake-session-1"
+                tag := some "record 1", buffer := some 7 },
+            .start "agent" { context := .workspace "/work/project", buffer := some 3 },
+            .next "lean" 2, .order "lean" 1 (.input "1 + 1"), .order "lean" 1 .interrupt,
+            .order "lean" 1 .stop, .ask "agent" 3 (.complete "#ev" 3), .step "agent" 4]
         let back := requests.map fun request => Fake.Request.ofPackage? request.toPackage
         let (_, service, completions) ← servedFake
         let (id, _) ← completions.register
@@ -166,6 +172,16 @@ def serviceChecks : List Check :=
               (taken matches some (.batch (.error (.noSession 2)))) &&
               (← first.quiescent) &&
               (← second.quiescent))
-            "fresh" }]
+            "fresh" },
+    { name :=
+        "the fake records each start it is handed, with its backend, context, resume, tag and buffer"
+      run := do
+        let (fake, service, completions) ← servedFake
+        let how : Start :=
+          { context := .workspace "/work/project", tag := some "record 1", buffer := some 4 }
+        discard <| answeredAt service completions (.start "agent" how)
+        discard <| answeredAt service completions (.start "lean" { context := .editor })
+        let starts ← fake.starts
+        saw (starts == #[("agent", how), ("lean", { context := .editor })]) (repr starts).pretty }]
 
 end ReplApiTest

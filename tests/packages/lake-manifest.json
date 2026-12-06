@@ -102,7 +102,7 @@
    "name": "«buffers-api»",
    "manifestFile": "lake-manifest.json",
    "inherited": true,
-   "dir": "../../packages/lsp/../buffers-api",
+   "dir": "repl-fakes/../../../packages/repl-api/../buffers-api",
    "copy": false,
    "configFile": "lakefile.toml"},
   {"type": "path",

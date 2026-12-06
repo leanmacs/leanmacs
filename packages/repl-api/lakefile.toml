@@ -45,6 +45,10 @@ leanOptions = { linter.all = true, warningAsError = true }
 plugins = ["@editor-core/lintShared"]
 
 [[require]]
+name = "buffers-api"
+path = "../buffers-api"
+
+[[require]]
 name = "editor-core"
 path = "../../lean"
 
