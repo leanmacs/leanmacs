@@ -13,12 +13,14 @@ not a record's is refused. A refused input of the record's session closes
 its turn not taken and one of an earlier session is only noted
 (`Record.ordered`), and a session's end closes every turn not yet ended
 (`Record.ended`). A batch's events move the turn, the phase and the
-transcript (`Record.apply`, `Record.applyBatch`); a start opens a starting
-record (`Record.started`); a restart starts afresh (`Record.restarted`); a
-send and a clear are refused, or accepted, as the record's phase and turn
-say (`Record.send`, `Record.clear`); a send's landing replaces its view's
-(`Record.land`); and whether a turn has ended (`Record.turnEnded`). The
-test driver's root, `ReplTest/Model.lean`, runs them.
+transcript (`Record.apply`, `Record.applyBatch`), and a status replaces
+the field of its name in place and appends a new one (`mergeFields`); a
+start opens a starting record (`Record.started`); a restart starts afresh
+(`Record.restarted`); a send and a clear are refused, or accepted, as the
+record's phase and turn say (`Record.send`, `Record.clear`); a send's
+landing replaces its view's (`Record.land`); and whether a turn has ended
+(`Record.turnEnded`). The test driver's root, `ReplTest/Model.lean`, runs
+them.
 -/
 
 namespace ReplTest
@@ -165,6 +167,30 @@ def recordChecks : List Check :=
               gone.turn == .idle &&
               gone.transcript == started.transcript.apply (.ended (.exited 3)))
             (repr finished).pretty },
+    { name :=
+        "a status event replaces the field of its name in place and appends a field of a new name, each once, keeping the others, the transcript and the turn"
+      run := do
+        let held : Record :=
+          { opened with
+            turn := .inFlight
+            status :=
+              #[{ name := "title", value := "First" }, { name := "mode", value := "ask" },
+                { name := "usage", value := "1" }] }
+        let changed :=
+          held.apply
+            (.status #[{ name := "mode", value := "plan" }, { name := "cost", value := "0.01" }])
+        let again := changed.apply (.status #[{ name := "cost", value := "0.02" }])
+        saw
+            (changed.status ==
+                #[{ name := "title", value := "First" }, { name := "mode", value := "plan" },
+                  { name := "usage", value := "1" }, { name := "cost", value := "0.01" }] &&
+              again.status ==
+                #[{ name := "title", value := "First" }, { name := "mode", value := "plan" },
+                  { name := "usage", value := "1" }, { name := "cost", value := "0.02" }] &&
+              changed.transcript == held.transcript &&
+              changed.turn == .inFlight &&
+              changed.phase == held.phase)
+            (repr again.status).pretty },
     { name :=
         "a started session opens a starting record with its number; an open or ended record ignores a late start"
       run := do
