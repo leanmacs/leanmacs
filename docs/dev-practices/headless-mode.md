@@ -2482,7 +2482,9 @@ status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buff
   (the core's `fold-toggle`) toggles its fold with the text unchanged,
   `:agent-cancel` says there is no turn in flight
   and `:agent-stop` ends the session. Its service is `agents-api`'s fake
-  over the conversation script, from `agents-api`'s fixture support, and
+  over the fixtures' script (`Fake.fixture`, which answers this
+  fixture's prompt as the conversation script does), from `agents-api`'s
+  fixture support, and
   its agent's child the process fake's, paused for ever, from `acp`'s. It
   is stepped only: through the CLI it would start the user's real
   `claude-agent-acp`.

@@ -11,8 +11,8 @@ cancel's withdrawals, a withdrawn `next`, and when it holds nothing; a
 fresh fake's independent state, the agent's own sends into a parked
 `next`, a cancel that leaves the `cancellable` session open, and the
 `permissionRequest` agent's parked request and its answer; a load and a
-refused load; and the agent table's script's four prompts and the one
-it refuses. The test driver's root, `AgentsApiTest/Model.lean`, runs
+refused load; the agent table's script's four prompts and the one it
+refuses; and the fixtures' script (`Fake.fixture`). The test driver's root, `AgentsApiTest/Model.lean`, runs
 them.
 -/
 
@@ -327,6 +327,46 @@ def fakeChecks : List Check :=
         saw
             (words == Fake.promptRefusal && traceAfter.isEmpty && sentFor work (some 1) &&
               events == some #[.chunk (some "msg-w") "Working.", .toolCall Fake.bashRunning])
-            s!"refused {words}, trace {repr traceAfter}, sent {sentFor work (some 1)}, events {repr events}" }]
+            s!"refused {words}, trace {repr traceAfter}, sent {sentFor work (some 1)}, events {repr events}" },
+    { name :=
+        "the fixtures' script answers Read notes.txt. as the conversation script does, ask with a permission request whose answer ends the turn, and work with a turn left open, and loads sess-0001 with its history, under the one session id sess-0001"
+      run := do
+        let opened (script : Fake.Script) : IO (Option (Array Event)) := do
+          let fake ← Fake.new script
+          let completions ← Editor.Job.Completions.new
+          let service := fake.service completions
+          discard <| answered service completions (.open 0 Contract.cwd #[])
+          discard <| answered service completions (.send 1 (.prompt "Read notes.txt."))
+          eventsNow service completions
+        let fixture ← opened Fake.fixture
+        let conversation ← opened Fake.conversation
+        let fake ← Fake.new Fake.fixture
+        let completions ← Editor.Job.Completions.new
+        let service := fake.service completions
+        let loaded ← answered service completions (.load 0 Contract.cwd #[] "sess-0001")
+        let history ← eventsNow service completions
+        let ask ← answered service completions (.send 1 (.prompt "ask"))
+        let asked ← eventsNow service completions
+        discard <| answered service completions (.send 1 (.answer 1 "allow-once"))
+        let afterAnswer ← eventsNow service completions
+        discard <| answered service completions (.send 1 (.prompt "work"))
+        let work ← eventsNow service completions
+        let loadedId :=
+          match loaded with
+          | some (.ok reply) => (reply.get? Opened).map (·.sessionId)
+          | _ => none
+        saw
+            (fixture == conversation && fixture.isSome && loadedId == some "sess-0001" &&
+              history == some Fake.resumedHistory &&
+              sentFor ask (some 1) &&
+              asked ==
+                some
+                  #[.toolCall Fake.editPending,
+                    .permission 1 (some 1) Fake.editAsked Fake.adapterOptions] &&
+              afterAnswer == some #[.toolCall Fake.editCompleted, .turnEnded 1 "end_turn"] &&
+              work == some #[.chunk (some "msg-w") "Working.", .toolCall Fake.bashRunning] &&
+              Fake.fixture.sessionId == Contract.sessionId &&
+              Fake.fixture.sessionIds.isEmpty)
+            s!"fixture {repr fixture}, loaded {loadedId}, history {repr history}, asked {repr asked}, after {repr afterAnswer}, work {repr work}" }]
 
 end AgentsApiTest

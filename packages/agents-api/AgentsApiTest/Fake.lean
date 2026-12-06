@@ -329,6 +329,17 @@ of it is answered. -/
 def resumable : Script :=
   { table with history := fun id => if id == "sess-0001" then some resumedHistory else none }
 
+/-- The script the stepped fixtures run (`AgentsApiTest/FixtureSupport.lean`):
+`conversation`, under its one session id, with `table`'s prompts and answer
+(`work` leaves its turn open, `ask` parks a permission request whose answer
+to ticket 1 ends the turn, anything else is `conversation`'s turn) and
+`resumable`'s history, so a load of `sess-0001` replays `resumedHistory`. A
+fixture that prompts `Read notes.txt.` and never answers or loads sees
+exactly `conversation`. -/
+def fixture : Script :=
+  { conversation with
+    onPrompt := table.onPrompt, onAnswer := table.onAnswer, history := resumable.history }
+
 /-- The models a `modelSwitch` session offers: `model-large`, `model-small`
 and `model-plain`, a model with no effort levels. -/
 def modelChoices : Array SettingChoice :=
