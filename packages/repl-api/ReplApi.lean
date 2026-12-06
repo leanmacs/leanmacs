@@ -92,11 +92,23 @@ the place of its first registration, with the latest value of that name.
 
 | Addition | Where |
 |---|---|
-| A new kind of output | An `Event` variant (`ReplApi/Event.lean`), its rule in `Protocol.State.step`, and a check in `protocolChecks` |
-| A new item kind | A `Kind` variant (`ReplApi/Item.lean`) |
-| A new content form | A `Content` variant, with its arm of `appendable` and `append`, and a check in `itemChecks` |
-| A new action | An `Order` variant (`ReplApi/Session.lean`), its arm in the fake (`Fake.State.order`) and its request codec, and its action in the protocol |
+| A new kind of output | An `Event` variant (`ReplApi/Event.lean`), its rule in `Protocol.State.step`, and a check in `protocolChecks`; its arm in `Event.toArguments` and `Event.take?` (`ReplApi/Arguments.lean`), and a round trip in `ReplApiTest.argumentsChecks` |
+| A new item kind | A `Kind` variant (`ReplApi/Item.lean`), its arm in `Kind.toArguments` and `Kind.take?` (`ReplApi/Arguments.lean`), and a round trip in `ReplApiTest.argumentsChecks` |
+| A new content form | A `Content` variant, with its arm of `appendable` and `append`, and a check in `itemChecks`; its arm in `Content.toArguments` and `Content.take?` (`ReplApi/Arguments.lean`), and a round trip in `ReplApiTest.argumentsChecks` |
+| A new ending of a turn or of a session | A `TurnEnding` or `Ending` variant (`ReplApi/Event.lean`), its arm in `TurnEnding.toArguments` and `TurnEnding.take?` or in `Ending.toArguments` and `Ending.take?` (`ReplApi/Arguments.lean`), and a round trip in `ReplApiTest.argumentsChecks` |
+| A new context | A `Context` variant (`ReplApi/Session.lean`), its arm in `Context.toArguments` and `Context.take?` (`ReplApi/Arguments.lean`) and in the fake's request codec (`Fake.Request.contextArguments` and `Fake.Request.start?`), and a round trip in `ReplApiTest.argumentsChecks` |
+| A new action | An `Order` variant (`ReplApi/Session.lean`), its arm in the fake (`Fake.State.order`), in `Order.toArguments` and `Order.take?` (`ReplApi/Arguments.lean`) and in the fake's request codec (`Fake.Request.orderArguments` and `Fake.Request.order?`), a round trip in `ReplApiTest.argumentsChecks`, and its action in the protocol |
 | A new question | A `Query` variant, its `Query.Reply`, its arm in the fake and its codec, and a property of the contract |
 | A new registration field | A field of `Registration` (`ReplApi/Backend.lean`), with a default, and a check in `backendChecks` |
 | A new rule of the protocol | `Protocol.State.step` and a `Protocol.Rule`, a refused trace in `protocolChecks`, and, where a property must see it, a flawed script the contract fails in `contractChecks` |
+
+The writers of `ReplApi/Arguments.lean` (`toArguments`) match every
+variant, so the compiler refuses one without its arm. The readers
+(`take?`) end in a catch-all `| _ => none`, so a variant without its
+reader arm still compiles: only its round trip in
+`ReplApiTest.argumentsChecks` catches it (and, for the fake's request
+codec, whose readers end the same way, its request read back in
+`ReplApiTest.serviceChecks`). Without that check, the
+REPL's session job would post the new variant and the editor thread's
+command would read the whole batch as none and drop it.
 -/
