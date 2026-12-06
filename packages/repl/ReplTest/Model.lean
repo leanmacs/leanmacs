@@ -27,8 +27,8 @@ imports the test modules and runs their checks:
   (`Repl/Generated/Follow.lean`);
 - `landingChecks`: where a send lands the sending view's cursor
   (`Repl/Landing.lean`);
-- `recordChecks`: a REPL's record through its arguments and its store
-  (`Repl/Record.lean`);
+- `recordChecks`: a REPL's record through its arguments and its store,
+  and each transition of it (`Repl/Record.lean`);
 - `modeChecks`: the mode `repl`, its keys under the Vim scheme's name and
   the test scheme, and what the package registers (`Repl.lean`,
   `Repl/Compiled.lean`).

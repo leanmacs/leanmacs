@@ -363,6 +363,15 @@ transcript, status and landings) is kept in the unscoped store
 `repl-sessions`, not across a restart, as those arguments mapped one to
 one to a stored tree, so no second codec of an item is written.
 
+Every change of a record is a pure transition of `Repl/Record.lean`,
+pinned by `ReplTest.recordChecks`: a batch's events applied
+(`Record.apply`; a status replaces the field of its name in place and
+appends a new one), a session's start (`Record.started`), its end
+(`Record.ended`), a restart (`Record.restarted`), an order's reply
+(`Record.ordered`), a send and a clear with their refusals (`Record.send`,
+`Record.clear`) and a send's landing (`Record.land`). `Repl.lean` reads
+the record, calls the transition and writes the result.
+
 ## Ownership
 
 The input region, the prompt history, the turn movement and the follow

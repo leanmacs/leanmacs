@@ -14,14 +14,17 @@ steps each landing of a buffer after each write (`Landing.step`).
   chosen their place.
 - **When the turn's first output appears** (its `outputStart`), the cursor
   is moved to that output's first byte, the first line of the output, and
-  the landing is `landed` (`place`). The view is a kept view
+  the landing is `landed` (`place`, then `hold`). The view is a kept view
   (`Repl/Generated/Follow.lean`): its top row and its cursor hold while the
   output streams.
 - **At the turn's end**, a landing still live whose view shows the
   transcript's last row (the reply fits on screen) puts the cursor back at
   the region's end (`toInput`), so a short evaluation leaves the user ready
   to type; one whose view does not is dropped, so a long reply stays where
-  it is read from.
+  it is read from. A turn whose first output and its end come in the same
+  write does both, in that order: the cursor is placed on the output, then
+  returned to the input or left there (`place`, then `toInput` or
+  `drop`).
 - **A landing is live** only while the view's selection is collapsed and
   its head is where the landing last placed it. A moved cursor, or a
   selection being made, drops it (`drop`), and nothing moves that view.
@@ -54,13 +57,26 @@ structure Landing where
   stage : Landing.Stage := .awaiting
   deriving DecidableEq, Repr, Inhabited
 
+/-- What a landing does once the cursor is on the output's first line. -/
+inductive Landing.After where
+  /-- Hold `landing`, landed there: the turn has not ended. -/
+  | hold (landing : Landing)
+  /-- Put the cursor back at the region's end and drop the landing: the
+  turn ended in the same write, and the view shows the transcript's last
+  row. -/
+  | toInput
+  /-- Drop the landing and move nothing more: the turn ended in the same
+  write, and the view does not show the transcript's last row. -/
+  | drop
+  deriving DecidableEq, Repr
+
 /-- What a landing does after a write. -/
 inductive Landing.Step where
   /-- Nothing: the turn has no output yet and has not ended. -/
   | keep
-  /-- Put the cursor at `offset`, the output's first byte, and hold
-  `landing`. -/
-  | place (offset : Nat) (landing : Landing)
+  /-- Put the cursor at `offset`, the output's first byte, then do
+  `after`. -/
+  | place (offset : Nat) (after : Landing.After)
   /-- Put the cursor back at the region's end and drop the landing. -/
   | toInput
   /-- Drop the landing and move nothing. -/
@@ -70,8 +86,9 @@ inductive Landing.Step where
 /-- What `landing` does after a write (the module docs), given the view's
 cursor's `head`, whether its selection is `collapsed`, the turn's
 `outputStart`, whether the turn has `ended`, and whether the view shows the
-transcript's last row (`lastShown`). A `place` of a turn that has ended is
-stepped again after the cursor is placed, so it ends as the end says. -/
+transcript's last row (`lastShown`). A turn whose first output and end come
+in the same write places the cursor on the output first, then ends as the
+end says (`Landing.After`). -/
 def Landing.step (landing : Landing) (head : Nat) (collapsed : Bool) (outputStart : Option Nat)
     (ended lastShown : Bool) : Landing.Step :=
   if !collapsed || head != landing.placed then .drop
@@ -79,8 +96,11 @@ def Landing.step (landing : Landing) (head : Nat) (collapsed : Bool) (outputStar
     match landing.stage, outputStart with
     | .awaiting, some offset =>
       .place offset
-        { landing with
-          placed := offset, stage := .landed }
+        (if !ended then
+          .hold
+            { landing with
+              placed := offset, stage := .landed }
+        else if lastShown then .toInput else .drop)
     | _, _ => if !ended then .keep else if lastShown then .toInput else .drop
 
 end Repl

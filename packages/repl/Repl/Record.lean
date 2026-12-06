@@ -25,6 +25,30 @@ session's status fields, and the landings of its sends
   takes the turn back to idle; one of an earlier session, whose turns its
   end has closed already, is only noted, so the current session's turn is
   left alone. Any other refusal is noted.
+- **A session's events** (`Record.apply`, `Record.applyBatch`) reach the
+  transcript (`Transcript.apply`), and move the record: a turn's start
+  puts the turn in flight and its end idles it; a status replaces each
+  field of the record's status of its name in place and appends a field
+  of a new name (`mergeFields`); the session's end ends the phase in its
+  words (`Ending.words`) and idles the turn.
+- **A start** (`Record.started`) opens a starting record with its
+  session's number; a record that is no longer starting ignores it.
+- **A restart** (`Record.restarted`) starts afresh in the same record:
+  starting, idle, no session, no landing and no restart waiting, the
+  transcript noted `session restarted`. `repl-restart` restarts an ended
+  record at once, and an open one once its session's end arrives.
+- **A send** (`Record.send`) is refused, in this order, while the session
+  is starting (`the session is not started yet`), once it has ended
+  (`the session has ended`), and while an input waits for its turn or a
+  turn is in flight (`a turn is in flight`); accepted, the input is
+  written as a turn waiting for its start and the turn is `pending`.
+- **A clear** (`Record.clear`) empties the transcript and drops the
+  landings, refused while a turn waits or is in flight.
+- **A send's landing** (`Record.land`) replaces its view's, and a turn has
+  ended once its ending is written or the session has ended
+  (`Record.turnEnded`), which is what a landing's step is told.
+
+`Repl.lean` reads a record, calls one of these and writes the result.
 
 The records are kept in the unscoped store `repl-sessions` (`store`), so
 they survive a reload of config, and are not kept across a restart, where
@@ -119,6 +143,92 @@ def Record.ordered (record : Record) (session : Nat) (sender : String) (order : 
   | _, .error refusal =>
     { record with transcript := record.transcript.note s!"{sender}: {refusal.describe}" }
   | _, .ok () => record
+
+/-- `fields` with each of `changed` in place of the one of its name, or
+after them. -/
+def mergeFields (fields changed : Array Field) : Array Field :=
+  changed.foldl
+    (fun held field =>
+      if held.any (·.name == field.name) then
+        held.map fun old => if old.name == field.name then field else old
+      else held.push field)
+    fields
+
+/-- `record` with its session's event `event` applied (the module docs). -/
+def Record.apply (record : Record) (event : Event) : Record :=
+  let record := { record with transcript := record.transcript.apply event }
+  match event with
+  | .turnStarted => { record with turn := .inFlight }
+  | .turnEnded _ => { record with turn := .idle }
+  | .status fields => { record with status := mergeFields record.status fields }
+  | .ended how =>
+    { record with
+      phase := .ended (Ending.words how), turn := .idle }
+  | _ => record
+
+/-- `record` with every event of `batch` applied, in order. -/
+def Record.applyBatch (record : Record) (batch : Batch) : Record :=
+  batch.events.foldl Record.apply record
+
+/-- `record` once its session `session` has started (the module docs). -/
+def Record.started (record : Record) (session : Nat) : Record :=
+  match record.phase with
+  | .starting =>
+    { record with
+      session := some session, phase := .open }
+  | _ => record
+
+/-- `record` restarted (the module docs). -/
+def Record.restarted (record : Record) : Record :=
+  { record with
+    phase := .starting, turn := .idle, session := none, restarting := false, landings := #[]
+    transcript := record.transcript.note "session restarted" }
+
+/-- Why a send or a clear is refused. -/
+inductive Refused where
+  /-- The session's start is on its way. -/
+  | notStarted
+  /-- The session has ended. -/
+  | ended
+  /-- An input waits for its turn's start, or a turn is in flight. -/
+  | inFlight
+  deriving DecidableEq, Repr, Inhabited
+
+/-- What a refusal says after the command's name. -/
+def Refused.words : Refused → String
+  | .notStarted => "the session is not started yet"
+  | .ended => "the session has ended"
+  | .inFlight => "a turn is in flight"
+
+/-- `record` with the input `text` sent, or why not (the module docs). -/
+def Record.send (record : Record) (text : String) : Except Refused Record :=
+  match record.phase with
+  | .starting => .error .notStarted
+  | .ended _ => .error .ended
+  | .open =>
+    if record.turn != .idle then .error .inFlight
+    else
+      .ok
+        { record with
+          transcript := record.transcript.send text, turn := .pending }
+
+/-- `record` with its transcript emptied and its landings dropped, or why
+not (the module docs). -/
+def Record.clear (record : Record) : Except Refused Record :=
+  if record.turn != .idle then .error .inFlight
+  else
+    .ok
+      { record with
+        transcript := record.transcript.clear, landings := #[] }
+
+/-- `record` with `landing` in place of its view's landing. -/
+def Record.land (record : Record) (landing : Landing) : Record :=
+  { record with landings := (record.landings.filter (·.view != landing.view)).push landing }
+
+/-- Whether `record`'s turn `turn` has ended: its ending is written, or the
+session has ended. -/
+def Record.turnEnded (record : Record) (turn : Nat) : Bool :=
+  (record.transcript.turns[turn]?.any (·.ending.isSome)) || record.phase matches .ended _
 
 /-- An optional number: `false`, or `true` and the number. -/
 private def optionalNat : Option Nat → List Argument

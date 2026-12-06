@@ -24,7 +24,9 @@ generated part is the transcript of its session, then the input region's
 marker `> `; the text after the marker is the input region, edited as any
 buffer's text is. What it shows and every rule it follows are decided by
 the pure modules under `Repl/`; this module wires them over the editor's
-API and the backend point.
+API and the backend point. Each change of a REPL's record is one of
+`Repl/Record.lean`'s transitions: a command or a job's handler reads the
+record, calls the transition and writes the result.
 
 ## The commands
 
@@ -44,21 +46,22 @@ API and the backend point.
   (`Input.inInput`), and `repl-goto-input` anywhere else.
 - `repl-send` (localleader `s`, ex): sends the region's text, trimmed
   (`Input.inputOf?`). Refused, the region kept exactly, with
-  `repl-send: no input`, `… the session is not started yet`,
-  `… the session has ended` and `… a turn is in flight`. On acceptance the
+  `repl-send: no input`, and as `Record.send` refuses it,
+  `… the session is not started yet`, `… the session has ended` and
+  `… a turn is in flight`. On acceptance the
   input is recorded in its backend's history, the turn's input row is
   written, the region emptied, and the job `repl-order` started with the
   input; a send made with the cursor in the input area lands it
-  (`Repl/Landing.lean`).
+  (`Repl/Landing.lean`, `Record.land`).
 - `repl-interrupt` (localleader `c`, ex): orders an interrupt, or says
   `repl-interrupt: no turn in flight`.
 - `repl-restart` (localleader `r`, ex): orders the session to stop and
   starts a fresh session of the same backend and context in the same
-  buffer once it has ended, noting `session restarted`; with the session
-  already ended, at once.
+  buffer once it has ended, noting `session restarted`
+  (`Record.restarted`); with the session already ended, at once.
 - `repl-clear` (localleader `l`, ex): empties the transcript, keeping the
   region, the session and the history; refused mid-turn with
-  `repl-clear: a turn is in flight`.
+  `repl-clear: a turn is in flight` (`Record.clear`).
 - `repl-previous-input` and `repl-next-input` (localleader `P` and `N`):
   the history walk (`Repl/History.lean`) over the backend's stored history;
   a shown input replaces the region and puts the cursor at its end. At
@@ -86,12 +89,15 @@ API and the backend point.
 - A session's end, said by its job as `repl-ended` (`Record.ended`), closes
   every turn not yet ended `-- failed: the session ended`, so a later
   session's events never land in an earlier session's turn.
+- `repl-started` opens the record (`Record.started`) and `repl-events`
+  applies the batch (`Record.applyBatch`).
 
 Each change of a record writes the buffer's generated part again, whole,
 from the record (`redraw`): one splice of the layout (`Repl/Render.lean`)
 inside `Repl.Generated.keepingCursors`, with the marker as its trailer, so
 each view keeps its place or follows the newest output as
-`Repl/Generated.lean` says; then each landing of the buffer is stepped.
+`Repl/Generated.lean` says; then each landing of the buffer is stepped
+(`Landing.step`), and the cursor placed as its step says.
 
 Closing a REPL buffer (`BuffersApi.Closing`) orders its session to stop,
 cancels its session job and drops its record and its walk.
@@ -291,30 +297,31 @@ landings that hold. -/
 def stepLandings (record : Record) (layout : Render.Layout) : EditorM Record := do
   let id : BufferId := ⟨record.buffer⟩
   let .ok text ← id.text | return record
-  let turns := record.transcript.turns
   let last := if layout.transcriptEnd == 0 then none else some (layout.transcriptEnd - 1)
   let mut kept := #[]
   for landing in record.landings do
     let view : ViewId := ⟨landing.view⟩
     let some (head, collapsed) ← collapsedHead view | continue
-    let ended := (turns[landing.turn]?.any (·.ending.isSome)) || record.phase matches .ended _
     let shown ←
       match last with
       | some byte =>
         pure ((← Generated.lastShown view byte).getD false)
       | none =>
         pure true
-    let mut step := landing.step head collapsed (layout.outputStart landing.turn) ended shown
-    if let .place offset placed := step then
-      Jumps.placeCursor view offset
-      step :=
-        if ended then placed.step offset true (layout.outputStart landing.turn) ended shown
-        else .place offset placed
-    match step with
+    match
+      landing.step head collapsed (layout.outputStart landing.turn) (record.turnEnded landing.turn)
+        shown with
     | .keep =>
       kept := kept.push landing
-    | .place _ placed =>
-      kept := kept.push placed
+    | .place offset after =>
+      Jumps.placeCursor view offset
+      match after with
+      | .hold placed =>
+        kept := kept.push placed
+      | .toInput =>
+        Jumps.placeCursor view (← text.byteLength)
+      | .drop =>
+        pure ()
     | .toInput =>
       Jumps.placeCursor view (← text.byteLength)
     | .drop =>
@@ -367,29 +374,6 @@ def endingOf (batch : Batch) : Option Ending :=
     | .ended how => some how
     | _ => none
 
-/-- `fields` with each of `changed` in place of the one of its name, or
-after them. -/
-def mergeFields (fields changed : Array Field) : Array Field :=
-  changed.foldl
-    (fun held field =>
-      if held.any (·.name == field.name) then
-        held.map fun old => if old.name == field.name then field else old
-      else held.push field)
-    fields
-
-/-- `record` with `event` applied to its transcript, its phase, its turn and
-its status. -/
-def applyEvent (record : Record) (event : ReplApi.Event) : Record :=
-  let record := { record with transcript := record.transcript.apply event }
-  match event with
-  | .turnStarted => { record with turn := .inFlight }
-  | .turnEnded _ => { record with turn := .idle }
-  | .status fields => { record with status := mergeFields record.status fields }
-  | .ended how =>
-    { record with
-      phase := .ended (Ending.words how), turn := .idle }
-  | _ => record
-
 /-- Starts the session job of `record`, or notes why it could not start. -/
 def startSession (record : Record) : EditorM Unit := do
   match
@@ -410,10 +394,7 @@ def endedCommand (number : Nat) (how : String) : EditorM Unit := do
   let some record ← record? number | return
   let record := record.ended how
   if record.restarting then
-    let fresh :=
-      { record with
-        restarting := false, phase := .starting,
-        transcript := record.transcript.note "session restarted" }
+    let fresh := record.restarted
     redraw fresh
     startSession fresh
   else
@@ -480,18 +461,13 @@ def sendOrder (sender : String) (record : Record) (order : Order) : EditorM Bool
 def startedCommand (call : Call) : EditorM Unit := do
   let .nat number :: rest := call.arguments | return
   let some started := Started.ofArguments? rest | return
-  update number fun record =>
-      match record.phase with
-      | .starting =>
-        { record with
-          session := some started.session, phase := .open }
-      | _ => record
+  update number (·.started started.session)
 
 /-- `repl-events`: the REPL and a batch of its session's events, applied. -/
 def eventsCommand (call : Call) : EditorM Unit := do
   let .nat number :: rest := call.arguments | return
   let some batch := Batch.ofArguments? rest | return
-  update number fun record => batch.events.foldl applyEvent record
+  update number (·.applyBatch batch)
 
 /-! ## The user's commands -/
 
@@ -616,18 +592,13 @@ def sendCommand (call : Call) : EditorM Unit := do
   let id := call.target.window.buffer
   let some (_, region) ← regionOf id | message s!"{sendName}: no input"
   let some text := Input.inputOf? region | message s!"{sendName}: no input"
-  match record.phase with
-  | .starting =>
-    message s!"{sendName}: the session is not started yet"
-    return
-  | .ended _ =>
-    message s!"{sendName}: the session has ended"
-    return
-  | .open =>
-    pure ()
-  if record.turn != .idle then
-    message s!"{sendName}: a turn is in flight"
-    return
+  let sent ←
+    match record.send text with
+    | .ok sent =>
+      pure sent
+    | .error refused =>
+      message s!"{sendName}: {refused.words}"
+      return
   let fromInput ← inInputArea call
   unless ← sendOrder sendName record (.input text) do
     return
@@ -637,9 +608,6 @@ def sendCommand (call : Call) : EditorM Unit := do
   dropWalk record.number
   replaceRegion id ""
   let turn := record.transcript.turns.size
-  let sent :=
-    { record with
-      transcript := record.transcript.send text, turn := .pending }
   redraw sent
   unless fromInput do
     return
@@ -648,11 +616,7 @@ def sendCommand (call : Call) : EditorM Unit := do
   Jumps.placeCursor view start
   Generated.scrollToTop view start
   let some held ← record? record.number | return
-  save
-      { held with
-        landings :=
-          (held.landings.filter (·.view != view.index)).push
-            { view := view.index, turn, placed := start } }
+  save (held.land { view := view.index, turn, placed := start })
 
 /-- `repl-goto-input` (the module docs). -/
 def gotoInputCommand (call : Call) : EditorM Unit := do
@@ -679,10 +643,7 @@ def restartCommand (call : Call) : EditorM Unit := do
   let some record ← ofCall? restartName call | return
   match record.phase, record.session with
   | .ended _, _ =>
-    let fresh :=
-      { record with
-        phase := .starting, turn := .idle, session := none, restarting := false, landings := #[]
-        transcript := record.transcript.note "session restarted" }
+    let fresh := record.restarted
     redraw fresh
     startSession fresh
   | _, some _ =>
@@ -694,12 +655,11 @@ def restartCommand (call : Call) : EditorM Unit := do
 /-- `repl-clear` (the module docs). -/
 def clearCommand (call : Call) : EditorM Unit := do
   let some record ← ofCall? clearName call | return
-  if record.turn != .idle then
-    message s!"{clearName}: a turn is in flight"
-    return
-  redraw
-      { record with
-        transcript := record.transcript.clear, landings := #[] }
+  match record.clear with
+  | .ok cleared =>
+    redraw cleared
+  | .error refused =>
+    message s!"{clearName}: {refused.words}"
 
 /-- One press of the history walk under `name` (`Repl/History.lean`): a shown
 input replaces the region, the cursor goes to the region's end and the

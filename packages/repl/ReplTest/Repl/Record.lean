@@ -12,8 +12,13 @@ landing of each stage, in each phase and turn state; and a tree that is
 not a record's is refused. A refused input of the record's session closes
 its turn not taken and one of an earlier session is only noted
 (`Record.ordered`), and a session's end closes every turn not yet ended
-(`Record.ended`). The test driver's root, `ReplTest/Model.lean`,
-runs them.
+(`Record.ended`). A batch's events move the turn, the phase and the
+transcript (`Record.apply`, `Record.applyBatch`); a start opens a starting
+record (`Record.started`); a restart starts afresh (`Record.restarted`); a
+send and a clear are refused, or accepted, as the record's phase and turn
+say (`Record.send`, `Record.clear`); a send's landing replaces its view's
+(`Record.land`); and whether a turn has ended (`Record.turnEnded`). The
+test driver's root, `ReplTest/Model.lean`, runs them.
 -/
 
 namespace ReplTest
@@ -21,6 +26,21 @@ namespace ReplTest
 open ReplApi
 open ReplApiTest
 open Repl
+
+/-- A record whose session 1 is open and idle, its transcript empty. -/
+private def opened : Record :=
+  { number := 1, buffer := 0, backend := "fake-lean", context := .editor, session := some 1
+    phase := .open }
+
+/-- Why `result` was refused, if it was. -/
+private def refusal? : Except Refused Record → Option Refused
+  | .error why => some why
+  | .ok _ => none
+
+/-- The record `result` accepted, if it did. -/
+private def accepted? : Except Refused Record → Option Record
+  | .ok record => some record
+  | .error _ => none
 
 /-- A record with something in every field. -/
 private def full : Record :=
@@ -122,6 +142,128 @@ def recordChecks : List Check :=
                   .note "session ended: no session 1"] &&
               again == ended)
             (repr ended).pretty },
+    { name :=
+        "a batch's events move the record: a turn's start puts it in flight, its end idles it, the session's end ends the phase in its words, and every event reaches the transcript"
+      run := do
+        let sent : Record :=
+          { opened with
+            turn := .pending, transcript := ({} : Transcript).send "x" }
+        let output := Fake.plainItem "out-1" .output "2"
+        let started := sent.apply .turnStarted
+        let added := started.apply (.add output)
+        let finished := added.apply (.turnEnded .completed)
+        let gone := started.apply (.ended (.exited 3))
+        let batch : Batch := { events := #[.turnStarted, .add output, .turnEnded .completed] }
+        saw
+            (started.turn == .inFlight && added.turn == .inFlight &&
+              added.transcript == (sent.transcript.apply .turnStarted).apply (.add output) &&
+              finished.turn == .idle &&
+              finished.phase == .open &&
+              finished.transcript == sent.transcript.applyBatch batch &&
+              sent.applyBatch batch == finished &&
+              gone.phase == .ended "exited 3" &&
+              gone.turn == .idle &&
+              gone.transcript == started.transcript.apply (.ended (.exited 3)))
+            (repr finished).pretty },
+    { name :=
+        "a started session opens a starting record with its number; an open or ended record ignores a late start"
+      run := do
+        let starting : Record :=
+          { opened with
+            session := none, phase := .starting }
+        let ended : Record :=
+          { opened with
+            session := none, phase := .ended "stopped" }
+        saw
+            (starting.started 4 ==
+                { starting with
+                  session := some 4, phase := .open } &&
+              opened.started 4 == opened &&
+              ended.started 4 == ended)
+            (repr (starting.started 4)).pretty },
+    { name :=
+        "a restart starts afresh in the same record: starting, idle, no session, no landing, no restart waiting, and the restart noted"
+      run := do
+        let held : Record :=
+          { opened with
+            turn := .inFlight, restarting := true, transcript := ({} : Transcript).send "x"
+            landings := #[{ view := 0, turn := 0, placed := 4 }]
+            status := #[{ name := "title", value := "Kept" }] }
+        let fresh := held.restarted
+        saw
+            (fresh ==
+              { held with
+                phase := .starting, turn := .idle, session := none, restarting := false
+                landings := #[], transcript := held.transcript.note "session restarted" })
+            (repr fresh).pretty },
+    { name :=
+        "a send is refused before the session starts, after it ends and while a turn waits or is in flight, in that order; accepted, the input is a turn waiting for its start"
+      run := do
+        let starting : Record :=
+          { opened with
+            phase := .starting, turn := .inFlight }
+        let ended : Record :=
+          { opened with
+            phase := .ended "stopped", turn := .pending }
+        let pending : Record := { opened with turn := .pending }
+        let inFlight : Record := { opened with turn := .inFlight }
+        let accepted := opened.send "1 + 1"
+        saw
+            (refusal? (starting.send "x") == some .notStarted &&
+              refusal? (ended.send "x") == some .ended &&
+              refusal? (pending.send "x") == some .inFlight &&
+              refusal? (inFlight.send "x") == some .inFlight &&
+              accepted? accepted ==
+                some
+                  { opened with
+                    turn := .pending, transcript := opened.transcript.send "1 + 1" } &&
+              Refused.notStarted.words == "the session is not started yet" &&
+              Refused.ended.words == "the session has ended" &&
+              Refused.inFlight.words == "a turn is in flight")
+            (repr (accepted? accepted)).pretty },
+    { name :=
+        "a clear empties the transcript and drops the landings, keeping the session and the status; it is refused while a turn waits or is in flight"
+      run := do
+        let held : Record :=
+          { opened with
+            transcript := ({} : Transcript).note "gone"
+            landings := #[{ view := 0, turn := 0, placed := 4 }]
+            status := #[{ name := "title", value := "Kept" }] }
+        let pending : Record := { held with turn := .pending }
+        let inFlight : Record := { held with turn := .inFlight }
+        saw
+            (accepted? held.clear ==
+                some
+                  { held with
+                    transcript := {}, landings := #[] } &&
+              refusal? pending.clear == some .inFlight &&
+              refusal? inFlight.clear == some .inFlight)
+            (repr (accepted? held.clear)).pretty },
+    { name := "a landing of a view replaces that view's landing and keeps the other views'"
+      run := do
+        let held : Record :=
+          { opened with
+            landings :=
+              #[{ view := 0, turn := 0, placed := 4 }, { view := 1, turn := 0, placed := 9 }] }
+        let landed := held.land { view := 0, turn := 1, placed := 20 }
+        saw
+            (landed.landings ==
+              #[{ view := 1, turn := 0, placed := 9 }, { view := 0, turn := 1, placed := 20 }])
+            (repr landed.landings).pretty },
+    { name :=
+        "a turn has ended once its ending is written or its session has ended, and a turn the transcript does not hold has not"
+      run := do
+        let running : Record :=
+          { opened with
+            transcript :=
+              ((({} : Transcript).send "x").applyBatch
+                    { events := #[.turnStarted, .turnEnded .completed] }).send
+                "y" }
+        let ended : Record := { running with phase := .ended "stopped" }
+        saw
+            (running.turnEnded 0 && !running.turnEnded 1 && !running.turnEnded 2 &&
+              ended.turnEnded 1)
+            "ended" },
     { name := "a tree that is no record's is refused"
       run := do
         saw

@@ -9,9 +9,11 @@ turn has no output the landing keeps; its first output places the cursor
 on the output's first byte and holds it there, landed; at the turn's end a
 landing still live returns to the input region when its view shows the
 transcript's last row, and is dropped when it does not, a turn with no
-output alike; and a landing whose head moved, or whose view's selection is
-not collapsed, is dropped, so that view is never moved. The test driver's
-root, `ReplTest/Model.lean`, runs them.
+output alike, and a turn whose first output and end come in one write
+first places the cursor and then ends as the end says; and a landing whose
+head moved, or whose view's selection is not collapsed, is dropped, so that
+view is never moved. The test driver's root, `ReplTest/Model.lean`, runs
+them.
 -/
 
 namespace ReplTest
@@ -34,7 +36,14 @@ def landingChecks : List Check :=
         saw (awaiting.step 40 true none false false == .keep) "keep" },
     { name := "the turn's first output places the cursor on its first byte, landed"
       run := do
-        saw (awaiting.step 40 true (some 46) false false == .place 46 landed) "place" },
+        saw (awaiting.step 40 true (some 46) false false == .place 46 (.hold landed)) "place" },
+    { name :=
+        "a turn whose first output and end come in one write places the cursor on the output, then returns to the input when the view shows the transcript's last row, and is dropped there when it does not"
+      run := do
+        saw
+            (awaiting.step 40 true (some 46) true true == .place 46 .toInput &&
+              awaiting.step 40 true (some 46) true false == .place 46 .drop)
+            "same write" },
     { name := "landed, the landing keeps while the output streams, and places nothing again"
       run := do
         saw (landed.step 46 true (some 46) false false == .keep) "keep" },

@@ -48,7 +48,7 @@ package does, at `ReplApi.Backend`.
    [`Repl/Generated/Follow.lean`](Repl/Generated/Follow.lean) (where the
    views go around a write), [`Repl/Landing.lean`](Repl/Landing.lean)
    (where a send lands the cursor) and [`Repl/Record.lean`](Repl/Record.lean)
-   (a REPL's record and its store); and
+   (a REPL's record, every transition of it, and its store); and
    [`Repl/Generated.lean`](Repl/Generated.lean), which places the views.
 
 ## Its tests
