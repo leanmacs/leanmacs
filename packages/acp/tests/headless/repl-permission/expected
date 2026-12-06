@@ -12,6 +12,7 @@ key arrived: <Enter> Enter -
 job 4 repl-session: started
 job 4 repl-session: ok
 job 5 acp-repl-session: started
+job 5 acp-repl-session: ok
 job 4 repl-session: ok
 job 4 repl-session: ok
 key arrived: i KeyI -
@@ -19,6 +20,8 @@ key arrived: <Escape> Escape -
 key arrived: : Semicolon shift
 key arrived: <Enter> Enter -
 job 6 repl-order: started
+job 6 repl-order: ok
+job 7 agent-stall: started
 job 6 repl-order: ok
 job 4 repl-session: ok
 job 5 acp-repl-session: ok
@@ -32,9 +35,11 @@ status 4 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buff
 key arrived: / Slash -
 key arrived: <Enter> Enter -
 key arrived: <Enter> Enter -
-job 7 acp-repl-answer: started
-job 7 acp-repl-answer: ok
-job 7 acp-repl-answer: ok
+job 8 acp-repl-answer: started
+job 8 acp-repl-answer: ok
+job 9 agent-stall: started
+job 8 acp-repl-answer: ok
+job 5 acp-repl-session: ok
 job 4 repl-session: ok
 scene 0x0, focused 4, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 0x0: "", scroll 0, selections 0..0, padding 8 8

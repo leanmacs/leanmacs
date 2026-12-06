@@ -12,7 +12,7 @@ mirror to the session and the buffer, an untagged one asks for a record of
 its own, and a restart's open relinks the same mirror to the new session,
 its end forgotten; the posts of the backend's jobs give the chat's table
 changes: an open `opened` or `resumed`, a batch heard at its time then each
-event, a prompt `prompted` then `sent` with its turn, or none when the
+event, an answer the agent took `answered`, a prompt `prompted` then `sent` with its turn, or none when the
 agent refused it, the refusal noted, and an end `stopped`, its pending
 requests closed; and a mirror that has ended, or that mirrors another
 session, takes no post.
@@ -114,6 +114,18 @@ def replChatChecks : List Check :=
               (refused.map (·.2)) == some #[.prompted, .sent none] &&
               (refused.map (·.1.awaiting)) == some false &&
               (refused.any fun (held, _) => held.items.back? == some (.note "agent-prompt: no")))
+            "" },
+    { name :=
+        "an answer the agent took gives answered, the mirror's request answered with its option"
+      run := do
+        let mirror := (linked chatMirror 3 (some 7)).opened chatOpened
+        let asked :=
+          mirror.applyBatch
+            { events := #[.permission 1 (some 1) Fake.editAsked Fake.adapterOptions] }
+        let answered := onAnswered asked 3 1 "allow-once"
+        saw
+            ((answered.map (·.2)) == some #[.answered 1] &&
+              (answered.map (·.1)) == some (asked.answered 1 "allow-once"))
             "" },
     { name :=
         "an end gives stopped with how it ended, the mirror ended with its pending requests closed; an ended mirror and another session's take no post"

@@ -144,13 +144,18 @@ def appended (orders : Array FileRequest) : String :=
       | .append _ more => bytes ++ more
       | _ => bytes
 
+/-- The golden `asked` line (`askedLine`) as the chat's REPL session 1
+audits it, under `repl=1` (repl-mode phase 6). -/
+def chatAskedLine : String :=
+  askedLine.replace "conversation=1" "repl=1"
+
 /-- The line of a decision of the default policy, `decision` its word. -/
 def decidedLine (decision : String) : String :=
-  s!"decided\tconversation=1\tticket=1\tpolicy=default\tdecision={decision}"
+  s!"decided\trepl=1\tticket=1\tpolicy=default\tdecision={decision}"
 
 /-- The `closed` line of ticket 1 when the agent exits 0 with it parked. -/
 def exitedClosedLine : String :=
-  "closed\tconversation=1\tticket=1\treason=session ended: the agent exited 0"
+  "closed\trepl=1\tticket=1\treason=session ended: the agent exited 0"
 
 /-- One case of AC4: how the request is answered, and the log it leaves. -/
 structure AuditCase where
@@ -174,34 +179,34 @@ def auditCases : List AuditCase :=
           return false
         exStepped session s!"{Acp.Conversation.queueAnswerName} allow-once"
       expected :=
-        [askedLine, decidedLine "ask",
-          "answered\tconversation=1\tticket=1\toption=allow-once\tby=user"] },
+        [chatAskedLine, decidedLine "ask",
+          "answered\trepl=1\tticket=1\toption=allow-once\tby=user"] },
     { name := "decided by a policy"
       extra := #[allowOncePolicy]
       answer := fun _ _ => return true
       expected :=
-        [askedLine, decidedLine "allow-once",
-          "answered\tconversation=1\tticket=1\toption=allow-once\tby=policy"] },
+        [chatAskedLine, decidedLine "allow-once",
+          "answered\trepl=1\tticket=1\toption=allow-once\tby=policy"] },
     { name := "withdrawn by a cancel"
       answer := fun session _ => exStepped session Acp.Conversation.cancelName
-      expected := [askedLine, decidedLine "ask", "withdrawn\tconversation=1\tticket=1"] },
+      expected := [chatAskedLine, decidedLine "ask", "withdrawn\trepl=1\tticket=1"] },
     { name := "closed by agent-stop"
       answer := fun session _ => exStepped session Acp.Conversation.stopName
       expected :=
-        [askedLine, decidedLine "ask",
-          "closed\tconversation=1\tticket=1\treason=session stopped"] },
+        [chatAskedLine, decidedLine "ask", "closed\trepl=1\tticket=1\treason=session stopped"] },
     { name := "closed once by the session's own end, the agent exiting with it parked"
       answer := fun _ fake => do
         fake.agentSends 1 [.exit 0]
         return true
-      expected := [askedLine, decidedLine "ask", exitedClosedLine] },
-    { name := "closed by closing the conversation buffer, through buffers-api's fake"
+      expected := [chatAskedLine, decidedLine "ask", exitedClosedLine] },
+    { name :=
+        "closed by closing the chat's REPL buffer, through buffers-api's fake, which stops its session"
       answer := fun session _ => do
         session.ask [.run BuffersApi.closeName]
         session.step
         return true
       expected :=
-        [askedLine, decidedLine "ask", "closed\tconversation=1\tticket=1\treason=buffer closed"] }]
+        [chatAskedLine, decidedLine "ask", "closed\trepl=1\tticket=1\treason=session stopped"] }]
 
 /-- The checks of AC4, one a case, each on a fresh stage. -/
 def auditChecks (context : HostContext) (packages : Array Package) : List Check :=
@@ -254,23 +259,27 @@ def closedOnceChecks (context : HostContext) (packages : Array Package) : List C
           unless ← prompted session do
             return false
           fake.agentSends 1 [.exit 0]
-          -- The session job takes its end's batch, posts it and ends: two
-          -- events in the host's queue, the post and then the job's end.
+          -- The session's jobs take its end's batch, post it and end: the
+          -- post first in the host's queue, the jobs' ends after it.
           discard <| stepFakes fakes
           let queued ← fakes.memory.size
-          -- The stop typed between them, as on a real host a key can come
-          -- between the job's post and its end, each pushed apart from the
-          -- job's thread: the forced order.
-          let some post ← fakes.memory.take? | return false
-          let some ending ← fakes.memory.take? | return false
+          -- The stop typed between the post and the rest, as on a real host
+          -- a key can come between a job's post and its end, each pushed
+          -- apart from the job's thread: the forced order.
+          let mut taken : Array _ := #[]
+          for _ in [0:queued] do
+            let some event ← fakes.memory.take? | return false
+            taken := taken.push event
+          let some post := taken[0]? | return false
           discard <| fakes.memory.push post
           sendEx session Acp.Conversation.stopName
-          discard <| fakes.memory.push ending
+          for event in taken.extract 1 taken.size do
+            discard <| fakes.memory.push event
           unless ← session.handled do
             return false
           settledAfter session
           let held ← logHeld fakes
-          saw (queued == 2 && held == logText [askedLine, decidedLine "ask", exitedClosedLine])
+          saw (queued ≥ 2 && held == logText [chatAskedLine, decidedLine "ask", exitedClosedLine])
               s!"queued {queued}; held {repr held}" },
     { name :=
         "D7: a batch that ends the session with a request pending writes exactly one closed record, and the conversation then shows the request (closed)"
@@ -286,7 +295,9 @@ def closedOnceChecks (context : HostContext) (packages : Array Package) : List C
           let held ← logHeld fakes
           let lines ← conversationLines session
           let closed := lines.filter (·.endsWith "(closed)")
-          saw (held == logText [askedLine, decidedLine "ask", exitedClosedLine] && closed.size == 1)
+          saw
+              (held == logText [chatAskedLine, decidedLine "ask", exitedClosedLine] &&
+                closed.size == 1)
               s!"held {repr held}; lines {lines}" },
     { name := "D7: agent-stop with a request pending shows the request (closed) in the conversation"
       run :=
@@ -307,11 +318,12 @@ def changeFiles (fakes : Stage.Fakes) (change : FileModel → FileModel) : IO Un
   fakes.services.files.state.modify fun state => { state with model := change state.model }
 
 /-- The `asked` line of the request `ticket` of turn `turn`, as the
-`permissionRequest` script parks it for a later prompt. -/
+`permissionRequest` script parks it for a later prompt, under `repl=1`. -/
 def askedLineOf (ticket turn : Nat) : String :=
   (Acp.Permissions.Record.asked "example" 1
-      { askedRequest with
-        ticket, turn := some turn }).line
+        { askedRequest with
+          ticket, turn := some turn }).line.replace
+    "conversation=1" "repl=1"
 
 /-- The texts `orders` append to the log, each as text, in order. -/
 def appends (orders : Array FileRequest) : Array String :=
@@ -350,18 +362,18 @@ def writerChecks (context : HostContext) (packages : Array Package) : List Check
           let orders ← logOrders fakes
           let held ← logHeld fakes
           let directory := (auditLog.parent).getD stateDirectory
-          let answeredLine := "answered\tconversation=1\tticket=1\toption=allow-once\tby=user"
+          let answeredLine := "answered\trepl=1\tticket=1\toption=allow-once\tby=user"
           saw
               (first == #[.makeDirectory directory] && inFlight == first &&
                 answered.contains s!"{pendingRow} (answered Yes)" &&
                 appendOnly orders &&
                 (orders.filter (· matches .makeDirectory ..)).size == 2 &&
                 appends orders ==
-                  #[logText [askedLine, decidedLine "ask"], logText [answeredLine]] &&
-                held == logText [askedLine, decidedLine "ask", answeredLine])
+                  #[logText [chatAskedLine, decidedLine "ask"], logText [answeredLine]] &&
+                held == logText [chatAskedLine, decidedLine "ask", answeredLine])
               s!"first {repr first}; in flight {repr inFlight}; answered {answered}; orders {repr orders}; held {repr held}" },
     { name :=
-        "a user's answer to a ticket the policy answered first, sent while the policy's send is queued, is audited refused after the policy's answered"
+        "a user's answer to a ticket the policy answered first, sent while the policy's send is queued, is audited refused after the policy's answered, and the refusal said"
       run :=
         withConversation context packages Fake.permissionRequest (state := some stateDirectory)
           (extra := #[allowOncePolicy]) fun session fake fakes => do
@@ -385,18 +397,17 @@ def writerChecks (context : HostContext) (packages : Array Package) : List Check
           settledAfter session
           let answers ← answersOf fake
           let held ← logHeld fakes
-          let text ← conversationText session 1
+          let text ← session.echo
           saw
               (queuedFirst &&
                 answers == #[(1, .answer 1 "allow-once"), (1, .answer 1 "allow-once")] &&
                 held ==
                   logText
-                    [askedLine, decidedLine "allow-once",
-                      "answered\tconversation=1\tticket=1\toption=allow-once\tby=policy",
-                      "refused\tconversation=1\tticket=1\toption=allow-once\tby=user\treason=refused: the ticket 1 is not parked"] &&
-                text.any
-                  (says · s!"{Acp.Conversation.answerName}: refused: the ticket 1 is not parked"))
-              s!"queued first {queuedFirst}; answers {repr answers}; held {repr held}; text {text}" },
+                    [chatAskedLine, decidedLine "allow-once",
+                      "answered\trepl=1\tticket=1\toption=allow-once\tby=policy",
+                      "refused\trepl=1\tticket=1\toption=allow-once\tby=user\treason=refused: the ticket 1 is not parked"] &&
+                says text s!"{Acp.Conversation.answerName}: refused: the ticket 1 is not parked")
+              s!"queued first {queuedFirst}; answers {repr answers}; held {repr held}; echo {text}" },
     { name :=
         "a refused append of the audit log loses no record: it is said once, with the records kept, a second refusal says nothing, and once the log can be written the next record's write appends them all in order"
       run :=
@@ -433,9 +444,9 @@ def writerChecks (context : HostContext) (packages : Array Package) : List Check
           let orders ← logOrders fakes
           let expected :=
             logText
-              [askedLine, decidedLine "ask",
-                "answered\tconversation=1\tticket=1\toption=allow-once\tby=user", askedLineOf 2 2,
-                "decided\tconversation=1\tticket=2\tpolicy=default\tdecision=ask"]
+              [chatAskedLine, decidedLine "ask",
+                "answered\trepl=1\tticket=1\toption=allow-once\tby=user", askedLineOf 2 2,
+                "decided\trepl=1\tticket=2\tpolicy=default\tdecision=ask"]
           saw
               (says first
                   s!"agent audit log: {auditLog} not written: what is at the path is not a file; 2 records kept, tried again with the next record" &&
@@ -675,22 +686,34 @@ def supportingChecks (context : HostContext) (packages : Array Package) : List C
 def rowStarting (lines : Array String) (start : String) : Option Nat :=
   lines.findIdx? (·.startsWith start)
 
-/-- Puts the cursor on the row of the conversation buffer that starts
-`start`, presses the next-link role `links` times and then the activate
-role, and steps until the answer's batch is applied: following the option
-span that many links along the row. -/
-def followOption (session : Session) (start : String) (links : Nat) : IO Bool := do
-  let some row := rowStarting (← conversationLines session) start | return false
-  unless ← exStepped session s!"{cursorToRow} {row}" do
-    return false
-  for _ in [0:links] do
-    pressRole session Role.nextLink
-  pressRole session Role.activate
-  settledAfter session
-  return true
+/-- The name of the check's command that runs `agent-answer` as a pending
+request's option span in the chat's REPL buffer calls it: its words a
+ticket, an option's id and a REPL session, handed on as `agent-answer
+<ticket> <option-id> <n>` (`Acp.Repl.Render`'s retarget). -/
+def spanAnswerName : String :=
+  "test-answer-span"
+
+/-- The option span checks' package: `test-answer-span`. -/
+def spanAnswerPackage : Package :=
+  { name := "test-answer-span"
+    setup := do
+      commandWith spanAnswerName fun call => do
+          let words :=
+            match call.arguments with
+            | .str text :: _ => (text.splitOn " ").filter fun (word : String) => !word.isEmpty
+            | _ => []
+          let [ticket, option, repl] := words | message s!"{spanAnswerName}: give three words"
+          let (some ticket, some repl) := (ticket.toNat?, repl.toNat?)
+            | message s!"{spanAnswerName}: give a ticket and a session"
+          discard <|
+              runCommand Acp.Conversation.answerName
+                { target := call.target, arguments := [.nat ticket, .str option, .nat repl] }
+      exCommand spanAnswerName spanAnswerName (takes := .text) }
 
 /-- The checks that a pending request's option spans answer it
-(agent-chat-interface phase 3's criterion 8 in the buffer). -/
+(agent-chat-interface phase 3's criterion 8, the span's call as the chat's
+REPL buffer makes it since repl-mode phase 6; which part of the drawn item
+each span covers is pinned by `AcpTest.replRenderChecks`). -/
 def optionSpanChecks (context : HostContext) (packages : Array Package) : List Check :=
   [{  name :=
         "following a pending request's option answers it with that option, the same answer agent-answer sends"
@@ -700,7 +723,8 @@ def optionSpanChecks (context : HostContext) (packages : Array Package) : List C
         let run (typed : Bool) : IO (Option (Array (Nat × Order) × Option String)) := do
           let result ← IO.mkRef none
           let ran ←
-            withConversation context packages Fake.permissionRequest fun session fake _ => do
+            withConversation context packages Fake.permissionRequest (extra := #[spanAnswerPackage])
+                fun session fake _ => do
                 unless ← started session do
                   return false
                 unless ← prompted session do
@@ -710,9 +734,11 @@ def optionSpanChecks (context : HostContext) (packages : Array Package) : List C
                     return false
                   settledAfter session
                 else
-                  -- The row's links: `Yes`, then `Yes, for this session`.
-                  unless ← followOption session "? permission 1" 2 do
+                  -- The call the span of `Yes, for this session` runs in the
+                  -- chat's REPL buffer, REPL session 1's (`Acp.Repl.Render`).
+                  unless ← exStepped session s!"{spanAnswerName} 1 allow-session 1" do
                     return false
+                  settledAfter session
                 let lines ← conversationLines session
                 let row := (rowStarting lines "? permission 1").bind (lines[·]?)
                 result.set (some (← answersOf fake, row))
@@ -729,33 +755,7 @@ def optionSpanChecks (context : HostContext) (packages : Array Package) : List C
               typed == followed &&
               ((followed.bind (·.2)).map (·.endsWith "(answered Yes, for this session)")) ==
                 some true)
-            s!"typed {repr typed}; followed {repr followed}" },
-    { name := "an option's span answers only its own request"
-      run :=
-        withConversation context packages Fake.canonical fun session fake _ => do
-          unless ← started session do
-            return false
-          unless ← prompted session do
-            return false
-          -- Ticket 1's `Allow`, its first link.
-          unless ← followOption session "? permission 1" 1 do
-            return false
-          let lines ← conversationLines session
-          let parts ← echoAfter session partsProbe
-          let some first := rowStarting lines "? permission 1" | return false
-          let start := bytesOf (lines.extract 0 first)
-          let stop := start + ((lines[first]?.map (·.utf8ByteSize)).getD 0)
-          let within := (linkRanges parts).filter fun (from_, _) => start ≤ from_ && from_ < stop
-          -- Ticket 2's `Reject`, its second link.
-          unless ← followOption session "? permission 2" 2 do
-            return false
-          let answers := (← ordersOf fake).filter (· matches .answer ..)
-          unless ← stopped session do
-            return false
-          saw
-              (within.isEmpty && (lines.any (·.startsWith "? permission 2")) &&
-                answers == #[.answer 1 Contract.allow, .answer 2 "reject"])
-              s!"lines {lines}; parts {parts}; within {within}; answers {repr answers}" }]
+            s!"typed {repr typed}; followed {repr followed}" }]
 
 /-- The checks of the queue, the policy and the audit log through the
 stepped host, over `packages`, the packages the root hands in

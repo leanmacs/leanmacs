@@ -1,25 +1,28 @@
-# A conversation with an agent, run stepped by the fixture harness
-# (`fixture-test`; docs/dev-practices/headless-mode.md, "A package's
-# fixtures"): its service is agents-api's fake over the conversation script
-# (`AgentsApiTest.FixtureSupport`), and its agent's child the process fake's,
-# paused for ever (`AcpTest.FixtureSupport`), so no real adapter is started.
-# It is stepped only: through the CLI it would start the user's real
+# An agent's chat, run stepped by the fixture harness (`fixture-test`;
+# docs/dev-practices/headless-mode.md, "A package's fixtures"): its service
+# is agents-api's fake over the fixtures' script
+# (`AgentsApiTest.FixtureSupport`), its Lean service `acp-repl` made over
+# the stepped completions, and its agent's child the process fake's, paused
+# for ever (`AcpTest.FixtureSupport`), so no real adapter is started. It is
+# stepped only: through the CLI it would start the user's real
 # `claude-agent-acp`. What it prints must be exactly `expected`.
 #
-# The file opened is a text file beside the working directory's marker, so
-# its buffer is in the workspace `/work/lean`, where the session starts, and
-# no other package of the set follows it (in the fixture set, `lsp` starts a
-# Lean server for a shown `.lean` file). The prompt's reply,
-# the tool call with its final diff, the usage, the title and the mode the
-# session reports are shown: the call's rows are in the buffer from the
-# first batch, under a fold of the core's that the scene does not print;
-# `/Edit` finds the tool call's row and `<Tab>`, the core's `fold-toggle`,
-# toggles the call's fold, which leaves the text as it was; a cancel with
-# no turn in flight says so; and a stop ends the session. The buffer ends
-# with the input region's marker, `-- prompt: `, after the transcript.
-# `agent-start` puts the cursor at the start of the input region, so the
-# view's selection is at the text's end, and the mode line's position on the
-# marker's row, until `/Edit` moves it.
+# The chat is a REPL buffer (repl-mode phase 6, criterion 1): config
+# imports the REPL, and `agent-start` asks it to open a buffer on acp's
+# backend for Claude Code, named `*agent: claude-code lean*`, in the
+# workspace `/work/lean` of the text file opened, with the cursor at its
+# input region. `Read notes.txt.`, typed in the region and sent with `RET`
+# (the chat's `agent-activate`, which hands a send to `repl-activate`), is
+# answered by the conversation script's turn: the reply `Done.` and the
+# edit's tool call stream into the transcript. The scenes draw the reply
+# as its source: the fixture harness registers no Markdown grammar, so they
+# are no evidence that it is rendered; that is pinned by the linked check
+# `repl-mode phase 5 AC2` (`AcpTest/Linked/Acp/Repl.lean`) and repl's
+# linked `renderedChecks`. config's `repl-status` says the REPL's status:
+# the title, the usage and the mode the session reports. A cancel with no
+# turn in flight, handed to `repl-interrupt`, says so and sends nothing,
+# and `agent-stop` ends the session through the backend's stop. `advance 50` passes the REPL session job's pause
+# after a batch (`Repl.batchPause`).
 
 reload
 settle
@@ -33,21 +36,22 @@ key : Semicolon shift
 commit agent-start
 key <Enter> Enter -
 settle
+advance 50
+settle
 scene
 
-key : Semicolon shift
-commit agent-prompt Read notes.txt.
+key i KeyI -
+commit Read notes.txt.
+key <Escape> Escape -
 key <Enter> Enter -
+settle
+advance 50
 settle
 advance 50
 settle
 scene
 
-key / Slash -
-commit Edit
-key <Enter> Enter -
-key <Tab> Tab -
-settle
+run repl-status
 scene
 
 key : Semicolon shift

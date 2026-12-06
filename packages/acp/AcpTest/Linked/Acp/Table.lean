@@ -177,7 +177,7 @@ def stallChecks (context : HostContext) (packages : Array Package) : List Check 
           let orders ← ordersOf fake
           let idle := "1|sess-0001|claude-code 1|claude-code|/work/example|idle|nothing|-"
           saw
-              (lines.contains s!"-- {Acp.Conversation.promptName}: refused: {Fake.promptRefusal}" &&
+              (lines.contains s!"-- refused: {Fake.promptRefusal}" &&
                 orders == #[.prompt "refuse"] &&
                 refused == idle &&
                 says store "armed []" &&
@@ -429,7 +429,7 @@ def resumeChecks (context : HostContext) (packages : Array Package) : List Check
             saw (lines[1]? == some "title: Example title" && lines[2]? == some "item: Example task")
                 s!"lines {lines}" },
     { name :=
-        "AC5: a session from before a restart is resumed by session/load when it is first visited, with its history shown, over agents-api's fake; a second visit loads nothing, and the resumed session is live"
+        "AC5: a session from before a restart is resumed by session/load when it is first visited, through one open request of the REPL with the session's id and its record's tag, with its history shown, over agents-api's fake; a second visit loads nothing, and the resumed session is live"
       run := do
         let model ← IO.mkRef files
         unless ← beforeRestart context packages model false do
@@ -448,6 +448,8 @@ def resumeChecks (context : HostContext) (packages : Array Package) : List Check
             let table ← tableText session
             let requests ← requestsBeyondNext fake
             let started ← startedCommands fakes
+            session.ask [.run openFakeProbe]
+            let asked ← session.echo
             unless ← exStepped session s!"{Acp.Conversation.visitName} 1" do
               return false
             settledAfter session
@@ -467,12 +469,14 @@ def resumeChecks (context : HostContext) (packages : Array Package) : List Check
                   | #[.load _ "/work/example" #[] "sess-0001"] => true
                   | _ => false) &&
                   started == #[Acp.claudeCode.command "/work/example"] &&
+                  says asked
+                    "requests [claude-code /work/example (some sess-0001) (some (1 claude-code)) (some (*agent: claude-code example@example*)) none true agent-visit]" &&
                   again == requests &&
                   orders == #[.prompt "Again."] &&
                   turned.contains "-- turn 1: end_turn" &&
                   (← replays fake) &&
                   (← onThread fake))
-                s!"before {before}; lines {lines}; store {store}; table {table}; requests {repr requests}; started {started.size}; again {repr again}; orders {repr orders}; turned {turned}" },
+                s!"before {before}; lines {lines}; store {store}; table {table}; requests {repr requests}; started {started.size}; open fake {asked}; again {repr again}; orders {repr orders}; turned {turned}" },
     { name :=
         "repl-mode phase 5 AC7: a session resumed then prompted shows the new turn's reply once, after its prompt, and the replayed reply unchanged"
       run := do
@@ -522,35 +526,7 @@ def resumeChecks (context : HostContext) (packages : Array Package) : List Check
             saw (working == line "Run the tests" && before == working && stalled == line "unknown")
                 s!"working {working}; before {before}; stalled {stalled}" },
     { name :=
-        "a session resumed into a new buffer ends with an editable input region: empty, after the marker, at the text's end, the cursor at its start"
-      run := do
-        let model ← IO.mkRef files
-        unless ← beforeRestart context packages model false do
-          return false
-        withStateHost context packages Fake.resumable model fun session _ _ => do
-            restored session
-            unless ← exStepped session s!"{Acp.Conversation.visitName} 1" do
-              return false
-            settledAfter session
-            session.ask [.run inputProbe]
-            let probed ← session.echo
-            let area ← inputLines session
-            let lines ← conversationLines session
-            unless ← typedInput session "hi" do
-              return false
-            let typed ← inputOf session
-            let after ← conversationLines session
-            let start := numberAfter probed "from "
-            saw
-                (start.isSome && start == numberAfter probed "length " && regionHolds probed "" &&
-                  says probed "head 0," &&
-                  area == #["-- prompt: "] &&
-                  lines.extract 5 13 == resumedLines &&
-                  regionHolds typed "hi" &&
-                  after == lines)
-                s!"probe {probed}; area {area}; lines {lines}; typed {typed}; after {after}" },
-    { name :=
-        "a load the agent refuses is noted and recorded as the session's end, and the next visit tries it again in the same buffer"
+        "a load the agent refuses is noted and recorded as the session's end, and the next visit tries it again, in a new REPL buffer"
       run := do
         let model ← IO.mkRef files
         unless ← beforeRestart context packages model false do
@@ -642,7 +618,7 @@ def listBufferChecks (context : HostContext) (packages : Array Package) : List C
                   "1|sess-0001|claude-code 1|claude-code|/work/example|idle|nothing|session stopped")
               s!"asked {asked}; after {after}" },
     { name :=
-        "agent-visit on the row of a session a view lists with an extra cell visits that agent after its conversation was rewritten incrementally"
+        "agent-visit on the row of a session a view lists with an extra cell visits that agent after its conversation grew"
       run :=
         withConversation context packages Fake.table (extra := #[extraCellListed])
           fun session fake _ => do
@@ -655,7 +631,6 @@ def listBufferChecks (context : HostContext) (packages : Array Package) : List C
           settledAfter session
           fake.agentSends 1 [.event (.chunk (some "msg-w") " More.")]
           settledAfter session
-          let rewrote ← echoAfter session s!"{shownProbe} 1"
           unless ← exStepped session Acp.Conversation.listName do
             return false
           let rows ← listLines session
@@ -667,12 +642,11 @@ def listBufferChecks (context : HostContext) (packages : Array Package) : List C
             return false
           let visited ← echoAfter session shownProbe
           saw
-              (says rewrote "shown: conversation 1, wrote [2], header false" &&
-                rows.extract 3 7 ==
+              (rows.extract 3 7 ==
                   #["Working", listRow 1 "claude-code 1" "now" "1 in flight (Run the tests) more",
                     "Idle", listRow 2 "claude-code 2" "-" " more"] &&
                 says visited "shown: conversation 2")
-              s!"rewrote {rewrote}; rows {rows}; visited {visited}" }]
+              s!"rows {rows}; visited {visited}" }]
 
 /-- The checks of the list's groups as folds and of its clock
 (agent-launcher-and-list phase 3). -/

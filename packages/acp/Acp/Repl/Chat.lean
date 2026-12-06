@@ -130,6 +130,13 @@ def onPrompted (mirror : Conversation) (session : Nat) (text : String)
   | .error words =>
     return ({ prompted with awaiting := false }.noted words, #[.prompted, .sent none])
 
+/-- `acp-repl-sent` of an answer the agent took: the request `ticket`
+answered `option`, and the agent table's change. -/
+def onAnswered (mirror : Conversation) (session ticket : Nat) (option : String) :
+    Option (Conversation × Array Change) := do
+  let mirror ← live? mirror session
+  return (mirror.answered ticket option, #[.answered ticket])
+
 /-- `acp-repl-ended`: the session ended, as `how` says, its pending requests
 closed, and the agent table's change. -/
 def onEnded (mirror : Conversation) (session : Nat) (how : String) :

@@ -44,7 +44,8 @@ that builds the library.
   requests, the policy's application and the audit log (`Acp.Permissions`
   and the modules under it), the agent table, its agents lists, the stall
   watchdog and resume (`Acp.Table` and the modules under it), acp as a
-  REPL backend (`Acp.Repl` and the modules under it), its list of
+  REPL backend (`Acp.Repl` and the modules under it), the chat's mirrors
+  on the editor thread (`Acp.Chat`), its list of
   packages and its entry module. It requires `repl-api` for the point
   `ReplApi.Backend` it registers a backend at, `buffers-api` for the hook
   `BuffersApi.Closing`, at which a closed conversation buffer stops its
@@ -223,7 +224,7 @@ of the package but its tests and the binding. -/
   globs :=
   #[.one `Acp.Codec, .one `Acp.Service, .one `Acp.ClaudeCode, .andSubmodules `Acp.Conversation,
     .andSubmodules `Acp.Generated, .one `Acp.Launcher, .andSubmodules `Acp.Permissions,
-    .andSubmodules `Acp.Table, .andSubmodules `Acp.Repl, .one `Acp.Packages,
+    .andSubmodules `Acp.Table, .andSubmodules `Acp.Repl, .one `Acp.Chat, .one `Acp.Packages,
     .one `Acp.EditorPackage]
   plugins := lintPlugin
 

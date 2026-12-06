@@ -12,6 +12,7 @@ key arrived: <Enter> Enter -
 job 4 repl-session: started
 job 4 repl-session: ok
 job 5 acp-repl-session: started
+job 5 acp-repl-session: ok
 job 4 repl-session: ok
 job 4 repl-session: ok
 scene 0x0, focused 4, echo "", echo padding 8, preedit -, theme "default"
@@ -26,7 +27,10 @@ key arrived: : Semicolon shift
 key arrived: <Enter> Enter -
 job 6 repl-order: started
 job 6 repl-order: ok
+job 7 agent-stall: started
+job 6 repl-order: ok
 job 4 repl-session: ok
+job 5 acp-repl-session: ok
 job 4 repl-session: ok
 scene 0x0, focused 4, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 0x0: "", scroll 0, selections 0..0, padding 8 8

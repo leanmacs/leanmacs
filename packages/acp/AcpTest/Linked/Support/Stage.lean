@@ -24,6 +24,7 @@ import Editor.Test.Markdown
 import Editor.Test.Minibuffer
 import Editor.Test.Workspace
 import FilesApiTest.Fake
+import ReplApiTest.OpenFake
 import TransientApiTest.Fake
 
 /-!
@@ -46,9 +47,16 @@ root hands in, `acp`'s, with its crate's service dropped (a stepped
 stage's package services are its fakes), then the core's links and folds
 modes and their commands (`Links.setup`, `Folds.setup`, as the default set's
 `link-commands` and `fold-commands` register them), so `TAB`, `RET` and
-`M-n` in a conversation are what the default set binds, then a check's own
-extra packages, then the check's own package (`probePackage`). It imports no
-implementation package. The file fake's model (`files`) holds the
+`M-n` in a conversation are what the default set binds, then `repl-api`'s
+open fake (`ReplApiTest.OpenFake`), which takes the open requests
+`agent-start` and resume make and the REPL's commands acp's aliases run, in
+place of the REPL (repl-mode phase 6), then a check's own extra packages,
+then the check's own package (`probePackage`). It imports no implementation
+package.
+
+A conversation's transcript (`conversationLines`) is its mirror's in acp's
+store, rendered by the chosen view (`test-probe-mirror`): the open fake
+draws nothing in the REPL buffer. The file fake's model (`files`) holds the
 workspace's marker, `notes.txt`, the file the scripted edit touches,
 `src/v.rs`, which the reference checks' message and output name, and the
 marker of a worktree at `/work/example-wt`, which the launcher's checks
@@ -147,8 +155,21 @@ shows it: each row, ` | ` between two. -/
 def conversationProbe : String :=
   "test-probe-conversation"
 
-/-- The name of the check's command that says, in the echo area, the
-agent's settings the conversation its words name keeps, in order
+/-- The name of the check's command that says, in the echo area, the text
+of the mirror conversation of the focused buffer, or of the newest
+conversation when the focused buffer is none's, as the chosen view renders
+it: each row, ` | ` between two. -/
+def mirrorProbe : String :=
+  "test-probe-mirror"
+
+/-- The name of the check's command that says, in the echo area, what the
+open fake took: each request's backend, context's root, resume, tag,
+name, first input, visit and opener, and each order, by buffer. -/
+def openFakeProbe : String :=
+  "test-probe-open-fake"
+
+/-- The name of the check's command that says, in the echo area, the agent's
+settings the conversation its words name keeps, in order
 (`settingsLine`). -/
 def settingsProbe : String :=
   "test-probe-settings"
@@ -208,7 +229,9 @@ def cursorToAgent : String :=
 /-- The name of the check's command that says, in the echo area, what acp's
 extents record says the conversation its words name shows, or the focused
 buffer's with none: `shown: conversation <n>, wrote [<i>, …], header
-<bool>, items <k>`, or `shown: none`. -/
+<bool>, items <k>`; for a chat's mirror (repl-mode phase 6) whose REPL
+buffer is the focused one, `shown: conversation <n>, its REPL buffer`;
+otherwise `shown: none`. -/
 def shownProbe : String :=
   "test-probe-shown"
 
@@ -585,6 +608,28 @@ def probePackage : Package :=
                   conversation).1
           message s!"conversation: {" | ".intercalate text.toList}"
       exCommand conversationProbe conversationProbe (takes := .text)
+      commandWith mirrorProbe fun call => do
+          let shown ← Acp.Conversation.ofBuffer? call.target.window.buffer
+          let newest := (← Acp.Conversation.conversations).back?
+          let some conversation := shown.orElse fun _ => newest | message "mirror: none"
+          let text :=
+            AcpTest.textRows
+              (Acp.Conversation.render (← Acp.Conversation.chosenView) (← keptOf conversation)
+                  conversation).1
+          message s!"mirror: {" | ".intercalate text.toList}"
+      commandWith openFakeProbe fun _ => do
+          let requests :=
+            (← ReplApiTest.OpenFake.requests).toList.map fun request =>
+              let root :=
+                match request.context with
+                | .workspace root | .directory root => root
+                | .editor => "editor"
+              s!"{request.backend} {root} {request.resume} {request.tag} {request.name} {request.input} {request.visit} {request.opener}"
+          let orders :=
+            (← ReplApiTest.OpenFake.orders).toList.map fun (buffer, order) =>
+              s!"{buffer}:{repr order}"
+          message
+              s!"open-fake: requests [{"; ".intercalate requests}] orders [{"; ".intercalate orders}]"
       commandWith settingsProbe fun call => do
           let some [number] := (wordsOf call).mapM String.toNat? | message "settings: none"
           let some conversation ← Acp.Conversation.conversation? number | message "settings: none"
@@ -647,7 +692,19 @@ def probePackage : Package :=
             | _ =>
               pure ((← Acp.Conversation.ofBuffer? call.target.window.buffer).map (·.number))
           let some number := number? | message "shown: none"
-          let some shown ← Acp.Conversation.shown? number | message "shown: none"
+          let some shown ← Acp.Conversation.shown? number |
+            -- A chat's conversation is a mirror: its buffer is the REPL's,
+            -- and nothing of the old renderer is kept for it.
+            match ← Acp.Conversation.conversation? number with
+            | some conversation =>
+              if
+                  conversation.repl.isSome &&
+                    conversation.buffer == some call.target.window.buffer.index then
+                message s!"shown: conversation {number}, its REPL buffer"
+              else
+                message "shown: none"
+            | none =>
+              message "shown: none"
           message
               s!"shown: conversation {number}, wrote {shown.wrote.toList}, header {shown.wroteHeader}, items {shown.items.size}"
       exCommand shownProbe shownProbe (takes := .text)
@@ -873,7 +930,7 @@ def stagePackages (packages : Array Package) (extra : Array Package := #[])
     (attach : Package := attachPackage (Workspace.Found.ofMarker root)) : Array Package :=
   #[exLinePackage, Minibuffer.package, FilesApiTest.fake, BuffersApiTest.fake, attach] ++
     packages.map (fun package => { package with services := #[] }) ++
-    #[linksPackage, foldsPackage] ++
+    #[linksPackage, foldsPackage, ReplApiTest.OpenFake.package] ++
     extra ++
     #[probePackage]
 
@@ -1000,11 +1057,19 @@ def splitAtMarker (lines : Array String) : Array String × Array String :=
   | some row => (lines.extract 0 row, lines.extract row lines.size)
   | none => (lines, #[])
 
-/-- The transcript the scene shows in a view of the conversation buffer, a
-line a row: the first view whose text starts as a conversation's header
-does, its rows before the input region's marker. -/
+/-- The transcript of the focused buffer's conversation, a line a row: its
+mirror in acp's store, as the chosen view renders it (`test-probe-mirror`,
+the module docs), or the newest conversation's when the focused buffer is
+none's. -/
 def conversationLines (session : Session) : IO (Array String) := do
-  return (splitAtMarker (← bufferLines session s!"{Acp.defaultAgent} in ")).1
+  session.ask [.run mirrorProbe]
+  let said ← session.echo
+  let some (text, _) := unquote? (said.toList.drop 1) | return #[]
+  match text.dropPrefix? "mirror: " with
+  | some rows =>
+    return (rows.toString.splitOn " | ").toArray
+  | none =>
+    return #[]
 
 /-- The input area the scene shows in a view of the conversation buffer, a
 line a row: the marker's row, the region's first, then the region's

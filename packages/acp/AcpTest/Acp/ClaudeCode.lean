@@ -188,10 +188,11 @@ def claudeCodeChecks : List Check :=
                     minorMode := some "agent-chat", completionTriggers := #[]
                     urlCommand := some Acp.Conversation.References.openUrlName }] &&
               registry.modes.any (·.mode.name == Acp.Repl.chatModeName) &&
-              [Acp.Repl.openName, Acp.Repl.stopName, Acp.Repl.sentName].all
+              [Acp.Repl.openName, Acp.Repl.stopName, Acp.Repl.sentName, Acp.Repl.openedName,
+                    Acp.Repl.promptedName, Acp.Repl.endedName].all
                 (fun name => (registry.find? name).isSome) &&
-              [Acp.Repl.pumpJob, Acp.Repl.answerJob].all fun name =>
-                registry.jobs.any (·.registration.name == name))
+              [Acp.Repl.pumpJob, Acp.Repl.answerJob, Acp.Repl.haltJob, Acp.Repl.showOutputJob].all
+                fun name => registry.jobs.any (·.registration.name == name))
             s!"refused {refused}; backends {repr registrations}" },
     { name :=
         "the REPL pump's arguments read back whole: the session, the root, the resume and an agent with its arguments, environment and MCP servers, or none"

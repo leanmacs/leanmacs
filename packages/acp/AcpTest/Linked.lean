@@ -1,5 +1,6 @@
 import Acp.Packages
 import AcpTest.Check
+import AcpTest.Linked.Acp.Chat
 import AcpTest.Linked.Acp.Conversation
 import AcpTest.Linked.Acp.Launcher
 import AcpTest.Linked.Acp.Permissions
@@ -116,8 +117,9 @@ abbrev AcpTest.Linked.Context :=
   Editor.Test.Linked.HostContext × Editor.Test.Linked.Services
 
 /-- Every check of the linked test: its check set, the conversation's, the
-permissions', the table's, the launcher's and the REPL backend's checks over `Acp.packages` and the load's checks in a plain
-group each, the contract's one check in the group
+permissions', the table's, the launcher's and the REPL backend's checks,
+the chat's keys, openers and the old buffer left unreached (repl-mode
+phase 6), over `Acp.packages`, and the load's checks in a plain group each, the contract's one check in the group
 of `AcpTest/Linked/Acp/Real/Contract.lean`, and AC4 in the group of
 `AcpTest/Linked/Acp/Real/Session.lean`, over the package services the edge
 builds from acp's packages, and the installed config's build in the group
@@ -129,6 +131,9 @@ def AcpTest.Linked.checks : List (Editor.CheckGroup AcpTest.Linked.Context AcpTe
     .plain fun (context, _) => AcpTest.Linked.tableChecks context Acp.packages,
     .plain fun (context, _) => AcpTest.Linked.launcherChecks context Acp.packages,
     .plain fun (context, _) => AcpTest.Linked.replChecks context Acp.packages,
+    .plain fun (context, _) => AcpTest.Linked.chatKeyChecks context Acp.packages,
+    .plain fun (context, _) => AcpTest.Linked.openerChecks context Acp.packages,
+    .plain fun (context, _) => AcpTest.Linked.oldBufferUnreachedChecks context Acp.packages,
     .plain fun _ => AcpTest.Linked.acpLoadChecks,
     .wired "AcpTest.Linked.Acp.Real.Contract" wiringSet.AcpTest.Linked.Acp.Real.Contract
       fun (_, services) => AcpTest.Linked.contractChecks services,

@@ -258,7 +258,7 @@ def launcherChecks (context : HostContext) (packages : Array Package) : List Che
                   "transient: agent-new [a Agent=claude-code, w Where=example@main, n Name=derived from the title]")
               s!"starts {starts}; offered {offered}; opening {opening}" },
     { name :=
-        "AC2: RET starts a session in the chosen workspace through AgentsApi.start, with no prompt sent, the cursor at the start of the new conversation's input region and the menu closed"
+        "AC2: RET starts a session in the chosen workspace through AgentsApi.start, with no prompt sent, the REPL asked to open and show its buffer, the cursor at the start of the new conversation's input region and the menu closed"
       run :=
         withLauncher context packages fun session fake _ => do
           inBothCheckouts session
@@ -272,19 +272,23 @@ def launcherChecks (context : HostContext) (packages : Array Package) : List Che
           let menu ← transientOf session
           let openedAt ← openedIn fake
           let orders ← ordersOf fake
+          session.ask [.run openFakeProbe]
+          let asked ← session.echo
           unless ← stopped session do
             return false
           saw
               (says starts
                   "starts: [/work/example-wt claude-code prompt none name none visit true]" &&
+                says asked
+                  "requests [claude-code /work/example-wt none (some (1 claude-code)) (some (*agent: claude-code example@feature*)) none true agent-start]" &&
                 says place "place: *agent: claude-code example@feature*" &&
                 says input "head 0," &&
                 says menu "transient: none" &&
                 openedAt == #[worktreeRoot] &&
                 orders.isEmpty)
-              s!"starts {starts}; place {place}; input {input}; menu {menu}; opened {openedAt}; orders {repr orders}" },
+              s!"starts {starts}; place {place}; input {input}; menu {menu}; opened {openedAt}; orders {repr orders}; open fake {asked}" },
     { name :=
-        "AC3: s starts a session in the chosen workspace with no prompt, leaving the focused buffer and its cursor where they were"
+        "AC3: s starts a session in the chosen workspace with no prompt, the REPL asked to open its buffer unshown, leaving the focused buffer and its cursor where they were"
       run :=
         withLauncher context packages fun session fake _ => do
           inBothCheckouts session
@@ -298,14 +302,18 @@ def launcherChecks (context : HostContext) (packages : Array Package) : List Che
           let table ← tableText session
           let openedAt ← openedIn fake
           let orders ← ordersOf fake
+          session.ask [.run openFakeProbe]
+          let asked ← session.echo
           saw
               (before == after && says before s!"place: {opened} 0" &&
                 says starts
                   "starts: [/work/example-wt claude-code prompt none name none visit false]" &&
+                says asked
+                  "requests [claude-code /work/example-wt none (some (1 claude-code)) (some (*agent: claude-code example@feature*)) none false agent-start]" &&
                 says table "1|" &&
                 openedAt == #[worktreeRoot] &&
                 orders.isEmpty)
-              s!"before {before}; after {after}; starts {starts}; table {table}; opened {openedAt}; orders {repr orders}" },
+              s!"before {before}; after {after}; starts {starts}; table {table}; opened {openedAt}; orders {repr orders}; open fake {asked}" },
     { name :=
         "AC4: a name given in the launcher is the session's name in the conversation's header and in agent-list, also after the agent sets a title"
       run :=
