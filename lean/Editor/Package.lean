@@ -43,6 +43,11 @@ is handed, and a test reads what a package registers with no host
   every real adapter (`docs/design/packages.md`, "Behind a port, so it
   stays replaceable"). A test hands the runner a fake in their place
   (`Job.FakePackageService`), and reads nothing here.
+- **What services it brings written in Lean** (`leanServices`): makers of
+  a service whose state is Lean's, such as a REPL backend's sessions, which
+  every host makes once over its own runner's completions, the shipped
+  host's (`Headless.packageServicesOver`) and a stepped stage's fake pump
+  alike, so a stepped check runs the package's real service.
 
 - **What grammars it ships** (`grammars`): declarations of the grammars
   its Lake package ships under its `grammars/` directory, with paths
@@ -76,6 +81,11 @@ structure Package where
   (`PackageService.ask`): wired into the job runner at the program's edge,
   never through `setup`. None by default. -/
   services : Array PackageService := #[]
+  /-- The services the package brings written in Lean
+  (`PackageService.Maker`), each made once by every host over its runner's
+  completions (`Headless.packageServicesOver`, a stepped stage's fake pump)
+  and handed to the runner beside `services`. None by default. -/
+  leanServices : Array PackageService.Maker := #[]
   /-- The grammars the package ships (`Language.Grammar`,
   `Editor/Language/Grammar.lean`), each declared with its library paths and
   its query directory relative to its Lake package's `grammars/` directory:

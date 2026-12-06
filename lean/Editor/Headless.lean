@@ -4661,15 +4661,27 @@ def reportedEnvironments (state : IO.Ref Process.Environments) (source : UInt64)
     (queue : Queue := Queue.library) : Job.Environments :=
   Job.sharedEnvironments state fun text => discard <| queue.post { source, code := 0, text }
 
-/-- The package services the packages `packages` bring (`Package.services`),
-by name: the edge where a package's real adapters meet the runner.
-`shipped` gives its runner these, and a package's linked test gives the
-runner of its checks over its crate the same (echo's,
+/-- The package services the packages `packages` bring over Rust
+(`Package.services`), by name, and only those: the edge where a package's
+real adapters meet the runner. A package's linked test gives the runner of
+its checks over its crate these (echo's,
 `EchoTest/Linked/Echo/Real/Job.lean`), so a package that stops bringing its
-service, or an edge that stops handing the packages' services on, fails
-there. -/
+service fails there. It is pure, so it makes none of the services the
+packages bring in Lean (`Package.leanServices`), which need a completer:
+`packageServicesOver` gives both. -/
 def packageServices (packages : Array Package) : Job.PackageServices :=
   Job.PackageServices.of (packages.flatMap (·.services))
+
+/-- The package services the packages `packages` bring, by name: their Rust
+services (`packageServices`), then each of their Lean services
+(`Package.leanServices`) made once over `complete`, the runner's completion
+of a wait. `shipped` gives its runner these, so an edge that stops handing
+the packages' services on fails its checks
+(`ConfigTest.jobChecks`). -/
+def packageServicesOver (packages : Array Package) (complete : UInt64 → BaseIO Unit) :
+    BaseIO Job.PackageServices := do
+  let made ← (packages.flatMap (·.leanServices)).mapM fun maker => maker.make complete
+  return Job.PackageServices.of (packages.flatMap (·.services) ++ made.map (·.service))
 
 /-- The mark of `shipped`: it runs a real background service (`Editor/RealHost.lean`). -/
 def shipped.realHost : RealHost :=
@@ -4685,7 +4697,8 @@ the environments they share for the mode `host` (`reportedEnvironments`),
 the system's URL opener `urlOpener`, which the window mode hands the
 desktop's (`UrlOpener.Real.system`) and every other caller leaves
 `UrlOpener.absent`, so the headless mode launches nothing, and the services
-the packages bring (`packageServices`). Config is elaborated on `base`, which every caller names (`shippedOver`).
+the packages bring, their Lean ones made over the runner's completions
+(`packageServicesOver`). Config is elaborated on `base`, which every caller names (`shippedOver`).
 
 Making them warms the pool, so the first burst of jobs finds every thread
 made, and starts the completion pump on a dedicated task, which quitting the
@@ -4720,6 +4733,7 @@ def shipped (scheme : InputScheme) (packages : Array Package) (base : Array Lean
   -- The module data of the config files under `Config/` goes in a
   -- temporary directory, made when the first is written.
   let files ← Config.Elaborate.ModuleFiles.temporary
+  let brought ← packageServicesOver packages (completions.finish · .completed)
   let collaborators :=
     shippedOver scheme packages base sysroot oleans configDir emit
       { completions, timers
@@ -4731,7 +4745,7 @@ def shipped (scheme : InputScheme) (packages : Array Package) (base : Array Lean
         grammars := Job.realGrammars completions refusedGrammars
         environments := reportedEnvironments environments 4 Queue.library, fuzzy := Fuzzy.real
         urlOpener, snapshots := Job.realSnapshots published.reader
-        packages := packageServices packages } published held files stateDirectory
+        packages := brought } published held files stateDirectory
   return { collaborators with clock }
 
 /-- What generates the lakefile and the toolchain file of the config

@@ -93,6 +93,7 @@ doubles = { select = [
   "mod:Editor.Headless.Queue.Contract!",
   "mod:Editor.InputScheme.Contract!",
   "mod:Editor.Job.Contract!",
+  "mod:Editor.Job.Contract.Stepped!",
   "mod:Editor.Job.FlushContract!",
   "mod:Editor.Job.HandleContract!",
   "mod:Editor.Job.ProtocolContract!",

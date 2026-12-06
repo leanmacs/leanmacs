@@ -1149,6 +1149,39 @@ def jobChecks (context : Context) : List Check :=
   [handlerReceivesJobResultCheck context, reloadCancelsOldConfigCheck context,
     rejectedReloadCancelsNothingCheck context, jobThrowsReportedFailedCheck context,
     { name :=
+        "packageServicesOver holds each package's Rust and Lean services by name, the Lean one made over the completer handed in, and packageServices holds the Rust ones only"
+      run := do
+        let service (name : String) (start : UInt64 → BaseIO Unit) : PackageService :=
+          { name
+            start := fun id _ => do
+              start id
+              return true
+            take := fun _ _ => return .error (.refused "none")
+            cancel := fun _ => pure ()
+            flush := start }
+        let completed ← IO.mkRef (#[] : Array UInt64)
+        let maker : PackageService.Maker :=
+          { name := "lean-one"
+            make := fun complete =>
+              return { service := service "lean-one" complete, quiescent := pure true } }
+        let packages : Array Package :=
+          #[{ name := "rusty", setup := pure (),
+              services := #[service "rust-one" fun _ => pure ()] },
+            { name := "leany", setup := pure (), leanServices := #[maker] }]
+        let over ← Headless.packageServicesOver packages fun id => completed.modify (·.push id)
+        let pure' := Headless.packageServices packages
+        let started ←
+          match over.find? "lean-one" with
+          | some made =>
+            made.start 7 { service := "lean-one", operation := "x" }
+          | none =>
+            pure false
+        saw
+            (started && (over.find? "rust-one").isSome && (← completed.get) == #[7] &&
+              (pure'.find? "rust-one").isSome &&
+              (pure'.find? "lean-one").isNone)
+            s!"started {started}, completed {← completed.get}" },
+    { name :=
         "an indexed's wait at idle with a write of the index in its sleep and no other job running moves the clock past the write's delay once and waits again"
       run := do
         let clock ← writeAsleep

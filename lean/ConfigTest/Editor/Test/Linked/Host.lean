@@ -16,7 +16,8 @@ its job runs only on the session's step, every piece, completion and
 request on the check's thread; a step leaves a job asleep on the clock
 held and the rest quiescent; the loop's end steps a cancelled job that was
 never stepped to its end; a check that leaves a completion unstepped fails
-at the bracket; a stepped stage refuses the library's services and a real
+at the bracket; a package's Lean service is made over the stepped
+completions and its waits complete only on a step; a stepped stage refuses the library's services and a real
 host refuses it, and refuses a stage stepped already; a stall is said at
 once; the loop's end throws, naming the job, when a cancelled job has not
 ended and nothing of the fakes can run; and a session's ask throws a stall
@@ -141,6 +142,31 @@ def CounterFake.packageFake (counter : CounterFake) : Job.PackageFake where
         quiescent := do
           return (← counter.held.get).isEmpty && (← counter.released.get).isEmpty }
 
+/-- The counter as a service a package brings written in Lean
+(`PackageService.Maker`): made by the stage over its completer, which it
+completes its waits through once the check lets them go. -/
+def CounterFake.maker (counter : CounterFake) : PackageService.Maker where
+  name := "counter"
+  make complete := do
+    counter.complete.set complete
+    return {
+        service :=
+          { name := "counter"
+            start := fun id _ => do
+              counter.threads.modify (·.push (← IO.getTID))
+              counter.held.modify (·.push id)
+              return true
+            take := fun id _ => do
+              counter.threads.modify (·.push (← IO.getTID))
+              counter.released.modify (·.filter (· != id))
+              return .ok (.mk ({ count := 1 } : Counted))
+            cancel := fun id => do
+              counter.held.modify (·.filter (· != id))
+              counter.released.modify (·.filter (· != id))
+            flush := complete }
+        quiescent := do
+          return (← counter.held.get).isEmpty && (← counter.released.get).isEmpty }
+
 /-- The job `count`, which asks the service `counter` and finishes with its
 count, and the command `count-it`, which starts it. -/
 def countingCompiled : Compiled :=
@@ -182,6 +208,50 @@ def packageFakeChecks (context : Context) : List Check :=
                 (heldAtRest == 1 && busy && unquiet.any (·.startsWith "the package fake counter") &&
                   !before.contains "job 1 count: ok" &&
                   dueBeforeStep &&
+                  after.contains "job 1 count: ok" &&
+                  threads.size == 2 &&
+                  threads.all (· == thread) &&
+                  finished.all (· == thread) &&
+                  (← fakes.services.quiescent))
+                s!"held {heldAtRest} at rest, busy {busy}, unquiet {unquiet}, due before the step {dueBeforeStep}; output {before} then {after}; the counter on {threads}, completions on {finished}, the check on {thread}" }]
+
+/-- The checks of a service a package brings written in Lean
+(`Package.leanServices`) on a stepped stage (`Stage.stepped`). -/
+def leanServiceChecks (context : Context) : List Check :=
+  [{  name :=
+        "a stage stepped over a package that brings a Lean service makes it over the stepped completions: a job's request it parks completes only on the session's step once released, all on the check's thread, and the stage is not quiescent while the service holds the wait"
+      run := do
+        let counter ← CounterFake.new
+        let stage ←
+          (←
+                Stage.new context context.elaborator (memorySource [])
+                    { countingCompiled with
+                      packages :=
+                        #[{ name := "counting", setup := pure (),
+                            leanServices := #[counter.maker] }] }).stepped
+        let some fakes := stage.fakes | saw false "the stepped stage has no fakes"
+        let thread ← IO.getTID
+        onStage stage fun drive stage => do
+            let session := Session.ofStage drive "/" stage
+            session.ask [.run "count-it"]
+            session.step
+            let heldAtRest := (← counter.held.get).size
+            let busy := !(← fakes.services.quiescent)
+            let unquiet ← fakes.unquiet
+            let before ← session.output.get
+            counter.release
+            let dueBeforeStep := !(← fakes.services.pump.quiescent)
+            let owed := !(← fakes.services.quiescent)
+            session.step
+            let after ← session.output.get
+            let threads ← counter.threads.get
+            let finished ← fakes.services.pump.finishedThreads
+            saw
+                (heldAtRest == 1 && busy &&
+                  unquiet.any (·.startsWith "the package service counter") &&
+                  !before.contains "job 1 count: ok" &&
+                  dueBeforeStep &&
+                  owed &&
                   after.contains "job 1 count: ok" &&
                   threads.size == 2 &&
                   threads.all (· == thread) &&
@@ -350,7 +420,7 @@ def steppedStageChecks (context : Context) : List Check :=
 
 /-- The checks of the stage makers no other check reaches. -/
 def stageMakerChecks (context : Context) : List Check :=
-  steppedStageChecks context ++ packageFakeChecks context ++
+  steppedStageChecks context ++ packageFakeChecks context ++ leanServiceChecks context ++
     [{  name :=
           "a stage's fake syntax service is the host's syntax handler: it learns the text the host published of what was typed, from the stage's table, refuses its captures as not parsed until the check steps it, and its step posts one `parsed` event to the stage's memory queue, which the stepped host's loop takes and answers with one scene"
         run := do

@@ -102,7 +102,7 @@ def packageRecordedChecks : List Check :=
   [{  name :=
         "the stepped fake package service: a job's package wait that completes records a service wait, and its trace replays on the model"
       run := do
-        let stepped ← PackageStepped.new countSpec
+        let stepped ← JobContract.PackageStepped.new countSpec
         let ended ←
           stepped.run do
               return (← PackageService.ask (countAfter 1)) matches .ok _
@@ -112,7 +112,7 @@ def packageRecordedChecks : List Check :=
     { name :=
         "the stepped fake package service: a job cancelled in its package wait records a service wait withdrawn, and its trace replays on the model"
       run := do
-        let stepped ← PackageStepped.new countSpec
+        let stepped ← JobContract.PackageStepped.new countSpec
         stepped.fake.holdCompletions
         let handle ←
           stepped.spawn do

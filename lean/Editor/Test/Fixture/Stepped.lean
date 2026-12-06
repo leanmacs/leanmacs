@@ -26,7 +26,9 @@ fixture's config directory), with every background collaborator a fake
 the run steps: the fake scheduler and pump, the file fake over the setup's
 model, the process fake over its runs, and each package fake the set's
 fixture supports bring (`Harness.fakes`, `Editor/Test/Fixture/Support.lean`),
-made afresh, as the run's package services (`SteppedServices`), a fresh fake
+made afresh, and each service the set's packages bring written in Lean
+(`Package.leanServices`), made afresh over the fake pump, as the run's
+package services (`SteppedServices`), a fresh fake
 clock and watches, the recording journal with no state directory, and the
 syntax service's fake posting its deliveries to the run's memory queue.
 The matcher and the snapshot reads are the real ones. The display is the
@@ -176,7 +178,7 @@ def runStepped {scheme : InputScheme} (harness : Harness scheme) (fixture : Part
   let snapshots := Job.realSnapshots published.reader
   let services ←
     SteppedServices.new completions clock watches snapshots held model setup.processes
-        (packageFakes := harness.fakes)
+        (packageFakes := harness.fakes) (leanServices := harness.packages.flatMap (·.leanServices))
   let memory ← Headless.Queue.Memory.new
   let journal ← Headless.RecordingJournal.new (snapshots := some snapshots)
   let parsed : Ffi.Event :=

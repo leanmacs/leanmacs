@@ -562,7 +562,8 @@ and watches, as before; and a fake of each of `packages`, the services a
 package brings (`Job.FakePackageService`), over the fake pump, its
 hand-offs taken from the process fake; and each of `packageFakes`, a
 package's own fake of its service (`Job.PackageFake`), made over the table
-and the fake pump. A published snapshot a save, a diff
+and the fake pump; and each service the stage's packages bring written in
+Lean (`Package.leanServices`), made over the fake pump. A published snapshot a save, a diff
 or a search names is read from the stage's published table when the request
 is taken.
 
@@ -584,7 +585,7 @@ def Stage.stepped {β σ : Type} (stage : Stage β σ) (files : FileModel := {})
   let services ←
     SteppedServices.new collaborators.services.completions stage.clock stage.watches
         (Job.realSnapshots collaborators.published.reader) collaborators.held files processes
-        packages packageFakes
+        packages packageFakes (collaborators.packages.flatMap (·.leanServices))
   let fakes : Stage.Fakes :=
     { services, memory := stage.memory, journal := ← IO.mkRef none,
       syntaxService := ← IO.mkRef none }

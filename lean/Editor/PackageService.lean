@@ -26,7 +26,13 @@ reply it gets (`PackageReply`), the port a package implements
 A package registers its services in its record (`Package.services`,
 `Editor/Package.lean`), and the program's edge hands them to the job runner
 (`Headless.shipped`); a check hands the runner a fake in their place
-(`Job.FakePackageService`, `Editor/Job/Fake.lean`). What the runner does
+(`Job.FakePackageService`, `Editor/Job/Fake.lean`). A package may also bring
+a service written in Lean (`Package.leanServices`, `PackageService.Maker`):
+shared state its jobs reach, which no `JobM` holds, such as the session a
+REPL backend's long poll and its orders share. Each host makes it over its
+runner's completions (`Headless.packageServicesOver`, and the stepped
+services' fake pump), and it runs the port's contract like any other
+implementation (`JobContract.PackageStepped.madeRig`). What the runner does
 with the port is `Editor/Job/Runner.lean`'s ("The ports its waits are made
 of").
 
@@ -39,6 +45,7 @@ the port with none of the runner.
 |---|---|
 | A new kind of refusal | A variant of `PackageError` |
 | What a package's service answers | Its own binding and its own reply type |
+| A service a package writes in Lean | A `PackageService.Maker` in its `Package.leanServices`, its contract run on `JobContract.PackageStepped.madeRig` |
 | A capability every service needs | A field of `PackageService`, a field of the fake and a property of `JobContract.packageProperties` |
 -/
 
@@ -90,6 +97,27 @@ structure PackageService where
   returns at once and never blocks, and keeps no reply. A field with no
   default, as on every port of the runner. -/
   flush : (id : UInt64) → BaseIO Unit
+
+/-- A service a package brings in Lean, once a host made it
+(`PackageService.Maker`): the port, and whether it holds no wait. -/
+structure PackageService.Made where
+  /-- The service, as the runner reaches it. -/
+  service : PackageService
+  /-- Whether it holds no wait: none parked, none completed and not yet
+  taken. A stepped stage holding a wait of it is not quiescent. -/
+  quiescent : BaseIO Bool
+
+/-- A service a package brings written in Lean (`Package.leanServices`):
+shared state its requests reach, such as what two jobs of one session share.
+Each host makes it once, over its runner's completions: `make complete`
+gives the service, which completes the wait `id` by calling `complete id`,
+the runner's own completion in the shipped host and a step of the fake pump
+on a stepped one. -/
+structure PackageService.Maker where
+  /-- The service's name, as a request names it. -/
+  name : String
+  /-- Makes the service over `complete`. -/
+  make : (complete : UInt64 → BaseIO Unit) → BaseIO PackageService.Made
 
 /-- The pure model of package services: each request's reply, or `none`
 for a request of a service the model does not know. -/
