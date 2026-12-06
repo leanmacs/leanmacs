@@ -33,7 +33,14 @@ input sent, its items and how it ended), or a note of the REPL's own
   session's start and items go to its own turn, never to a turn an earlier
   session left open.
 - **A note** (`note`) adds a note; **a clear** (`clear`) empties the
-  transcript.
+  blocks, keeping the queue and its pause.
+- **The queue** (`queued`, `paused`): the inputs sent while a turn was in
+  flight, oldest first, drawn after the blocks and not yet turns.
+  `enqueue` appends one, `dequeue?` takes the oldest off, `pauseQueue`
+  pauses it and `clearQueue` empties and unpauses it, saying how many it
+  held. Which input goes when, and when the queue pauses, is
+  `Repl/Record.lean`'s. No send, note, close or event touches the queue:
+  each of them changes the blocks alone.
 
 Turns are numbered from 0 in the order they were sent (`turns`): a landing
 names its turn by that number (`Repl/Landing.lean`).
@@ -80,6 +87,12 @@ inductive Block where
 structure Transcript where
   /-- The blocks, in order. -/
   blocks : Array Block := #[]
+  /-- The inputs sent while a turn was in flight, waiting to be sent, oldest
+  first. -/
+  queued : Array String := #[]
+  /-- Whether the queue is paused: nothing of it is sent until it is
+  resumed. -/
+  paused : Bool := false
   deriving DecidableEq, Repr, Inhabited
 
 /-- A session's ending in words: `stopped`, `exited <code>` or
@@ -100,7 +113,7 @@ def turns (transcript : Transcript) : Array Turn :=
 
 /-- `transcript` with the input `text` sent: a turn not yet started. -/
 def send (transcript : Transcript) (text : String) : Transcript :=
-  { blocks := transcript.blocks.push (.turn { input := text }) }
+  { transcript with blocks := transcript.blocks.push (.turn { input := text }) }
 
 /-- The words a turn the backend never took is closed with. -/
 def notTakenWords : String :=
@@ -113,7 +126,7 @@ def sessionEndedWords : String :=
 /-- `transcript` with every turn not yet ended closed, its ending
 `failed: <why>` (the module docs). -/
 def close (transcript : Transcript) (why : String) : Transcript :=
-  {
+  { transcript with
     blocks :=
       transcript.blocks.map fun
         | .turn turn =>
@@ -123,11 +136,32 @@ def close (transcript : Transcript) (why : String) : Transcript :=
 
 /-- `transcript` with the note `text`. -/
 def note (transcript : Transcript) (text : String) : Transcript :=
-  { blocks := transcript.blocks.push (.note text) }
+  { transcript with blocks := transcript.blocks.push (.note text) }
 
-/-- The transcript emptied. -/
-def clear (_ : Transcript) : Transcript :=
-  {}
+/-- The transcript's blocks emptied, its queue and its pause kept. -/
+def clear (transcript : Transcript) : Transcript :=
+  { transcript with blocks := #[] }
+
+/-- `transcript` with `text` queued after the inputs queued already. -/
+def enqueue (transcript : Transcript) (text : String) : Transcript :=
+  { transcript with queued := transcript.queued.push text }
+
+/-- The oldest queued input and `transcript` without it, if one is
+queued. -/
+def dequeue? (transcript : Transcript) : Option (String × Transcript) :=
+  transcript.queued[0]?.map fun text =>
+    (text, { transcript with queued := transcript.queued.extract 1 })
+
+/-- `transcript` with its queue paused. -/
+def pauseQueue (transcript : Transcript) : Transcript :=
+  { transcript with paused := true }
+
+/-- `transcript` with its queue emptied and unpaused, and how many inputs
+were queued. -/
+def clearQueue (transcript : Transcript) : Transcript × Nat :=
+  ({ transcript with
+      queued := #[], paused := false },
+    transcript.queued.size)
 
 /-- `blocks` with the first block that `pick` changes changed. -/
 private def changeFirst (blocks : Array Block) (pick : Block → Option Block) : Array Block :=
@@ -150,7 +184,7 @@ private def add (transcript : Transcript) (item : Item) : Transcript :=
         (fun
           | .turn turn => turn.inFlight
           | _ => false) then
-    {
+    { transcript with
       blocks :=
         changeLast blocks fun
           | .turn turn =>
@@ -169,7 +203,7 @@ private def add (transcript : Transcript) (item : Item) : Transcript :=
       match before.back? with
       | some (.opening items) => before.pop.push (.opening (items.push item))
       | _ => before.push (.opening #[item])
-    { blocks := before ++ after }
+    { transcript with blocks := before ++ after }
 
 /-- `items` with each item of `id` changed by `change`. -/
 private def changeItems (items : Array Item) (id : String) (change : Item → Item) : Array Item :=
@@ -178,7 +212,7 @@ private def changeItems (items : Array Item) (id : String) (change : Item → It
 /-- `transcript` with each item of `id` changed by `change`. -/
 private def changeItem (transcript : Transcript) (id : String) (change : Item → Item) :
     Transcript :=
-  {
+  { transcript with
     blocks :=
       transcript.blocks.map fun
         | .opening items => .opening (changeItems items id change)
@@ -192,13 +226,13 @@ def apply (transcript : Transcript) : Event → Transcript
     transcript.changeItem id fun item => { item with content := item.content.append text }
   | .replace item => transcript.changeItem item.id fun _ => item
   | .turnStarted =>
-    {
+    { transcript with
       blocks :=
         changeFirst transcript.blocks fun
           | .turn turn => if turn.waiting then some (.turn { turn with started := true }) else none
           | _ => none }
   | .turnEnded ending =>
-    {
+    { transcript with
       blocks :=
         changeLast transcript.blocks fun
           | .turn turn =>

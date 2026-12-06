@@ -4,6 +4,8 @@ import Editor.File.Model
 import Editor.InputScheme.Test
 import Editor.Jumps
 import Editor.Links
+import Editor.Test.AtPoint
+import Editor.Test.Editing
 import Editor.Test.Ex
 import Editor.Test.Linked.Host
 import Editor.Test.Linked.Keys
@@ -36,9 +38,15 @@ check's own package. It is modelled on acp's stage
 (`packages/acp/AcpTest/Linked/Support/Stage.lean`), which this package may
 not import.
 
-Beside repl-api's scripts, three of the checks' own: `lines`, whose turn
+Beside repl-api's scripts, four of the checks' own: `lines`, whose turn
 streams one row a step, `long`, whose turn's output is more rows than a
-sized view shows, and `exits`, whose session ends with its first turn.
+sized view shows, `exits`, whose session ends with its first turn, and
+`slashes`, which completes `/`.
+
+The completion checks hand two more packages as extras
+(`completionPackages`): the core's test kit's at-point package and
+`atPointProbePackage`, whose `self-insert` types a printable key's
+character and whose `test-at-point-probe` says the session at point.
 
 A turn is stepped from the check's thread (`stepTurn`): the fake releases
 the session's next held beat, the stage's fake clock is moved past the
@@ -278,6 +286,56 @@ def exits : Fake.Script where
     [#[.turnStarted, .add (Fake.plainItem s!"out-{turn}" .output text)],
       #[.turnEnded .completed, .ended (.exited 1)]]
 
+/-- `slashes`: `echo`, whose completion of `/` at offset 1 answers `/review`
+and `/run`, each annotated and replacing the whole of `/`, and of any other
+text an empty answer. -/
+def slashes : Fake.Script :=
+  { Fake.echo with
+    complete := fun text offset =>
+      if text == "/" && offset == 1 then
+        some
+          {
+            candidates :=
+              #[{ start := 0, stop := 1, text := "/review", annotation := some "review a change" },
+                { start := 0, stop := 1, text := "/run", annotation := some "run a command" }] }
+      else some { candidates := #[] } }
+
+/-- The name of the check's command that says, in the echo area, the session
+at point (`atPointWords`). -/
+def atPointProbeName : String :=
+  "test-at-point-probe"
+
+/-- What `test-at-point-probe` says of the session at point: `at-point: none`
+with none open; otherwise `at-point: source <name>; silent <yes or no>;
+rows [<text>|<label>|<annotation>, …]`, `-` for a part a row has none of. -/
+def atPointWords : Option AtPointSession → String
+  | none => "at-point: none"
+  | some session =>
+    let rows :=
+      session.candidates.listed.toList.map fun listed =>
+        let candidate := listed.candidate
+        s!"{candidate.text}|{candidate.label.getD "-"}|{candidate.annotation.getD "-"}"
+    s!"at-point: source {session.source}; silent {if session.silent then "yes" else "no"}; rows {rows}"
+
+/-- The check's package of completion at point, which the completion checks
+hand as an extra package beside the kit's at-point package
+(`Editor.Test.AtPoint.package`): the kit's `self-insert`
+(`Editor.Test.editingCommands`), so a printable key types its character
+under the test scheme, and `test-at-point-probe` (`atPointWords`), run
+with no prompt, which would close the session. -/
+def atPointProbePackage : Package :=
+  { name := "repl-test-at-point"
+    setup := do
+      for (name, run) in editingCommands.filter (·.1 == (TestScheme.selfInsert "").command) do
+        commandWith name run
+      commandWith atPointProbeName fun _ => do
+          message (atPointWords (← editorState).atPoint) }
+
+/-- The packages a completion check hands as extra: the kit's at-point
+package and the stage's at-point probe. -/
+def completionPackages : Array Package :=
+  #[Editor.Test.AtPoint.package, atPointProbePackage]
+
 /-- The packages a stage's host is handed (the module docs), with `extra`
 before the check's own; with `withBackends` false, no backend is
 registered. -/
@@ -449,6 +507,12 @@ def headOf (session : Session) : IO (Option Nat) := do
 def ordersOf (fake : Fake) : IO (Array Order) := do
   return (← fake.log).filterMap fun
       | .order _ _ order => some order
+      | _ => none
+
+/-- The queries the fake was asked, oldest first. -/
+def asksOf (fake : Fake) : IO (Array Query) := do
+  return (← fake.log).filterMap fun
+      | .ask _ _ query => some query
       | _ => none
 
 /-- The number after `label` in `echo`, if any. -/

@@ -17,12 +17,14 @@ session's status fields, and the landings of its sends
 
 - **A session's end** (`Record.ended`) notes `session ended: <how>`, unless
   the session already said its end, closes every turn not yet ended
-  (`Transcript.close`, `failed: the session ended`), and forgets the
-  session, the turn and the landings.
+  (`Transcript.close`, `failed: the session ended`), forgets the session,
+  the turn and the landings, and pauses the queue, which stays shown until
+  it is cleared or the session restarted: an ended session sends nothing.
 - **An order's reply** (`Record.ordered`): an accepted input puts the
   waiting turn in flight. A refused input of the record's own session
-  closes its turn `failed: not taken`, notes `<command>: <refusal>` and
-  takes the turn back to idle; one of an earlier session, whose turns its
+  closes its turn `failed: not taken`, notes `<command>: <refusal>`, takes
+  the turn back to idle and pauses the queue, so a backend that refused
+  one input is not handed the next unasked; one of an earlier session, whose turns its
   end has closed already, is only noted, so the current session's turn is
   left alone. Any other refusal is noted.
 - **A session's events** (`Record.apply`, `Record.applyBatch`) reach the
@@ -35,15 +37,34 @@ session's status fields, and the landings of its sends
   session's number; a record that is no longer starting ignores it.
 - **A restart** (`Record.restarted`) starts afresh in the same record:
   starting, idle, no session, no landing and no restart waiting, the
-  transcript noted `session restarted`. `repl-restart` restarts an ended
+  queue emptied, noted `queue cleared: <n> input(s) not sent` when it held
+  any, and then the transcript noted `session restarted`. `repl-restart` restarts an ended
   record at once, and an open one once its session's end arrives.
 - **A send** (`Record.send`) is refused, in this order, while the session
-  is starting (`the session is not started yet`), once it has ended
-  (`the session has ended`), and while an input waits for its turn or a
-  turn is in flight (`a turn is in flight`); accepted, the input is
-  written as a turn waiting for its start and the turn is `pending`.
-- **A clear** (`Record.clear`) empties the transcript and drops the
-  landings, refused while a turn waits or is in flight.
+  is starting (`the session is not started yet`) and once it has ended
+  (`the session has ended`). Accepted, it gives the input to order now, if
+  any:
+  - an input with the turn idle and nothing queued is written as a turn
+    waiting for its start, the turn `pending`, and ordered now;
+  - otherwise the input is queued after the others (`Transcript.enqueue`),
+    the queue's pause cleared, and the record advanced (`Record.advance`):
+    so a send mid-turn waits its turn, and a send after an interrupt
+    orders the oldest queued input first;
+  - an empty send (`none`) resumes a paused queue the same way, and is
+    refused `no input` with nothing queued.
+- **The queue advances** (`Record.advance`): with the session open, the
+  turn idle, no restart waiting and the queue not paused, its oldest input
+  is taken off and written as a turn waiting for its start, the turn
+  `pending`, and given to order; otherwise nothing is. `Repl.lean` advances
+  the record after every change that can idle its turn.
+- **An interrupt** (`Record.interrupted`), once its order is on its way,
+  pauses the queue when it holds an input, so nothing more is sent however
+  the interrupted turn ends.
+- **A clear of the queue** (`Record.clearQueue`) empties and unpauses it,
+  and says how many inputs it held; refused `the queue is empty`.
+- **A clear** (`Record.clear`) empties the transcript's blocks and drops
+  the landings, keeping the queue and its pause; refused while a turn
+  waits or is in flight.
 - **A send's landing** (`Record.land`) replaces its view's, and a turn has
   ended once its ending is written or the session has ended
   (`Record.turnEnded`), which is what a landing's step is told.
@@ -114,6 +135,11 @@ structure Record where
   landings : Array Landing := #[]
   deriving DecidableEq, Repr, Inhabited
 
+/-- `transcript` with its queue paused when it holds an input; an empty queue
+is never paused. -/
+def pausing (transcript : Transcript) : Transcript :=
+  if transcript.queued.isEmpty then transcript else transcript.pauseQueue
+
 /-- `record` once its session has ended, as `how` says (the module docs). -/
 def Record.ended (record : Record) (how : String) : Record :=
   let record :=
@@ -124,7 +150,7 @@ def Record.ended (record : Record) (how : String) : Record :=
         transcript := record.transcript.note s!"session ended: {how}", phase := .ended how }
   { record with
     turn := .idle, session := none, landings := #[]
-    transcript := record.transcript.close Transcript.sessionEndedWords }
+    transcript := pausing (record.transcript.close Transcript.sessionEndedWords) }
 
 /-- `record` with the reply `reply` of its session `session` to the order
 `order`, sent by the command `sender`, applied (the module docs). -/
@@ -138,7 +164,9 @@ def Record.ordered (record : Record) (session : Nat) (sender : String) (order : 
       { record with
         turn := .idle
         transcript :=
-          (record.transcript.close Transcript.notTakenWords).note s!"{sender}: {refusal.describe}" }
+          pausing
+            ((record.transcript.close Transcript.notTakenWords).note
+              s!"{sender}: {refusal.describe}") }
     else { record with transcript := record.transcript.note s!"{sender}: {refusal.describe}" }
   | _, .error refusal =>
     { record with transcript := record.transcript.note s!"{sender}: {refusal.describe}" }
@@ -178,11 +206,18 @@ def Record.started (record : Record) (session : Nat) : Record :=
       session := some session, phase := .open }
   | _ => record
 
+/-- How many inputs `count` is, in words: `1 input`, `<n> inputs`. -/
+def inputsWords (count : Nat) : String :=
+  if count == 1 then "1 input" else s!"{count} inputs"
+
 /-- `record` restarted (the module docs). -/
 def Record.restarted (record : Record) : Record :=
+  let (emptied, count) := record.transcript.clearQueue
+  let noted :=
+    if count == 0 then emptied else emptied.note s!"queue cleared: {inputsWords count} not sent"
   { record with
     phase := .starting, turn := .idle, session := none, restarting := false, landings := #[]
-    transcript := record.transcript.note "session restarted" }
+    transcript := noted.note "session restarted" }
 
 /-- Why a send or a clear is refused. -/
 inductive Refused where
@@ -192,6 +227,10 @@ inductive Refused where
   | ended
   /-- An input waits for its turn's start, or a turn is in flight. -/
   | inFlight
+  /-- A send with no input, and nothing queued to resume. -/
+  | noInput
+  /-- A clear of the queue with nothing queued. -/
+  | queueEmpty
   deriving DecidableEq, Repr, Inhabited
 
 /-- What a refusal says after the command's name. -/
@@ -199,18 +238,61 @@ def Refused.words : Refused → String
   | .notStarted => "the session is not started yet"
   | .ended => "the session has ended"
   | .inFlight => "a turn is in flight"
+  | .noInput => "no input"
+  | .queueEmpty => "the queue is empty"
 
-/-- `record` with the input `text` sent, or why not (the module docs). -/
-def Record.send (record : Record) (text : String) : Except Refused Record :=
+/-- `record` with the oldest queued input sent, as a turn waiting for its
+start, and that input, when its session is open, its turn idle, no restart
+waits and its queue is not paused; otherwise `record` and nothing (the
+module docs). -/
+def Record.advance (record : Record) : Record × Option String :=
+  if
+      record.phase != .open || record.turn != .idle || record.restarting ||
+        record.transcript.paused then
+    (record, none)
+  else
+    match record.transcript.dequeue? with
+    | some (text, rest) =>
+      ({ record with
+          transcript := rest.send text, turn := .pending },
+        some text)
+    | none => (record, none)
+
+/-- `record` with the input `text` sent, or with an empty send, and the
+input to order now, or why not (the module docs). -/
+def Record.send (record : Record) (text : Option String) :
+    Except Refused (Record × Option String) :=
   match record.phase with
   | .starting => .error .notStarted
   | .ended _ => .error .ended
   | .open =>
-    if record.turn != .idle then .error .inFlight
-    else
-      .ok
-        { record with
-          transcript := record.transcript.send text, turn := .pending }
+    match text with
+    | some text =>
+      if record.turn == .idle && record.transcript.queued.isEmpty then
+        .ok
+          ({ record with
+              transcript := record.transcript.send text, turn := .pending },
+            some text)
+      else
+        .ok
+          { record with
+              transcript := { record.transcript.enqueue text with paused := false } }.advance
+    | none =>
+      if record.transcript.queued.isEmpty then .error .noInput
+      else .ok { record with transcript := { record.transcript with paused := false } }.advance
+
+/-- `record` once an interrupt of its turn was accepted: its queue paused
+when it holds an input (the module docs). -/
+def Record.interrupted (record : Record) : Record :=
+  { record with transcript := pausing record.transcript }
+
+/-- `record` with its queue emptied and unpaused, and how many inputs it
+held, or why not (the module docs). -/
+def Record.clearQueue (record : Record) : Except Refused (Record × Nat) :=
+  if record.transcript.queued.isEmpty then .error .queueEmpty
+  else
+    let (transcript, count) := record.transcript.clearQueue
+    .ok ({ record with transcript }, count)
 
 /-- `record` with its transcript emptied and its landings dropped, or why
 not (the module docs). -/
@@ -323,7 +405,13 @@ def Landing.take? : List Argument → Option (Landing × List Argument)
     some ({ view, turn, placed, stage := .landed }, rest)
   | _ => none
 
-/-- A record as arguments: its fields in order, each array counted. -/
+/-- A queued input off the front of `arguments`, and the rest. -/
+private def queuedTake? : List Argument → Option (String × List Argument)
+  | .str text :: rest => some (text, rest)
+  | _ => none
+
+/-- A record as arguments: its fields in order, each array counted, the
+transcript's queue and its pause after its blocks. -/
 def Record.toArguments (record : Record) : List Argument :=
   [.nat record.number, .nat record.buffer, .str record.backend] ++ record.context.toArguments ++
     optionalNat record.session ++
@@ -331,6 +419,8 @@ def Record.toArguments (record : Record) : List Argument :=
     record.turn.toArguments ++
     [.bool record.restarting] ++
     array Block.toArguments record.transcript.blocks ++
+    array (fun text => [.str text]) record.transcript.queued ++
+    [.bool record.transcript.paused] ++
     Field.arrayToArguments record.status ++
     array Landing.toArguments record.landings
 
@@ -343,11 +433,13 @@ def Record.take? : List Argument → Option (Record × List Argument)
     let (turn, rest) ← TurnState.take? rest
     let .bool restarting :: rest := rest | none
     let (blocks, rest) ← array? Block.take? rest
+    let (queued, rest) ← array? queuedTake? rest
+    let .bool paused :: rest := rest | none
     let (status, rest) ← array? Field.take? rest
     let (landings, rest) ← array? Landing.take? rest
     return ({
           number, buffer, backend, context, session, phase, turn, restarting
-          transcript := { blocks }, status, landings },
+          transcript := { blocks, queued, paused }, status, landings },
         rest)
   | _ => none
 

@@ -21,6 +21,11 @@ every backend's transcript is drawn alike.
   Markdown is drawn as its source and rich content as its description's
   text, its parts dropped (phase 4 renders both).
 - **A note** of the REPL's own is `-- <text>` in `repl.note`.
+- **The queue** (`Transcript.queued`), when it holds an input, is drawn
+  after the blocks: the note `-- queued`, or `-- queued (paused)`, then
+  each queued input, oldest first, as `> ` in `repl.prompt` and its text in
+  `repl.queued`. Its rows are no turn's start, and the transcript ends
+  after them, before the marker.
 - **Where things are** (`Layout`): each turn's input row's first byte, and
   an input item's (`turnStarts`), in order; each turn's input row's first
   byte by the turn's number (`turnRows`); each turn's first byte of its
@@ -58,6 +63,10 @@ def diagnosticFace : FaceName :=
 /-- The face of a note: a note item, a turn's ending, the REPL's own. -/
 def noteFace : FaceName :=
   ⟨"repl.note"⟩
+
+/-- The face of a queued input's text. -/
+def queuedFace : FaceName :=
+  ⟨"repl.queued"⟩
 
 /-- The face an item of `kind` is drawn in. -/
 def kindFace : Kind → FaceName
@@ -105,6 +114,15 @@ def endingNote : TurnEnding → Option String
   | .completed => none
   | .interrupted => some "interrupted"
   | .failed words => some s!"failed: {words}"
+
+/-- The rows of the queue `queued`, paused or not: the note `queued` (or
+`queued (paused)`), then each input as `> ` in the prompt face and its text
+in the queued face; nothing for an empty queue. -/
+def queueRows (queued : Array String) (paused : Bool) : RichText :=
+  if queued.isEmpty then {}
+  else
+    queued.foldl (fun rows text => rows.append (RichText.append Input.marker (row queuedFace text)))
+      (noteRows (if paused then "queued (paused)" else "queued"))
 
 /-- How a transcript is laid out (the module docs). -/
 structure Layout where
@@ -179,6 +197,7 @@ def layout (transcript : Transcript) : Layout :=
           | none => drawn
         | .note text => drawn.put (noteRows text))
       ({} : Drawn)
+  let drawn := drawn.put (queueRows transcript.queued transcript.paused)
   { rich := drawn.rich.append Input.marker, turnStarts := drawn.turnStarts,
     turnRows := drawn.turnRows
     outputStarts := drawn.outputStarts, transcriptEnd := drawn.here }

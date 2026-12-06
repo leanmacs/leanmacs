@@ -13,14 +13,16 @@ import ReplTest.Support.Vim
 
 `modeChecks`: the mode `repl` and what the package registers, pure. The
 mode fills `activate` alone, neither item role, so the Vim scheme's `j` and
-`k` stay its line motions; its localleader suffixes are `s c r l P N t T i`,
-each described; its one tuning is for the Vim scheme, `C-n` and `C-p` to
+`k` stay its line motions; its localleader suffixes are `s c r l P N t T i Q`,
+each described, and under the plain test scheme `C-c Q` yields
+`repl-clear-queue`; it asks the at-point source `repl`; its one tuning is for the Vim scheme, `C-n` and `C-p` to
 the turn keys. Under `vimNamed` (`ReplTest/Support/Vim.lean`) `C-n` and
 `C-p` yield the turn commands with nothing pending, `j` and `k` reach the
 stand-in line motions, and each suffix after the localleader yields its
 command; under the plain test scheme `C-n` and `C-p` yield no REPL command.
 The package registers the history's codec, keeping a history's tree whole,
-and neither the records' nor the walk's; its two jobs; its five ex names;
+and neither the records' nor the walk's; its four jobs, the completion
+source `repl` and the at-point source `repl`; its six ex names;
 and the closing hook. The test driver's root, `ReplTest/Model.lean`, runs
 them.
 -/
@@ -34,7 +36,7 @@ open Editor.Test
 def suffixes : List (String × String) :=
   [("s", Repl.sendName), ("c", Repl.interruptName), ("r", Repl.restartName), ("l", Repl.clearName),
     ("P", Repl.previousInputName), ("N", Repl.nextInputName), ("t", Repl.nextTurnName),
-    ("T", Repl.previousTurnName), ("i", Repl.gotoInputName)]
+    ("T", Repl.previousTurnName), ("i", Repl.gotoInputName), ("Q", Repl.clearQueueName)]
 
 /-- The checks of the mode and the package's registrations. -/
 def modeChecks : List Check :=
@@ -45,7 +47,7 @@ def modeChecks : List Check :=
             (Repl.mode.roles == [(Role.activate, Repl.activateName)] &&
               Repl.mode.roleDescs.map (·.1) == [Role.activate])
             s!"{Repl.mode.roles.map (·.2)}" },
-    { name := "its localleader suffixes are s c r l P N t T i, each with a description"
+    { name := "its localleader suffixes are s c r l P N t T i Q, each with a description"
       run := do
         saw
             (Repl.mode.locals == suffixes && Repl.mode.localDescs.map (·.1) == suffixes.map (·.1) &&
@@ -121,15 +123,37 @@ def modeChecks : List Check :=
               !codecs.any (·.name == Repl.store.name) &&
               !codecs.any (·.name == Repl.History.walkStore.name))
             s!"{codecs.map (·.name)}" },
-    { name := "the package registers the jobs repl-session and repl-order"
-      run := do
-        let jobs := Repl.package.registered.jobs.map (·.name)
-        saw (jobs == #[Repl.sessionJob, Repl.orderJob]) s!"{jobs}" },
     { name :=
-        "the package's ex names are repl, repl-send, repl-interrupt, repl-restart and repl-clear"
+        "under the plain test scheme, the localleader's Q in a REPL buffer yields repl-clear-queue"
+      run := do
+        match replDriver TestScheme.scheme with
+        | none =>
+          saw false "no driver"
+        | some driver =>
+          let (yields, pending) := yieldedIn driver "C-c Q"
+          saw (yields.getLast? == some (some (invoke Repl.clearQueueName)) && pending.isEmpty)
+              s!"{repr yields}" },
+    { name := "the mode asks the at-point source repl"
+      run := do
+        saw (Repl.mode.atPoint == ["repl"]) s!"{Repl.mode.atPoint}" },
+    { name :=
+        "the package registers the jobs repl-session, repl-order, repl-complete and repl-ask, the source repl and the at-point source repl"
+      run := do
+        let registered := Repl.package.registered
+        let jobs := registered.jobs.map (·.name)
+        saw
+            (jobs == #[Repl.sessionJob, Repl.orderJob, "repl-complete", "repl-ask"] &&
+              registered.sources.map (·.name) == #["repl"] &&
+              registered.atPoints.map (·.name) == #["repl"])
+            s!"{jobs}" },
+    { name :=
+        "the package's ex names are repl, repl-send, repl-interrupt, repl-restart, repl-clear and repl-clear-queue"
       run := do
         let names := Repl.package.registered.ex.map (·.name)
-        saw (names == #["repl", "repl-send", "repl-interrupt", "repl-restart", "repl-clear"])
+        saw
+            (names ==
+              #["repl", "repl-send", "repl-interrupt", "repl-restart", "repl-clear",
+                "repl-clear-queue"])
             s!"{names}" },
     { name := "the package registers its closing hook at BuffersApi.Closing"
       run := do

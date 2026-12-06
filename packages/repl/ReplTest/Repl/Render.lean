@@ -10,7 +10,11 @@ feed; each kind of item is under its own face, a diagnostic after its line
 and column; an empty item writes no row; an interrupted and a failed turn
 end with their notes; where each turn starts, where its output starts and
 where the transcript ends agree with the text; and the layout takes no
-backend, so a transcript is drawn alike whatever sent it. The test
+backend, so a transcript is drawn alike whatever sent it. The queue is
+drawn after the transcript and before the marker, a `-- queued` note (or
+`-- queued (paused)`) then each queued input in `repl.queued`, its rows no
+turn's start and before the transcript's end; an empty queue draws
+nothing. The test
 driver's root, `ReplTest/Model.lean`, runs them.
 -/
 
@@ -106,6 +110,34 @@ def renderChecks : List Check :=
         saw
             (empty.rich == Input.marker && empty.transcriptEnd == 0 && empty.turnStarts.isEmpty &&
               (layout echoed).rich == (layout (played Fake.echo ["same"])).rich)
-            (toString (repr empty.rich.text)) }]
+            (toString (repr empty.rich.text)) },
+    { name :=
+        "the queue is drawn after the transcript and before the marker: a -- queued note, then each queued input as > and its text, the text in repl.queued; paused, the note says so"
+      run := do
+        let inFlight :=
+          ((({} : Transcript).send "go").applyBatch
+                  { events := #[.turnStarted, .add (Fake.plainItem "out-1" .output "go")] }).enqueue
+              "b" |>.enqueue
+            "c"
+        let shown := layout inFlight
+        let paused := layout inFlight.pauseQueue
+        saw
+            (shown.rich.text == "> go\ngo\n-- queued\n> b\n> c\n> " &&
+              paused.rich.text == "> go\ngo\n-- queued (paused)\n> b\n> c\n> " &&
+              (spansText shown.rich).drop 3 ==
+                [("repl.note", "-- queued"), ("repl.prompt", "> "), ("repl.queued", "b"),
+                  ("repl.prompt", "> "), ("repl.queued", "c"), ("repl.prompt", "> ")] &&
+              shown.turnStarts == #[0] &&
+              shown.turnRows == #[0] &&
+              shown.transcriptEnd == 26 &&
+              shown.rich.text.utf8ByteSize == shown.transcriptEnd + Input.markerBytes)
+            s!"{repr shown.rich.text} {spansText shown.rich} {shown.turnStarts} {shown.transcriptEnd}" },
+    { name := "an empty queue draws nothing, paused or not"
+      run := do
+        let transcript := played Fake.echo ["1"]
+        saw
+            ((layout transcript).rich == (layout transcript.pauseQueue).rich &&
+              (layout transcript).rich.text == "> 1\n1\n> ")
+            "empty" }]
 
 end ReplTest

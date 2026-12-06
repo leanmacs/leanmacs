@@ -100,7 +100,8 @@ packages, in this order, each with the interface packages it requires:
 12. `repl` (`repl-api`, `buffers-api`, `evil-api`), the REPL: one REPL
     buffer for every backend registered at `ReplApi.Backend`, with its
     input region, history, turn keys and follow rule, the repl-mode
-    roadmap's phase 2 ([repl.md](repl.md)).
+    roadmap's phase 2, and its send queue and completion at point, phase 3
+    ([repl.md](repl.md)).
 
 Each has a directory under `packages/`, as each of the twenty-one interface
 packages has. "The module map", below, lists them with what each

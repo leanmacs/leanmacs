@@ -22,7 +22,14 @@ start opens a starting record (`Record.started`); a restart starts afresh
 (`Record.restarted`); a send and a clear are refused, or accepted, as the
 record's phase and turn say (`Record.send`, `Record.clear`); a send's
 landing replaces its view's (`Record.land`); and whether a turn has ended
-(`Record.turnEnded`). The test driver's root, `ReplTest/Model.lean`, runs
+(`Record.turnEnded`). The queue's rules, each named by its rule in
+docs/design/repl.md: a send mid-turn is queued (Q1), the queue advances
+oldest first only when it can (Q3, `Record.advance`), an interrupt pauses
+it (Q4, `Record.interrupted`), a send or an empty send resumes it (Q5),
+clearing it says how many it held (Q6, `Record.clearQueue`), a restart
+clears it and says so and a session's end pauses it (Q7), a refused input
+pauses it (Q8); and a paused queue reads back through the arguments,
+which refuse the shape before the queue. The test driver's root, `ReplTest/Model.lean`, runs
 them.
 -/
 
@@ -38,14 +45,26 @@ private def opened : Record :=
     phase := .open }
 
 /-- Why `result` was refused, if it was. -/
-private def refusal? : Except Refused Record → Option Refused
+private def refusal? {α : Type} : Except Refused α → Option Refused
   | .error why => some why
   | .ok _ => none
 
-/-- The record `result` accepted, if it did. -/
-private def accepted? : Except Refused Record → Option Record
-  | .ok record => some record
+/-- What `result` accepted, if it did. -/
+private def accepted? {α : Type} : Except Refused α → Option α
+  | .ok value => some value
   | .error _ => none
+
+/-- `record` with `inputs` queued. -/
+private def queuing (record : Record) (inputs : List String) : Record :=
+  { record with transcript := inputs.foldl Transcript.enqueue record.transcript }
+
+/-- A record whose session 1 is open with the turn `turn` and `b` and `c`
+queued. -/
+private def withQueue (turn : TurnState) : Record :=
+  queuing
+    { opened with
+      turn, transcript := ({} : Transcript).send "a" }
+    ["b", "c"]
 
 /-- A record with something in every field. -/
 private def full : Record :=
@@ -137,10 +156,11 @@ def recordChecks : List Check :=
         saw
             (started.turn == .inFlight && finished.turn == .idle && lateAfterEnd.turn == .idle &&
               lateAfterEnd == finished &&
-              accepted? (lateAfterEnd.send "y") ==
+              accepted? (lateAfterEnd.send (some "y")) ==
                 some
-                  { finished with
-                    turn := .pending, transcript := finished.transcript.send "y" } &&
+                  ({ finished with
+                      turn := .pending, transcript := finished.transcript.send "y" },
+                    some "y") &&
               lateInFlight.turn == .inFlight &&
               lateInFlight == started)
             (repr lateAfterEnd).pretty },
@@ -272,7 +292,7 @@ def recordChecks : List Check :=
                 landings := #[], transcript := held.transcript.note "session restarted" })
             (repr fresh).pretty },
     { name :=
-        "a send is refused before the session starts, after it ends and while a turn waits or is in flight, in that order; accepted, the input is a turn waiting for its start"
+        "a send is refused before the session starts and after it ends, in that order; accepted on an idle record with nothing queued, the input is a turn waiting for its start, to be ordered now"
       run := do
         let starting : Record :=
           { opened with
@@ -280,22 +300,129 @@ def recordChecks : List Check :=
         let ended : Record :=
           { opened with
             phase := .ended "stopped", turn := .pending }
-        let pending : Record := { opened with turn := .pending }
-        let inFlight : Record := { opened with turn := .inFlight }
-        let accepted := opened.send "1 + 1"
+        let accepted := opened.send (some "1 + 1")
         saw
-            (refusal? (starting.send "x") == some .notStarted &&
-              refusal? (ended.send "x") == some .ended &&
-              refusal? (pending.send "x") == some .inFlight &&
-              refusal? (inFlight.send "x") == some .inFlight &&
+            (refusal? (starting.send (some "x")) == some .notStarted &&
+              refusal? (ended.send (some "x")) == some .ended &&
+              refusal? ((queuing ended ["b"]).send none) == some .ended &&
               accepted? accepted ==
                 some
-                  { opened with
-                    turn := .pending, transcript := opened.transcript.send "1 + 1" } &&
+                  ({ opened with
+                      turn := .pending, transcript := opened.transcript.send "1 + 1" },
+                    some "1 + 1") &&
               Refused.notStarted.words == "the session is not started yet" &&
               Refused.ended.words == "the session has ended" &&
-              Refused.inFlight.words == "a turn is in flight")
+              Refused.inFlight.words == "a turn is in flight" &&
+              Refused.noInput.words == "no input" &&
+              Refused.queueEmpty.words == "the queue is empty")
             (repr (accepted? accepted)).pretty },
+    { name :=
+        "Q1: a send while an input waits for its turn or a turn is in flight is accepted with nothing to order now, queued after the others, the turn and the transcript's turns unchanged"
+      run := do
+        let each :=
+          [TurnState.pending, .inFlight].all fun turn =>
+            let held : Record :=
+              { opened with
+                turn, transcript := ({} : Transcript).send "a" }
+            match held.send (some "b") with
+            | .ok (sent, now) =>
+              now.isNone && sent.transcript.queued == #["b"] && sent.turn == turn &&
+                sent.transcript.turns == held.transcript.turns &&
+                match sent.send (some "c") with
+                | .ok (again, none) => again.transcript.queued == #["b", "c"]
+                | _ => false
+            | .error _ => false
+        saw each "queued" },
+    { name :=
+        "Q3: advance sends the oldest queued input of an idle, open, unpaused record that waits for no restart, as a turn waiting for its start; otherwise it sends nothing and leaves the record"
+      run := do
+        let idle := withQueue .idle
+        let (advanced, now) := idle.advance
+        let still (record : Record) : Bool := record.advance == (record, none)
+        saw
+            (now == some "b" && advanced.transcript.queued == #["c"] && advanced.turn == .pending &&
+              advanced.transcript.turns.back? == some { input := "b" } &&
+              still { idle with transcript := idle.transcript.pauseQueue } &&
+              still { idle with restarting := true } &&
+              still (withQueue .pending) &&
+              still (withQueue .inFlight) &&
+              still { idle with phase := .starting } &&
+              still { idle with phase := .ended "stopped" } &&
+              still { idle with transcript := idle.transcript.clearQueue.1 })
+            (repr advanced).pretty },
+    { name :=
+        "Q4: an interrupt with inputs queued pauses the queue, so the interrupted turn's end sends nothing and keeps the queue; with none queued it changes nothing"
+      run := do
+        let interrupted := (withQueue .inFlight).interrupted
+        let ended := interrupted.apply (.turnEnded .interrupted)
+        let idle : Record := { opened with turn := .inFlight }
+        saw
+            (interrupted.transcript.paused && ended.turn == .idle &&
+              ended.advance == (ended, none) &&
+              ended.transcript.queued == #["b", "c"] &&
+              idle.interrupted == idle)
+            (repr ended).pretty },
+    { name :=
+        "Q5: a send resumes a paused queue: idle, it orders the oldest now and queues the new input after the rest; in flight, it queues the new input; an empty send orders the oldest, and with nothing queued is refused"
+      run := do
+        let paused (turn : TurnState) : Record :=
+          let held := withQueue turn
+          { held with transcript := held.transcript.pauseQueue }
+        let idle := accepted? ((paused .idle).send (some "d"))
+        let inFlight := accepted? ((paused .inFlight).send (some "d"))
+        let empty := accepted? ((paused .idle).send none)
+        saw
+            ((idle.map fun (record, now) =>
+                  (now, record.transcript.queued, record.transcript.paused, record.turn)) ==
+                some (some "b", #["c", "d"], false, .pending) &&
+              (inFlight.map fun (record, now) =>
+                  (now, record.transcript.queued, record.transcript.paused, record.turn)) ==
+                some (none, #["b", "c", "d"], false, .inFlight) &&
+              (empty.map fun (record, now) => (now, record.transcript.queued)) ==
+                some (some "b", #["c"]) &&
+              refusal? (opened.send none) == some .noInput)
+            (repr idle).pretty },
+    { name :=
+        "Q6: clearing the queue empties and unpauses it and says how many it held; with nothing queued it is refused"
+      run := do
+        let held := (withQueue .inFlight).interrupted
+        saw
+            ((accepted? held.clearQueue).map
+                  (fun (record, count) =>
+                    (record.transcript.queued, record.transcript.paused, count,
+                      record.transcript.blocks == held.transcript.blocks)) ==
+                some (#[], false, 2, true) &&
+              refusal? opened.clearQueue == some .queueEmpty)
+            (repr (accepted? held.clearQueue)).pretty },
+    { name :=
+        "Q7: a restart with inputs queued notes how many were not sent before the restart and empties the queue; with none it notes the restart alone; a session's end keeps the queue and pauses it"
+      run := do
+        let two := (withQueue .inFlight).restarted
+        let one := (queuing opened ["b"]).restarted
+        let none_ := opened.restarted
+        let ended := (withQueue .inFlight).ended "stopped"
+        saw
+            (two.transcript.blocks.toList.drop 1 ==
+                [.note "queue cleared: 2 inputs not sent", .note "session restarted"] &&
+              two.transcript.queued.isEmpty &&
+              !two.transcript.paused &&
+              one.transcript.blocks ==
+                #[.note "queue cleared: 1 input not sent", .note "session restarted"] &&
+              none_.transcript.blocks == #[.note "session restarted"] &&
+              ended.transcript.queued == #["b", "c"] &&
+              ended.transcript.paused)
+            (repr two.transcript).pretty },
+    { name :=
+        "Q8: a refused input of the record's session pauses the queue, and one of an earlier session does not"
+      run := do
+        let pending := withQueue .pending
+        let refused := pending.ordered 1 "repl-send" (.input "a") (.error .ended)
+        let late := pending.ordered 0 "repl-send" (.input "a") (.error .ended)
+        saw
+            (refused.transcript.paused && refused.transcript.queued == #["b", "c"] &&
+              refused.advance == (refused, none) &&
+              !late.transcript.paused)
+            (repr refused.transcript).pretty },
     { name :=
         "a clear empties the transcript and drops the landings, keeping the session and the status; it is refused while a turn waits or is in flight"
       run := do
@@ -339,6 +466,23 @@ def recordChecks : List Check :=
             (running.turnEnded 0 && !running.turnEnded 1 && !running.turnEnded 2 &&
               ended.turnEnded 1)
             "ended" },
+    { name :=
+        "a record with a paused queue reads back as itself, and an argument list of the shape before the queue is refused"
+      run := do
+        let held := (withQueue .inFlight).interrupted
+        let before :=
+          [.nat opened.number, .nat opened.buffer, .str opened.backend] ++
+            opened.context.toArguments ++
+            [.bool true, .nat 1, .str "open", .str "idle", .bool false] ++
+            ReplApi.Arguments.array Block.toArguments opened.transcript.blocks ++
+            Field.arrayToArguments opened.status ++
+            ReplApi.Arguments.array Landing.toArguments opened.landings
+        saw
+            (Record.ofArguments? held.toArguments == some held &&
+              Record.decode held.encode == some held &&
+              Record.ofArguments? opened.toArguments == some opened &&
+              Record.ofArguments? before == none)
+            (repr held.toArguments).pretty },
     { name := "a tree that is no record's is refused"
       run := do
         saw

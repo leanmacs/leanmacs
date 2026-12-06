@@ -3,7 +3,9 @@
 Status: the backend port is built (repl-mode phase 1): the interface
 package `repl-api` (`packages/repl-api/`), its fake backend and its
 contract check. The REPL buffer is built (phase 2): the default package
-`repl` (`packages/repl/`), over the point, tested on the fake alone. Every
+`repl` (`packages/repl/`), over the point, tested on the fake alone. The
+input region's send queue and its completion hook are built (phase 3).
+Every
 real backend is a later phase of rdm:roadmap/repl-mode; nothing evaluates
 scratch input yet.
 
@@ -289,10 +291,11 @@ it shows and every rule it follows is decided by pure modules under
 |---|---|---|---|
 | `repl [backend]` (ex) | none | none | Opens the REPL of a backend (above). Refused with `repl: no REPL backend is registered` and `repl: no backend named <x>`. |
 | `repl-activate` (role `activate`) | `RET` | `RET` | In the input area, `repl-send`; elsewhere, `repl-goto-input`. |
-| `repl-send` (ex) | `C-c s` | `SPC m s` | Sends the region, trimmed. Refused, the region kept, with `no input`, `the session is not started yet`, `the session has ended` and `a turn is in flight`. On acceptance the input is recorded in the history, its turn written and the region emptied. |
-| `repl-interrupt` (ex) | `C-c c` | `SPC m c` | Orders an interrupt, or says `no turn in flight`. |
+| `repl-send` (ex) | `C-c s` | `SPC m s` | Sends the region, trimmed; mid-turn, queues it (phase 3, "The send queue"). An empty region resumes a paused queue. Refused, the region kept, with `no input` (nothing queued either), `the session is not started yet` and `the session has ended`. On acceptance the input is recorded in the history, its turn or queued row written and the region emptied. |
+| `repl-interrupt` (ex) | `C-c c` | `SPC m c` | Orders an interrupt, pausing the send queue, or says `no turn in flight`. |
 | `repl-restart` (ex) | `C-c r` | `SPC m r` | Orders a stop and starts a fresh session of the same backend and context in the same buffer once it has ended; at once when it has. |
-| `repl-clear` (ex) | `C-c l` | `SPC m l` | Empties the transcript, keeping the region, the session and the history; refused mid-turn. |
+| `repl-clear` (ex) | `C-c l` | `SPC m l` | Empties the transcript, keeping the region, the session, the history and the send queue; refused mid-turn. |
+| `repl-clear-queue` (ex) | `C-c Q` | `SPC m Q` | Empties the send queue and clears its pause: `cleared <n> queued input(s)`, or `the queue is empty`. |
 | `repl-previous-input`, `repl-next-input` | `C-c P`, `C-c N` | `SPC m P`, `SPC m N` | The history walk. |
 | `repl-next-turn`, `repl-previous-turn` | `C-c t`, `C-c T` | `C-n`, `C-p`, `SPC m t`, `SPC m T` | To the next or previous turn's input row; never wraps, and says `no turn after the cursor` (or `before`) at either end. |
 | `repl-goto-input` | `C-c i` | `SPC m i` | Puts the cursor at the region's end. |
@@ -369,8 +372,120 @@ pinned by `ReplTest.recordChecks`: a batch's events applied
 appends a new one), a session's start (`Record.started`), its end
 (`Record.ended`), a restart (`Record.restarted`), an order's reply
 (`Record.ordered`), a send and a clear with their refusals (`Record.send`,
-`Record.clear`) and a send's landing (`Record.land`). `Repl.lean` reads
+`Record.clear`), a send's landing (`Record.land`), and the send queue's
+(phase 3): its advance (`Record.advance`), an interrupt's pause
+(`Record.interrupted`) and its clear (`Record.clearQueue`). The queue and
+its pause are written after the transcript's blocks. `Repl.lean` reads
 the record, calls the transition and writes the result.
+
+## The send queue (phase 3)
+
+An input sent while a turn waits or is in flight waits its turn instead of
+being refused. The queue is the transcript's (`Transcript.queued`, oldest
+first, and `Transcript.paused`); which input goes when is decided by the
+record's pure transitions (`Repl/Record.lean`: `Record.send`, `advance`,
+`interrupted`, `clearQueue`, `restarted`, `ended` and `ordered`), pinned by
+`ReplTest.recordChecks`; `Repl.lean` advances the record after every batch,
+order reply and session end, and orders what the advance gives.
+
+- **Queued** (Q1): a send while a turn is pending or in flight is accepted
+  and recorded in the history at once, and the region emptied; nothing is
+  said in the echo area, since the queued row shows it. A send before the
+  session has started or after it has ended is still refused.
+- **Drawn** (Q2): after the transcript's last block, before the marker, a
+  note row `-- queued` (or `-- queued (paused)`), then each queued input,
+  oldest first, as `> ` in `repl.prompt` and its text in `repl.queued`
+  (faint). Queued rows are not turns, so `t` and `T` skip them; they sit
+  before the marker, so a landing's last row counts them.
+- **Sent in order** (Q3): when the turn before it ends, the oldest queued
+  input is sent, one a turn, as the protocol keeps. An input sent from the
+  queue lands no view, so the queue's progress never moves a reader.
+- **An interrupt pauses it** (Q4): an accepted `repl-interrupt` with inputs
+  queued pauses the queue, and nothing is sent while it is paused. The
+  pause is set when the command runs, not when the turn's `interrupted`
+  ending arrives, so a turn that ended `completed` just before the
+  interrupt was taken cannot let the next input slip through.
+- **Resumed by a send** (Q5): any accepted send clears the pause. With the
+  turn idle, the oldest queued input is sent now and the new text queued
+  after the rest; with a turn still in flight, the new text is queued and
+  the oldest goes when that turn ends. A send with an empty region resumes
+  a paused queue, so nothing need be typed; with nothing queued it is
+  refused `no input`.
+- **Cleared** (Q6): `repl-clear-queue` (`C-c Q`, `SPC m Q`, and ex) empties
+  the queue and its pause and says how many inputs it held, or that it is
+  empty. `Q` is free in repl's and acp's locals, and keeps `q` for a later
+  quit.
+- **A restart clears it and says so** (Q7): `-- queue cleared: <n> input(s)
+  not sent`, then `-- session restarted`. While a restart waits for the
+  session's end, nothing is sent from the queue. A session that ends by
+  itself keeps its queue shown, paused; a send is refused `the session has
+  ended`, and `repl-clear-queue` or `repl-restart` clears it. A send is
+  never dropped silently.
+- **A refused input pauses it** (Q8): a backend that refused one input is
+  not handed the next unasked. So does an order job that cannot start.
+- **`repl-clear` keeps it** (Q9): it empties the transcript's blocks and
+  keeps the queue and its pause, and is still refused mid-turn.
+
+## Completion at point (phase 3)
+
+`repl` registers one at-point source, `repl`, in the mode's `atPoint` list
+(`Repl/Complete.lean`, pure; `Repl/Complete/Listed.lean`, on the editor),
+which hands the input region's text and the cursor's offset to the
+session's backend as the completion query (`ReplApi.Query.complete`).
+
+- **Region only** (C2): it answers only in a REPL buffer whose session is
+  open, with the cursor at or after the input region's start; its region
+  is from the region's start to the cursor, completed from the source
+  `repl` (category `repl`). The marker's row and the transcript answer
+  none, so the chain's next source is asked. It is asked on a key and on a
+  backend trigger, never on a pause.
+- **Triggers from the registration** (C1): an at-point source's triggers
+  are fixed when it is registered, and each backend has its own, registered
+  by other packages after `repl`'s setup. So the source declares every
+  printable ASCII punctuation character (`Complete.triggerCharacters`) and
+  answers a typed one only when the buffer's backend lists it in
+  `completionTriggers`, read through `Backend.named`; any other punctuation
+  asks once and answers none. A backend trigger outside ASCII punctuation
+  is asked only by a key (an open question below).
+- **The mapping** (C3): a backend candidate, in characters of the region's
+  text, is offered only when `start ≤ stop ≤` the cursor's offset, as the
+  region's first `start` characters and then its text, labelled its label
+  or else its text, with its annotation. One reaching past the cursor is
+  dropped: accepting replaces the text before the cursor and keeps the
+  rest.
+- **Asked once** (C4): the source answers later (`Source.answeringLater`,
+  `Reask.never`, not filtered): the backend is asked once a session at
+  point, and the core's style narrows its candidates as more is typed. The
+  generation the order carries, which the core checks, is enough: a
+  candidate's text is relative to the region's start, which the session's
+  marker holds.
+
+The answer never blocks the editor thread:
+
+1. A typed trigger, or `C-SPC`, asks the source, which reads the store
+   `repl-sessions`, the buffer's text and the backend's registration, and
+   answers a region at once: no `IO`, nothing waited on.
+2. The loop starts the source's job `repl-complete`, registered over
+   `Completion.handing`, which only hands the order to the editor thread.
+3. `hand` (editor thread) checks the order's view still has its session at
+   point at the order's generation, on a REPL buffer whose session is
+   open, reads the region's text and the cursor's character offset, and
+   starts the job `repl-ask` over the backend point; when anything is
+   missing or the job is refused, the source is answered with nothing.
+4. `repl-ask` (a job) asks `backend.ask session (.complete text offset)`
+   and finishes with `answered`.
+5. `answered` (editor thread) maps the reply and adds the candidates to
+   the session at point, then answers the source; a refusal or `none`
+   answers with nothing. A stale generation, or a session closed since, is
+   dropped by the core.
+
+Pinned by `ReplTest.completeChecks` (the mapping, the triggers, where it
+answers, the ask's arguments), `ReplTest.listedChecks` (the source on the
+models, held to the core's `AtPointContract` with the region the whole
+text and empty after it, and answering none before the region on every
+occasion) and `ReplTest.Linked.completionChecks` (typing `/` in
+`fake-agent`'s region lists its annotated candidates, a backend with no
+triggers is asked nothing, and the transcript offers nothing).
 
 ## Ownership
 
@@ -413,13 +528,23 @@ conventions; the owner may revise any of them.
    input echoed `> ` and its text; `-- interrupted`, `-- failed: <words>`,
    `-- session ended: <how>` and `-- session restarted`; a diagnostic
    `<line>:<column>: <text>`.
-9. **Refusals**: a send mid-turn says `repl-send: a turn is in flight` and
-   keeps the region (phase 3's queue replaces it); `repl-clear` mid-turn is
-   refused; `repl-restart` stops and starts afresh in the same buffer.
+9. **Refusals**: a send mid-turn is no longer refused: phase 3's queue
+   replaced `repl-send: a turn is in flight` (rule 11); `repl-clear`
+   mid-turn is refused; `repl-restart` stops and starts afresh in the same
+   buffer.
 10. **A turn that will get no more events is closed, not dropped**: its
     input row stays, ended `-- failed: not taken` for a refused input and
     `-- failed: the session ended` for a session that ended before the
     turn did, so the transcript shows what was sent and what became of it.
+11. **The send queue** (2026-12-06, phase 3): Q1 to Q9 of "The send
+    queue" above: queued mid-turn and shown, sent in order, paused by an
+    interrupt on the command, resumed by any send (an empty one among
+    them), cleared by `C-c Q` and by a restart, which says so, paused by a
+    refused input and by the session's end, and kept by `repl-clear`.
+12. **Completion at point** (2026-12-06, phase 3): C1 to C4 of "Completion
+    at point" above: region only, triggers from the backend's
+    registration over a static set of ASCII punctuation, the mapping of a
+    candidate, and asked once a session.
 
 ## How the Vim behaviour is checked
 
@@ -454,8 +579,8 @@ conventions; the owner may revise any of them.
 
 - **Phase 2** (built) added the events' command-argument codec to
   `repl-api` (`ReplApi/Arguments.lean`) and the REPL buffer, above.
-- **Phase 3** adds the send queue, which keeps to one input a turn, and the
-  at-point completion source over `Query.complete`.
+- **Phase 3** (built) added the send queue, which keeps to one input a
+  turn, and the at-point completion source over `Query.complete`, above.
 - **Phase 4** renders Markdown and rich content.
 - **Phases 5 to 7** make `acp`'s agent chat a backend: its registration
   with a minor mode, its items as rich content, and resume.
@@ -468,3 +593,9 @@ conventions; the owner may revise any of them.
 - A backend whose session is a child that one job holds needs a service to
   take orders from other jobs, since the core gives a job no inbox. Phases
   8 and 9 decide how theirs do; no core change is made for it here.
+- **Per-buffer at-point triggers in the core.** The at-point source `repl`
+  declares every ASCII punctuation character and filters by the buffer's
+  backend (rule 12), so a backend trigger outside ASCII punctuation is
+  asked only by a key, and any punctuation typed in a REPL buffer asks once.
+  Letting a source's triggers depend on the buffer would end both; it is a
+  core change, out of phase 3's scope.

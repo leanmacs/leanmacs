@@ -19,8 +19,6 @@ criterion it confirms.
 - **Interrupt** (criterion 3): over `lines`, `C-c c` mid-turn orders an
   interrupt, the turn ends `-- interrupted`, and a following send is
   accepted.
-- **The mid-turn refusal** (criterion 4): a send mid-turn says so and keeps
-  the region; the fake was handed one input and the history holds one.
 - **History** (criterion 5): `C-c P` and `C-c N` walk the sent inputs and
   put the draft back, and a second host over the first's files, as after a
   restart, walks the inputs the first sent.
@@ -35,6 +33,15 @@ criterion it confirms.
 - **A selection across writes** (criterion 8): a selection across two
   transcript rows, its head on the transcript's last line, keeps its ends
   and text through each write and the turn's end.
+- **The send queue** (phase 3, `queueChecks`): two inputs sent mid-turn
+  are drawn queued, recorded in the history and the region emptied, and
+  are ordered one a turn as each turn ends (criterion 1); an interrupt with
+  inputs queued orders nothing more, the queue drawn paused, checked once
+  the stage is at rest (criterion 2); the next send, or an empty one,
+  orders the oldest queued input first (criterion 3); `C-c Q` empties the
+  queue, so nothing of it is ordered, and says so, or that it is empty
+  (criterion 4); and a restart clears the queue and says how many inputs
+  were not sent.
 - **The return key and the refusals**: `C-c i` and `RET` from the
   transcript put the cursor at the region's end, after the draft, sending
   nothing; `RET` in the input area sends; `repl-send` refuses an empty or
@@ -171,25 +178,6 @@ def turnChecks (context : HostContext) : List Check :=
               (transcript == "transcript: > go | line 1 | line 2 | -- interrupted | > " &&
                 orders == #[.input "go", .interrupt, .input "again"])
               s!"{transcript}; {repr orders}" },
-    { name :=
-        "criterion 4: sending while the fake is mid-turn is refused with a message, the region keeps its text, and nothing is sent or recorded"
-      run :=
-        withRepl context lines fun session fake => do
-          unless ← openedRepl session "fake-lean" do
-            return false
-          unless ← sent session "go" do
-            return false
-          unless ← typed session "second" do
-            return false
-          pressLocal session "s"
-          let echo ← echoed session
-          let input ← inputOf session
-          let history ← echoAfter session s!"{historyProbe} fake-lean"
-          saw
-              (echo == "repl-send: a turn is in flight" && regionHolds input "second" &&
-                (← inputsOf fake) == #["go"] &&
-                history == "history: go")
-              s!"{echo}; {input}; {history}" },
     { name :=
         "criterion 5: the history walk puts earlier inputs in the region, newest first, refuses past the oldest, and puts the draft back after the newest"
       run :=
@@ -675,9 +663,170 @@ def bufferChecks (context : HostContext) : List Check :=
           saw ((← ordersOf fake).contains .stop && (← fake.quiescent) && repls == "repls: ")
               s!"{repls}; {repr (← ordersOf fake)}" }]
 
+/-- Opens `fake-lean` and sends `a`, whose turn's first beat the fake sends
+as it takes the input, so it is in flight, then sends `b` and `c`, which are
+queued. -/
+def queuedTwo (session : Session) : IO Bool := do
+  unless ← openedRepl session "fake-lean" do
+    return false
+  unless ← sent session "a" do
+    return false
+  unless ← sent session "b" do
+    return false
+  sent session "c"
+
+/-- Presses `C-c s` with the region empty, and steps to rest. -/
+def sentEmpty (session : Session) : IO Bool := do
+  unless ← exStepped session s!"{cursorToRow} input" do
+    return false
+  pressLocal session "s"
+  return true
+
+/-- The checks of the send queue (phase 3). -/
+def queueChecks (context : HostContext) : List Check :=
+  [{  name :=
+        "phase 3 criterion 1: two inputs sent while the fake is mid-turn are shown as queued, and are sent one after another, in order, as each turn ends"
+      run :=
+        withRepl context Fake.echo fun session fake => do
+          unless ← queuedTwo session do
+            return false
+          let queued ← transcriptOf session
+          let input ← inputOf session
+          let ordersQueued ← ordersOf fake
+          let history ← echoAfter session s!"{historyProbe} fake-lean"
+          stepTurn session fake
+          paused session
+          let second ← transcriptOf session
+          let ordersSecond ← ordersOf fake
+          stepTurn session fake
+          paused session
+          let third ← transcriptOf session
+          let ordersThird ← ordersOf fake
+          stepTurn session fake
+          paused session
+          let final ← transcriptOf session
+          saw
+              (queued == "transcript: > a | a | -- queued | > b | > c | > " &&
+                says input "text [], " &&
+                ordersQueued == #[.input "a"] &&
+                history == "history: a | b | c" &&
+                second == "transcript: > a | a | > b | b | -- queued | > c | > " &&
+                ordersSecond == #[.input "a", .input "b"] &&
+                third == "transcript: > a | a | > b | b | > c | c | > " &&
+                ordersThird == #[.input "a", .input "b", .input "c"] &&
+                final == "transcript: > a | a | > b | b | > c | c | > ")
+              s!"{queued}; {input}; {repr ordersQueued}; {history}; {second}; {repr ordersSecond}; {third}; {repr ordersThird}; {final}" },
+    { name :=
+        "phase 3 criterion 2: interrupting while inputs are queued ends the turn in flight and sends nothing else, the queued inputs shown as queued and paused"
+      run :=
+        withRepl context lines fun session fake => do
+          unless ← queuedTwo session do
+            return false
+          pressLocal session "c"
+          paused session
+          paused session
+          let transcript ← transcriptOf session
+          let orders ← ordersOf fake
+          saw
+              (orders == #[.input "a", .interrupt] &&
+                transcript ==
+                  "transcript: > a | line 1 | -- interrupted | -- queued (paused) | > b | > c | > ")
+              s!"{transcript}; {repr orders}" },
+    { name :=
+        "phase 3 criterion 3: after such an interrupt, the next send sends the oldest queued input first, and queues the new one after the rest"
+      run :=
+        withRepl context lines fun session fake => do
+          unless ← queuedTwo session do
+            return false
+          pressLocal session "c"
+          paused session
+          unless ← sent session "d" do
+            return false
+          let transcript ← transcriptOf session
+          let orders ← ordersOf fake
+          saw
+              (orders == #[.input "a", .interrupt, .input "b"] &&
+                transcript ==
+                  "transcript: > a | line 1 | -- interrupted | > b | -- queued | > c | > d | > ")
+              s!"{transcript}; {repr orders}" },
+    { name :=
+        "phase 3 criterion 3: after such an interrupt, an empty send sends the oldest queued input and keeps the rest queued"
+      run :=
+        withRepl context lines fun session fake => do
+          unless ← queuedTwo session do
+            return false
+          pressLocal session "c"
+          paused session
+          unless ← sentEmpty session do
+            return false
+          let transcript ← transcriptOf session
+          let orders ← ordersOf fake
+          saw
+              (orders == #[.input "a", .interrupt, .input "b"] &&
+                transcript ==
+                  "transcript: > a | line 1 | -- interrupted | > b | -- queued | > c | > ")
+              s!"{transcript}; {repr orders}" },
+    { name :=
+        "phase 3 criterion 4: the clear command empties the queue, nothing queued is sent afterwards, and a second clear says the queue is empty"
+      run :=
+        withRepl context lines fun session fake => do
+          unless ← queuedTwo session do
+            return false
+          pressLocal session "Q"
+          let cleared ← echoed session
+          let transcript ← transcriptOf session
+          for _ in [0:3] do
+            stepTurn session fake
+          paused session
+          let orders ← ordersOf fake
+          pressLocal session "Q"
+          let again ← echoed session
+          saw
+              (cleared == "repl-clear-queue: cleared 2 queued inputs" &&
+                transcript == "transcript: > a | line 1 | > " &&
+                orders == #[.input "a"] &&
+                again == "repl-clear-queue: the queue is empty")
+              s!"{cleared}; {transcript}; {repr orders}; {again}" },
+    { name :=
+        "phase 3 criterion 4: a paused queue cleared sends nothing of it, and the next send sends only its own input"
+      run :=
+        withRepl context lines fun session fake => do
+          unless ← queuedTwo session do
+            return false
+          pressLocal session "c"
+          paused session
+          pressLocal session "Q"
+          unless ← sent session "d" do
+            return false
+          let orders ← ordersOf fake
+          let transcript ← transcriptOf session
+          saw
+              (orders == #[.input "a", .interrupt, .input "d"] &&
+                transcript == "transcript: > a | line 1 | -- interrupted | > d | > ")
+              s!"{transcript}; {repr orders}" },
+    { name :=
+        "restarting with inputs queued clears the queue and says so, and the fresh session is sent none of them"
+      run :=
+        withRepl context lines fun session fake => do
+          unless ← queuedTwo session do
+            return false
+          pressLocal session "r"
+          paused session
+          paused session
+          let transcript ← transcriptOf session
+          let orders ← ordersOf fake
+          let starts := (← fake.log).filter (· matches .start ..)
+          saw
+              (says transcript "-- queue cleared: 2 inputs not sent | -- session restarted | > " &&
+                !says transcript "-- queued" &&
+                orders == #[.input "a", .stop] &&
+                starts.size == 2)
+              s!"{transcript}; {repr orders}" }]
+
 /-- Every check of the REPL buffer, over `context`. -/
 def replChecks (context : HostContext) : List Check :=
-  pathChecks context ++ turnChecks context ++ landingChecks context ++ keyChecks context ++
+  pathChecks context ++ turnChecks context ++ queueChecks context ++ landingChecks context ++
+    keyChecks context ++
     bufferChecks context
 
 end ReplTest.Linked

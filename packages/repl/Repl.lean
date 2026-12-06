@@ -6,6 +6,7 @@ import Editor.Jumps
 import Editor.Links
 import Editor.Mode
 import EvilApi
+import Repl.Complete
 import Repl.Generated
 import Repl.History
 import Repl.Input
@@ -45,23 +46,27 @@ record, calls the transition and writes the result.
   cursor in the input area, at or after the transcript's end
   (`Input.inInput`), and `repl-goto-input` anywhere else.
 - `repl-send` (localleader `s`, ex): sends the region's text, trimmed
-  (`Input.inputOf?`). Refused, the region kept exactly, with
-  `repl-send: no input`, and as `Record.send` refuses it,
-  `… the session is not started yet`, `… the session has ended` and
-  `… a turn is in flight`. On acceptance the
-  input is recorded in its backend's history, the turn's input row is
-  written, the region emptied, and the job `repl-order` started with the
-  input; a send made with the cursor in the input area lands it
-  (`Repl/Landing.lean`, `Record.land`).
-- `repl-interrupt` (localleader `c`, ex): orders an interrupt, or says
+  (`Input.inputOf?`), or with the region empty resumes a paused queue, as
+  `Record.send` decides: mid-turn the input is queued. Refused, the region
+  kept exactly, with `repl-send: no input` (nothing queued either),
+  `… the session is not started yet` and `… the session has ended`. On
+  acceptance a typed input is recorded in its backend's history and the
+  region emptied, the buffer written again, and the input to order now, if
+  any, ordered (`dispatch`); an input ordered now by a send made with the
+  cursor in the input area lands it (`Repl/Landing.lean`, `Record.land`).
+- `repl-interrupt` (localleader `c`, ex): orders an interrupt and pauses
+  the send queue (`Record.interrupted`), or says
   `repl-interrupt: no turn in flight`.
 - `repl-restart` (localleader `r`, ex): orders the session to stop and
   starts a fresh session of the same backend and context in the same
   buffer once it has ended, noting `session restarted`
   (`Record.restarted`); with the session already ended, at once.
 - `repl-clear` (localleader `l`, ex): empties the transcript, keeping the
-  region, the session and the history; refused mid-turn with
-  `repl-clear: a turn is in flight` (`Record.clear`).
+  region, the session, the history and the send queue; refused mid-turn
+  with `repl-clear: a turn is in flight` (`Record.clear`).
+- `repl-clear-queue` (localleader `Q`, ex): empties the send queue and its
+  pause, saying `repl-clear-queue: cleared <n> queued input(s)`, or
+  `repl-clear-queue: the queue is empty` (`Record.clearQueue`).
 - `repl-previous-input` and `repl-next-input` (localleader `P` and `N`):
   the history walk (`Repl/History.lean`) over the backend's stored history;
   a shown input replaces the region and puts the cursor at its end. At
@@ -91,6 +96,14 @@ record, calls the transition and writes the result.
   session's events never land in an earlier session's turn.
 - `repl-started` opens the record (`Record.started`) and `repl-events`
   applies the batch (`Record.applyBatch`).
+- After a batch, an order's reply and a session's end, the record is
+  advanced (`settle`, `Record.advance`): the oldest queued input is sent
+  once the turn is idle and the queue not paused, ordered with sender
+  `repl-send` (`dispatch`), and an input whose order job cannot start is
+  closed as a refused one, which pauses the queue.
+
+Completion at point in the input region (the at-point source `repl`, the
+jobs `repl-complete` and `repl-ask`) is `Repl/Complete/Listed.lean`'s.
 
 Each change of a record writes the buffer's generated part again, whole,
 from the record (`redraw`): one splice of the layout (`Repl/Render.lean`)
@@ -137,6 +150,10 @@ def restartName : String :=
 /-- The command that empties the transcript. -/
 def clearName : String :=
   "repl-clear"
+
+/-- The command that empties the send queue. -/
+def clearQueueName : String :=
+  "repl-clear-queue"
 
 /-- The command that walks the history back. -/
 def previousInputName : String :=
@@ -388,6 +405,37 @@ def startSession (record : Record) : EditorM Unit := do
   | .ok () =>
     pure ()
 
+/-- Starts the order job with the input `text` for `record`'s session, sent
+by `repl-send`: the input a send or the queue's advance gives to order now.
+When the job cannot start, the turn waiting for it is closed as the
+session's refusal of it would close it (`Record.ordered`), which pauses the
+queue. Run once `record` is kept. -/
+def dispatch (record : Record) (text : String) : EditorM Unit := do
+  let some session := record.session | return
+  match
+    ←
+      startJob orderJob
+          (orderArguments record.number record.backend session sendName (.input text)) with
+  | .ok () =>
+    pure ()
+  | .error refusal =>
+    update record.number
+        (·.ordered session sendName (.input text) (.error (.refused refusal.describe)))
+
+/-- Keeps `record` advanced (`Record.advance`) and writes its buffer again,
+then orders the queued input the advance sends, if any. -/
+def settle (record : Record) : EditorM Unit := do
+  let (advanced, now) := record.advance
+  redraw advanced
+  if let some text := now then
+    dispatch advanced text
+
+/-- Applies `change` to the record of the REPL `number` and settles it
+(`settle`); nothing for a REPL there is none of. -/
+def advancing (number : Nat) (change : Record → Record) : EditorM Unit := do
+  let some record ← record? number | return
+  settle (change record)
+
 /-- `repl-ended`: the REPL and how its session ended (`Record.ended`); a
 restart waiting for the end starts a fresh session. -/
 def endedCommand (number : Nat) (how : String) : EditorM Unit := do
@@ -398,7 +446,7 @@ def endedCommand (number : Nat) (how : String) : EditorM Unit := do
     redraw fresh
     startSession fresh
   else
-    redraw record
+    settle record
 
 /-- The session job (the module docs). -/
 def sessionWork (backends : Array Backend) (arguments : List Argument) : Work := fun _ => do
@@ -428,7 +476,7 @@ def sessionWork (backends : Array Backend) (arguments : List Argument) : Work :=
 REPL `number` (the module docs). -/
 def orderedCommand (number session : Nat) (sender : String) (order : Order)
     (reply : Except Refusal Unit) : EditorM Unit :=
-  update number (·.ordered session sender order reply)
+  advancing number (·.ordered session sender order reply)
 
 /-- The order job: hands the session its order and finishes with the
 reply. -/
@@ -467,7 +515,7 @@ def startedCommand (call : Call) : EditorM Unit := do
 def eventsCommand (call : Call) : EditorM Unit := do
   let .nat number :: rest := call.arguments | return
   let some batch := Batch.ofArguments? rest | return
-  update number (·.applyBatch batch)
+  advancing number (·.applyBatch batch)
 
 /-! ## The user's commands -/
 
@@ -591,31 +639,34 @@ def sendCommand (call : Call) : EditorM Unit := do
   let some record ← ofCall? sendName call | return
   let id := call.target.window.buffer
   let some (_, region) ← regionOf id | message s!"{sendName}: no input"
-  let some text := Input.inputOf? region | message s!"{sendName}: no input"
-  let sent ←
+  let text := Input.inputOf? region
+  let (sent, now) ←
     match record.send text with
-    | .ok sent =>
-      pure sent
+    | .ok accepted =>
+      pure accepted
     | .error refused =>
       message s!"{sendName}: {refused.words}"
       return
   let fromInput ← inInputArea call
-  unless ← sendOrder sendName record (.input text) do
-    return
-  Workspace.setUnscoped History.historyStore
-      (History.recorded ((← editorState).workspaces.getUnscoped History.historyStore) record.backend
-        text)
-  dropWalk record.number
-  replaceRegion id ""
-  let turn := record.transcript.turns.size
+  if let some text := text then
+    Workspace.setUnscoped History.historyStore
+        (History.recorded ((← editorState).workspaces.getUnscoped History.historyStore)
+          record.backend text)
+    dropWalk record.number
+    replaceRegion id ""
   redraw sent
+  let some ordered := now | return
+  dispatch sent ordered
   unless fromInput do
     return
-  let some start := (Render.layout sent.transcript).turnRows[turn]? | return
+  let turn := sent.transcript.turns.size - 1
+  let some held ← record? record.number | return
+  unless held.turn == .pending do
+    return
+  let some start := (Render.layout held.transcript).turnRows[turn]? | return
   let view := call.target.window.id
   Jumps.placeCursor view start
   Generated.scrollToTop view start
-  let some held ← record? record.number | return
   save (held.land { view := view.index, turn, placed := start })
 
 /-- `repl-goto-input` (the module docs). -/
@@ -635,8 +686,8 @@ def interruptCommand (call : Call) : EditorM Unit := do
   let some record ← ofCall? interruptName call | return
   if record.turn == .idle then
     message s!"{interruptName}: no turn in flight"
-  else
-    discard <| sendOrder interruptName record .interrupt
+  else if ← sendOrder interruptName record .interrupt then
+    update record.number (·.interrupted)
 
 /-- `repl-restart` (the module docs). -/
 def restartCommand (call : Call) : EditorM Unit := do
@@ -660,6 +711,16 @@ def clearCommand (call : Call) : EditorM Unit := do
     redraw cleared
   | .error refused =>
     message s!"{clearName}: {refused.words}"
+
+/-- `repl-clear-queue` (the module docs). -/
+def clearQueueCommand (call : Call) : EditorM Unit := do
+  let some record ← ofCall? clearQueueName call | return
+  match record.clearQueue with
+  | .ok (cleared, count) =>
+    redraw cleared
+    message s!"{clearQueueName}: cleared {count} queued input{if count == 1 then "" else "s"}"
+  | .error refused =>
+    message s!"{clearQueueName}: {refused.words}"
 
 /-- One press of the history walk under `name` (`Repl/History.lean`): a shown
 input replaces the region, the cursor goes to the region's end and the
@@ -727,7 +788,9 @@ def closing (id : BufferId) : EditorM Unit := do
 region in the input area and goes to it elsewhere; the localleader's `s`,
 `c`, `r` and `l` send, interrupt, restart and clear, `P` and `N` walk the
 history, `t` and `T` move to the next and previous turn, and `i` goes to
-the input region. It fills neither `nextItem` nor `previousItem`, so the
+the input region, and `Q` clears the send queue; it asks the at-point
+source `repl` (`Repl/Complete/Listed.lean`). It fills neither `nextItem`
+nor `previousItem`, so the
 Vim scheme's `j` and `k` stay its line motions; under the Vim scheme its
 `C-n` and `C-p` move between turns. -/
 def mode : Editor.Mode :=
@@ -736,12 +799,14 @@ def mode : Editor.Mode :=
     locals :=
       [("s", sendName), ("c", interruptName), ("r", restartName), ("l", clearName),
         ("P", previousInputName), ("N", nextInputName), ("t", nextTurnName),
-        ("T", previousTurnName), ("i", gotoInputName)]
+        ("T", previousTurnName), ("i", gotoInputName), ("Q", clearQueueName)]
+    atPoint := [Complete.atPointName]
     roleDescs := [(Role.activate, "send the input region, or go to it")]
     localDescs :=
       [("s", "send the input region"), ("c", "interrupt the turn"), ("r", "restart the session"),
         ("l", "clear the transcript"), ("P", "previous input"), ("N", "next input"),
-        ("t", "next turn"), ("T", "previous turn"), ("i", "go to the input region")]
+        ("t", "next turn"), ("T", "previous turn"), ("i", "go to the input region"),
+        ("Q", "clear the send queue")]
     tuned :=
       [{  scheme := EvilApi.schemeName
           keys := [("C-n", nextTurnName), ("C-p", previousTurnName)] }] }

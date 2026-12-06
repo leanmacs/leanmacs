@@ -14,8 +14,10 @@ opening items before the first turn, one that crosses an input not yet
 taken among them; the session's end is a note; a turn closed not taken, or
 by its session's end before its start or mid-turn, is never matched again,
 so the next input's turn takes the next start and items, and the next
-session's opening items are an opening block; and a clear empties it. The
-test driver's root, `ReplTest/Model.lean`, runs them.
+session's opening items are an opening block; a clear empties its blocks.
+The queue of inputs sent mid-turn: enqueued oldest first, dequeued oldest
+first, paused, and cleared with its count; a clear keeps it, and no send,
+note, close or event touches it. The test driver's root, `ReplTest/Model.lean`, runs them.
 -/
 
 namespace ReplTest
@@ -191,6 +193,44 @@ def transcriptChecks : List Check :=
         saw
             (shown.clear == {} && shown.blocks.back? == some (.note "session restarted") &&
               shown.turns.size == 2)
-            (repr shown).pretty }]
+            (repr shown).pretty },
+    { name :=
+        "the queue: enqueue appends oldest first, dequeue gives the oldest and the rest, a pause sets the flag, and clearing the queue empties and unpauses it and says how many it cleared"
+      run := do
+        let queued := (({} : Transcript).enqueue "b").enqueue "c"
+        let paused := queued.pauseQueue
+        let (cleared, count) := paused.clearQueue
+        saw
+            (queued.queued == #["b", "c"] && !queued.paused &&
+              queued.dequeue? == some ("b", { queued with queued := #["c"] }) &&
+              ({} : Transcript).dequeue? == none &&
+              paused.paused &&
+              paused.queued == #["b", "c"] &&
+              cleared.queued.isEmpty &&
+              !cleared.paused &&
+              count == 2 &&
+              ({} : Transcript).clearQueue == ({}, 0))
+            (repr paused).pretty },
+    { name :=
+        "a clear empties the blocks and keeps the queue and its pause; a send, a note, a close and every event keep the queue and its pause"
+      run := do
+        let held := ((played Fake.echo ["1"]).enqueue "b").pauseQueue
+        let midTurn :=
+          (held.send "x").applyBatch
+            { events := #[.turnStarted, .add (Fake.plainItem "out-2" .output "partial")] }
+        let events : List Event :=
+          [.turnStarted, .add (Fake.plainItem "o" .output "a"), .append "o" "b",
+            .replace (Fake.plainItem "o" .note "c"), .turnEnded .interrupted,
+            .status #[{ name := "title", value := "t" }], .ended .stopped]
+        let keeps (transcript : Transcript) : Bool :=
+          transcript.queued == #["b"] && transcript.paused
+        saw
+            (held.clear.blocks.isEmpty && keeps held.clear && keeps (held.send "x") &&
+              keeps (held.note "n") &&
+              keeps (held.close "why") &&
+              keeps midTurn &&
+              events.all (fun event => keeps (held.apply event) && keeps (midTurn.apply event)) &&
+              keeps (held.apply (.add (Fake.plainItem "opening" .note "early"))))
+            (repr midTurn).pretty }]
 
 end ReplTest

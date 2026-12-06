@@ -1,5 +1,7 @@
 import ReplTest.Check
 import ReplTest.Repl
+import ReplTest.Repl.Complete
+import ReplTest.Repl.Complete.Listed
 import ReplTest.Repl.Generated.Follow
 import ReplTest.Repl.History
 import ReplTest.Repl.Input
@@ -29,6 +31,11 @@ imports the test modules and runs their checks:
   (`Repl/Landing.lean`);
 - `recordChecks`: a REPL's record through its arguments and its store,
   and each transition of it (`Repl/Record.lean`);
+- `completeChecks`: completion at point's pure rules: the backend's answer
+  mapped to candidates, the static triggers, where the source answers and
+  the ask job's arguments (`Repl/Complete.lean`);
+- `listedChecks`: the at-point source `repl` on the editor's models, held
+  to the core's at-point contract (`Repl/Complete/Listed.lean`);
 - `modeChecks`: the mode `repl`, its keys under the Vim scheme's name and
   the test scheme, and what the package registers (`Repl.lean`,
   `Repl/Compiled.lean`).
@@ -45,6 +52,8 @@ def ReplTest.checks : List ReplTest.Check :=
     ReplTest.followChecks ++
     ReplTest.landingChecks ++
     ReplTest.recordChecks ++
+    ReplTest.completeChecks ++
+    ReplTest.listedChecks ++
     ReplTest.modeChecks
 
 /-- Runs the checks and prints each that failed; the exit status is 1 when
