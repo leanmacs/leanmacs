@@ -53,7 +53,10 @@ record, calls the transition and writes the result.
   acceptance a typed input is recorded in its backend's history and the
   region emptied, the buffer written again, and the input to order now, if
   any, ordered (`dispatch`); an input ordered now by a send made with the
-  cursor in the input area lands it (`Repl/Landing.lean`, `Record.land`).
+  cursor in the input area lands it on that input's turn
+  (`Repl/Landing.lean`, `Record.land`), the oldest queued input's when the
+  send resumed the queue. A send that only queues lands nothing, nor does
+  one whose order closed its turn at once (the job could not start).
 - `repl-interrupt` (localleader `c`, ex): orders an interrupt and pauses
   the send queue (`Record.interrupted`), or says
   `repl-interrupt: no turn in flight`.

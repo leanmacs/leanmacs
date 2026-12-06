@@ -398,8 +398,11 @@ order reply and session end, and orders what the advance gives.
   (faint). Queued rows are not turns, so `t` and `T` skip them; they sit
   before the marker, so a landing's last row counts them.
 - **Sent in order** (Q3): when the turn before it ends, the oldest queued
-  input is sent, one a turn, as the protocol keeps. An input sent from the
-  queue lands no view, so the queue's progress never moves a reader.
+  input is sent, one a turn, as the protocol keeps. An input the queue
+  sends when a turn ends lands no view, and a send that only queues its
+  input lands none either, so the queue's progress never moves a reader:
+  a view in the transcript keeps its cursor and top row, and one in the
+  input area stays at the region.
 - **An interrupt pauses it** (Q4): an accepted `repl-interrupt` with inputs
   queued pauses the queue, and nothing is sent while it is paused. The
   pause is set when the command runs, not when the turn's `interrupted`
@@ -410,7 +413,10 @@ order reply and session end, and orders what the advance gives.
   after the rest; with a turn still in flight, the new text is queued and
   the oldest goes when that turn ends. A send with an empty region resumes
   a paused queue, so nothing need be typed; with nothing queued it is
-  refused `no input`.
+  refused `no input`. A resuming send made from the input area lands the
+  sending view, as any send does, on the turn it orders now: the oldest
+  queued input's, not the new text's, which is still queued. If that order
+  closes its turn at once (its job could not start, Q8), nothing lands.
 - **Cleared** (Q6): `repl-clear-queue` (`C-c Q`, `SPC m Q`, and ex) empties
   the queue and its pause and says how many inputs it held, or that it is
   empty. `Q` is free in repl's and acp's locals, and keeps `q` for a later

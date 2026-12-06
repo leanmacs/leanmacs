@@ -40,8 +40,13 @@ criterion it confirms.
   the stage is at rest (criterion 2); the next send, or an empty one,
   orders the oldest queued input first (criterion 3); `C-c Q` empties the
   queue, so nothing of it is ordered, and says so, or that it is empty
-  (criterion 4); and a restart clears the queue and says how many inputs
-  were not sent.
+  (criterion 4); on a sized frame, a send that only queues lands no view,
+  the cursor staying at the region's start and the top row held, a send
+  from the input area that resumes the queue after an interrupt lands on
+  the oldest queued input's turn, then its output, and the queue's advance
+  at a turn's end moves no view, in the transcript or in the input area
+  (Q3, Q5); and a restart clears the queue and says how many inputs were
+  not sent.
 - **The return key and the refusals**: `C-c i` and `RET` from the
   transcript put the cursor at the region's end, after the draft, sending
   nothing; `RET` in the input area sends; `repl-send` refuses an empty or
@@ -804,6 +809,106 @@ def queueChecks (context : HostContext) : List Check :=
               (orders == #[.input "a", .interrupt, .input "d"] &&
                 transcript == "transcript: > a | line 1 | -- interrupted | > d | > ")
               s!"{transcript}; {repr orders}" },
+    { name :=
+        "phase 3 Q3: a send mid-turn from the input area queues its input and lands no view: the cursor stays at the region's start and the top row holds"
+      run :=
+        withRepl context lines fun session fake => do
+          unless ← openedRepl session "fake-lean" do
+            return false
+          sized session
+          unless ← sent session "a" do
+            return false
+          unless ← typed session "b" do
+            return false
+          let top ← probed session scrollProbe
+          pressLocal session "s"
+          let input ← inputOf session
+          let topAfter ← probed session scrollProbe
+          let transcript ← transcriptOf session
+          saw
+              (transcript == "transcript: > a | line 1 | -- queued | > b | > " &&
+                says input "text [], head 0" &&
+                topIn topAfter == topIn top &&
+                (← ordersOf fake) == #[.input "a"])
+              s!"{transcript}; {input}; {top}; {topAfter}" },
+    { name :=
+        "phase 3 Q5: after an interrupt, a send from the input area that resumes the queue lands the view on the turn it orders now, the oldest queued input's, and then on that turn's output"
+      run :=
+        withRepl context lines fun session fake => do
+          unless ← openedRepl session "fake-lean" do
+            return false
+          sized session
+          unless ← sent session "a" do
+            return false
+          unless ← sent session "b" do
+            return false
+          unless ← sent session "c" do
+            return false
+          pressLocal session "c"
+          paused session
+          unless ← sent session "d" do
+            return false
+          let landed ← headOf session
+          let top ← probed session scrollProbe
+          let transcript ← transcriptOf session
+          stepTurn session fake
+          let output ← headOf session
+          let topOutput ← probed session scrollProbe
+          let turnRow := "> a\nline 1\n-- interrupted\n".utf8ByteSize
+          let outputRow := "> a\nline 1\n-- interrupted\n> b\n".utf8ByteSize
+          saw
+              (transcript ==
+                  "transcript: > a | line 1 | -- interrupted | > b | -- queued | > c | > d | > " &&
+                landed == some turnRow &&
+                topIn top == "3:0" &&
+                output == some outputRow &&
+                topIn topOutput == "3:0")
+              s!"{transcript}; {landed}; {top}; {output}; {topOutput}" },
+    { name :=
+        "phase 3 Q3: the queue's advance at a turn's end moves no view: a reader in the transcript keeps the cursor and the top row while the next queued input is sent and its output streams"
+      run :=
+        withRepl context lines fun session fake => do
+          unless ← openedRepl session "fake-lean" do
+            return false
+          sized session
+          unless ← sent session "a" do
+            return false
+          unless ← sent session "b" do
+            return false
+          unless ← exStepped session s!"{cursorToRow} 1" do
+            return false
+          let before ← headOf session
+          let top ← probed session scrollProbe
+          let mut held := true
+          for _ in [0:6] do
+            stepTurn session fake
+            held :=
+              held && (← headOf session) == before &&
+                topIn (← probed session scrollProbe) == topIn top
+          let transcript ← transcriptOf session
+          let orders ← ordersOf fake
+          saw
+              (held && before == some 4 && orders == #[.input "a", .input "b"] &&
+                transcript ==
+                  "transcript: > a | line 1 | line 2 | line 3 | > b | line 1 | line 2 | line 3 | > ")
+              s!"{before}; {top}; {transcript}; {repr orders}" },
+    { name :=
+        "phase 3 Q3: the queue's advance at a turn's end lands no view whose cursor is in the input area: it stays at the region's start"
+      run :=
+        withRepl context lines fun session fake => do
+          unless ← openedRepl session "fake-lean" do
+            return false
+          sized session
+          unless ← sent session "a" do
+            return false
+          unless ← sent session "b" do
+            return false
+          let mut inRegion := true
+          for _ in [0:4] do
+            stepTurn session fake
+            inRegion := inRegion && says (← inputOf session) "text [], head 0"
+          let orders ← ordersOf fake
+          saw (inRegion && orders == #[.input "a", .input "b"]) s!"{repr orders}" },
     { name :=
         "restarting with inputs queued clears the queue and says so, and the fresh session is sent none of them"
       run :=
