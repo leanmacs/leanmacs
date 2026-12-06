@@ -1336,7 +1336,10 @@ feeds attention, and the record still holds no transcript.
   agent's last message, trimmed and at most `AgentRecord.lineLimit` (80)
   characters. A reply comes as many chunks, so the record keeps where the
   line stands (`line`, a `MessageLine`: `closed`, `building` or
-  `complete`, each with the message's id), never the message's text.
+  `complete`, each with the message's id), never the message's text
+  beyond that line: `building` holds the line so far untrimmed, so a
+  space at its end still joins the next chunk's text, while `lastLine`
+  holds it trimmed after every chunk.
   `AgentRecord.heardChunk` grows the line while a chunk of the same message
   (an id-less chunk continues an id-less message) comes and the line is not
   done; whitespace is skipped while the line is empty, and the line is done

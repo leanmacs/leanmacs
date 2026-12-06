@@ -78,7 +78,9 @@ The agents list reads four more facts, none of which feeds attention:
 - **The last line** (`lastLine`) is the first line of the agent's last
   message, trimmed and at most `lineLimit` characters, built from the
   reply's chunks (`AgentRecord.heardChunk`) with no text of the message
-  kept: only where its line stands (`line`, a `MessageLine`). A chunk of
+  kept beyond that line: only where its line stands (`line`, a
+  `MessageLine`), which, while the line grows, holds it untrimmed, so a
+  space at its end still joins the next chunk's text. A chunk of
   another message, or one after a tool call, a permission request, a
   turn's end, the session's end, a message of the user's or a prompt,
   begins a new message; a user's message never sets it. A stop, `quiet`,
@@ -162,12 +164,14 @@ structure SessionItem where
 
 /-- Where the first line of the agent's message being heard stands
 (`AgentRecord.heardChunk`): the bookkeeping that builds `lastLine` from a
-reply's chunks, with no text of the message kept. -/
+reply's chunks, with no text of the message kept beyond that line. -/
 inductive MessageLine where
   /-- No message is being heard. -/
   | closed
-  /-- The first line of the message `message` is still growing. -/
-  | building (message : Option String)
+  /-- The first line of the message `message` is still growing: `held` is
+  its text so far, untrimmed, so a space at its end still joins the next
+  chunk's text, while `lastLine` holds it trimmed. -/
+  | building (message : Option String) (held : String)
   /-- The first line of the message `message` is done, and the rest of the
   message is ignored. -/
   | complete (message : Option String)
@@ -348,8 +352,9 @@ def fresh (record : AgentRecord) : AgentRecord :=
 
 /-- `held`, the line of a message so far, with `text`, the message's next
 chunk, taken in: whitespace skipped while the line is empty, and the line
-done, trailing whitespace trimmed, at the first line break or once it is
-`lineLimit` characters long. Says whether it is done. -/
+done at the first line break or once it is `lineLimit` characters long.
+Says whether it is done. The line is untrimmed: `heardChunk` trims its
+end. -/
 def lineOf (held text : String) : String × Bool :=
   go held text.toList
 where go (line : String) : List Char → String × Bool
@@ -357,7 +362,7 @@ where go (line : String) : List Char → String × Bool
     | char :: rest =>
       if line.isEmpty && char.isWhitespace then go line rest
       else
-        if char == '\n' then (line.trimAsciiEnd.toString, true)
+        if char == '\n' then (line, true)
         else
           let line := line.push char
           if line.length ≥ lineLimit then (line, true) else go line rest
@@ -369,12 +374,13 @@ line. The last line is none while the new message has no text. -/
 def heardChunk (record : AgentRecord) (messageId? : Option String) (text : String) : AgentRecord :=
   let grow (held : String) :=
     let (line, done) := lineOf held text
+    let shown := line.trimAsciiEnd.toString
     { record with
-      lastLine := if line.isEmpty then none else some line
-      line := if done then .complete messageId? else .building messageId? }
+      lastLine := if shown.isEmpty then none else some shown
+      line := if done then .complete messageId? else .building messageId? line }
   match record.line with
   | .complete message => if message == messageId? then record else grow ""
-  | .building message => if message == messageId? then grow (record.lastLine.getD "") else grow ""
+  | .building message held => if message == messageId? then grow held else grow ""
   | .closed => grow ""
 
 /-- Whether `event` ends the agent's message being heard: something other
@@ -535,10 +541,12 @@ def decodeItem? : Value → Option SessionItem
   | _ => none
 
 /-- Where a message's line stands as a tree: null when closed, otherwise a
-record of its message and whether its line is done. -/
+record of its message, whether its line is done and, while it grows, the
+text it holds. -/
 def encodeLine : MessageLine → Value
   | .closed => .null
-  | .building message => .record [("message", optional .str message), ("complete", .bool false)]
+  | .building message held =>
+    .record [("message", optional .str message), ("complete", .bool false), ("held", .str held)]
   | .complete message => .record [("message", optional .str message), ("complete", .bool true)]
 
 /-- Where a message's line stands, as a tree is it (`encodeLine`). -/
@@ -547,7 +555,10 @@ def decodeLine? : Value → Option MessageLine
   | .record fields => do
     let message ← optional? str? (field fields "message")
     let complete ← bool? (field fields "complete")
-    return if complete then .complete message else .building message
+    if complete then
+      return .complete message
+    let held ← str? (field fields "held")
+    return .building message held
   | _ => none
 
 /-- A record as a tree. -/

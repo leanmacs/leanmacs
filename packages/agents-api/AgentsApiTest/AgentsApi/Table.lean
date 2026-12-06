@@ -21,7 +21,8 @@ change but a rename, `quiet`, `fresh` and a restart and through the codec.
 The agents list's facts (agent-launcher-and-list phase 2): a batch's time
 as the last activity, kept by a stop and cleared by a restart; the first
 line of the agent's last message, built from its chunks and cut at
-`lineLimit`, begun again by a new message, ended or not by each kind of
+`lineLimit`, its end trimmed while it grows though a space it held still
+joins the next chunk, begun again by a new message, ended or not by each kind of
 event as the module docs say (one sample per `Event` constructor), never
 set by the user's and kept by a stop and a restart; a rename that sets or clears the user's
 name; an archive refused while the session runs and taken once it ended,
@@ -390,7 +391,7 @@ def tableChecks : List Check :=
             archived := true, line := .complete (some "msg-1") }
         let building : AgentRecord :=
           { r0 with
-            id := 3, lastLine := some "Do", line := .building none }
+            id := 3, lastLine := some "Do", line := .building none "Do " }
         let records := #[full, r0, facts, building]
         let codec := Table.store.codec Table.keep
         let tree := Table.store.encode records
@@ -522,6 +523,16 @@ def tableChecks : List Check :=
               r0.lastLine.isNone)
             s!"{lines}" },
     { name :=
+        "AC1 (agent-launcher-and-list phase 2): the last line is trimmed at its end while it grows, once the turn ends and where it is cut at eighty characters, and a space it held still joins the next chunk's text"
+      run := do
+        let ended := after r0 [chunk (some "msg-1") "All set. ", .event (.turnEnded 1 "end_turn")]
+        let half := after r0 [chunk (some "msg-1") "Hello "]
+        let whole := half.apply (chunk (some "msg-1") "world")
+        let cut := after r0 [chunk (some "msg-1") (xs 79 ++ " more")]
+        let lines := [ended.lastLine, half.lastLine, whole.lastLine, cut.lastLine]
+        saw (lines == [some "All set.", some "Hello", some "Hello world", some (xs 79)])
+            s!"{lines}" },
+    { name :=
         "AC1 (agent-launcher-and-list phase 2): a new message replaces the last line: after a tool call, a turn's end, a prompt or under another id; id-less chunks build one line; a user's message never sets it, and usage in the middle of a reply does not break it"
       run := do
         let first := after r0 [chunk (some "msg-1") "First"]
@@ -563,7 +574,7 @@ def tableChecks : List Check :=
         let heard := after r0 [chunk (some "msg-1") "Kept"]
         let kept := [heard.apply (.stopped "x"), heard.quiet, heard.fresh, heard.afterRestart]
         saw
-            (heard.line == .building (some "msg-1") &&
+            (heard.line == .building (some "msg-1") "Kept" &&
               kept.all fun record => record.lastLine == some "Kept" && record.line == .closed)
             s!"{repr (kept.map (·.lastLine))}" },
     { name :=
@@ -613,7 +624,7 @@ def tableChecks : List Check :=
             let set :=
               { row.record with
                 lastActivity := some 9, lastLine := some "L", userName := some "N"
-                archived := true, line := .building (some "m") }
+                archived := true, line := .building (some "m") "L" }
             let changed :=
               [row.record.apply (.renamed "N"), row.record.apply .archived,
                 row.record.apply (.heardAt 9)]
