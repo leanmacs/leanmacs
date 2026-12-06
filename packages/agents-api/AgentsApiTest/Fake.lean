@@ -287,6 +287,11 @@ def bashRunning : ToolCall :=
 def promptRefusal : String :=
   "the agent refuses the prompt"
 
+/-- The reply `table` gives the prompt `code`: a fenced `rust` block of two
+lines, then a paragraph. -/
+def codeReply : String :=
+  "```rust\nlet answer = 42;\nprintln!(\"{answer}\");\n```\n\nThe answer, printed.\n"
+
 /-- The agent the agent table's checks run several sessions of, each with
 its own id, `sess-0001` to `sess-0004`; what a prompt gives depends on its
 text:
@@ -299,6 +304,8 @@ text:
 - `bg`: the reply `Started.`, `call-bash-1` in progress, and the turn's
   end, `end_turn`, the call still in flight;
 - `refuse`: refused, `promptRefusal`, with no turn begun;
+- `code`: one message, `codeReply`, a fenced `rust` block of two lines and
+  a paragraph, then the turn's end, `end_turn`;
 - anything else: `conversation`'s turn, with its title `Example title`. -/
 def table : Script where
   sessionId := Contract.sessionId
@@ -312,6 +319,7 @@ def table : Script where
     | "bg" =>
       [.event (.chunk (some "msg-1") "Started."), .event (.toolCall bashRunning),
         .endTurn "end_turn"]
+    | "code" => [.event (.chunk (some "msg-code") codeReply), .endTurn "end_turn"]
     | _ => conversation.onPrompt turn text
   onAnswer ticket _ :=
     if ticket == 1 then [.event (.toolCall editCompleted), .endTurn "end_turn"] else []

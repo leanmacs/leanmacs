@@ -310,6 +310,21 @@ def fakeChecks : List Check :=
               afterAnswer == some #[.toolCall Fake.editCompleted, .turnEnded 1 "end_turn"])
             s!"ids {ids}, work {repr work}, ask {repr ask}, bg {repr bg}, done {repr done}, after {repr afterAnswer}" },
     { name :=
+        "the table's script answers code with one message of a fenced rust block of two lines and a paragraph, then the turn's end"
+      run := do
+        let fake ← Fake.new Fake.table
+        let completions ← Editor.Job.Completions.new
+        let service := fake.service completions
+        discard <| answered service completions (.open 0 Contract.cwd #[])
+        let sent ← answered service completions (.send 1 (.prompt "code"))
+        let events ← eventsNow service completions
+        saw
+            (sentFor sent (some 1) &&
+              events == some #[.chunk (some "msg-code") Fake.codeReply, .turnEnded 1 "end_turn"] &&
+              Fake.codeReply ==
+                "```rust\nlet answer = 42;\nprintln!(\"{answer}\");\n```\n\nThe answer, printed.\n")
+            s!"events {repr events}" },
+    { name :=
         "the table's script refuses a prompt of refuse before any turn begins: the model takes no send, and the next prompt is turn 1"
       run := do
         let fake ← Fake.new Fake.table
