@@ -8,7 +8,9 @@ import ReplTest.Check
 `transcriptChecks`: a REPL's transcript through the beats of `repl-api`'s
 fake scripts (`ReplApiTest/Fake.lean`). A sent input is a turn at once,
 and its items land in it, after its input and before any note; appends
-extend an item; a replace keeps the item's place; an interrupted or failed
+extend an item; a replace keeps the item's place; an append and a replace
+reach the last item of their id alone, so a later session's reuse of an id
+leaves the earlier session's item as it was; an interrupted or failed
 turn keeps its ending; items a session sent before its first input are
 opening items before the first turn, one that crosses an input not yet
 taken among them; the session's end is a note; a turn closed not taken, or
@@ -94,6 +96,25 @@ def transcriptChecks : List Check :=
               streamed.turns.map (fun turn => turn.items[1]?) ==
                 #[some (Fake.plainItem "b" .note "done")])
             (repr streamed).pretty },
+    { name :=
+        "an append and a replace reach only the last item of their id: after a session's end, a later session's item of the same id is the one changed"
+      run := do
+        let restarted (transcript : Transcript) : Transcript :=
+          (transcript.apply (.ended .stopped)).note "session restarted"
+        let streamed := playedTurn Fake.streams 1 "go" (restarted (played Fake.streams ["go"]))
+        let firstBeat :=
+          ({} : Transcript).send "go" |>.applyBatch
+            { events := (Fake.replaces.onInput 1 "go").headD #[] }
+        let replaced := playedTurn Fake.replaces 1 "go" (restarted firstBeat)
+        let itemsOf (transcript : Transcript) : Array (Array Item) := transcript.turns.map (·.items)
+        saw
+            (itemsOf streamed ==
+                #[#[Fake.plainItem "out-1" .output "one two three"],
+                  #[Fake.plainItem "out-1" .output "one two three"]] &&
+              itemsOf replaced ==
+                #[#[Fake.plainItem "note-1" .note "running"],
+                  #[Fake.plainItem "note-1" .note "done"]])
+            s!"{repr (itemsOf streamed)} {repr (itemsOf replaced)}" },
     { name := "a failed turn keeps its items in order and its ending, and an interrupted one its"
       run := do
         let failed := played Fake.fails ["x"]

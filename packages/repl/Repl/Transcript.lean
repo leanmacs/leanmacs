@@ -20,7 +20,11 @@ input sent, its items and how it ended), or a note of the REPL's own
     end, so an item the backend sent before it took the input stays above
     it (the protocol lets the two cross on the long poll);
   - `append` extends the item of its id, and `replace` puts the item in the
-    place of the one of its id, wherever it is;
+    place of the one of its id, wherever it is. Each reaches the last item
+    of its id alone: ids are unique within a session, and a later session's
+    items come after an earlier one's, so this is the current session's
+    item, and an earlier session's of the same id (a fresh session numbers
+    its items from the start again) is never changed;
   - `turnEnded` sets the ending of the turn in flight;
   - `ended` closes every turn not yet ended (`close`, with
     `sessionEndedWords`) and adds the note `session ended: <how>`
@@ -205,19 +209,25 @@ private def add (transcript : Transcript) (item : Item) : Transcript :=
       | _ => before.push (.opening #[item])
     { transcript with blocks := before ++ after }
 
-/-- `items` with each item of `id` changed by `change`. -/
-private def changeItems (items : Array Item) (id : String) (change : Item → Item) : Array Item :=
-  items.map fun item => if item.id == id then change item else item
+/-- `items` with the last item of `id` changed by `change`, if one is of
+it. -/
+private def changeLastItem (items : Array Item) (id : String) (change : Item → Item) :
+    Option (Array Item) :=
+  (items.reverse.findIdx? (·.id == id)).map fun back =>
+    let index := items.size - 1 - back
+    items.modify index change
 
-/-- `transcript` with each item of `id` changed by `change`. -/
+/-- `transcript` with the last item of `id` changed by `change`: the last item
+of `id` in the last block that holds one (the module docs). -/
 private def changeItem (transcript : Transcript) (id : String) (change : Item → Item) :
     Transcript :=
   { transcript with
     blocks :=
-      transcript.blocks.map fun
-        | .opening items => .opening (changeItems items id change)
-        | .turn turn => .turn { turn with items := changeItems turn.items id change }
-        | block => block }
+      changeLast transcript.blocks fun
+        | .opening items => (changeLastItem items id change).map .opening
+        | .turn turn =>
+          (changeLastItem turn.items id change).map fun items => .turn { turn with items }
+        | _ => none }
 
 /-- `transcript` with `event` applied (the module docs). -/
 def apply (transcript : Transcript) : Event → Transcript
