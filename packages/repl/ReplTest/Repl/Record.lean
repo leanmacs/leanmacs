@@ -10,8 +10,11 @@ and through its store's tree: one holding opening items, a turn of rich
 content in flight, a turn ended and a note, its status's fields and a
 landing of each stage, in each phase and turn state; and a tree that is
 not a record's is refused. A refused input of the record's session closes
-its turn not taken and one of an earlier session is only noted
-(`Record.ordered`), and a session's end closes every turn not yet ended
+its turn not taken and one of an earlier session is only noted; an
+accepted input's reply puts only a turn waiting for its start in flight,
+so one arriving after its turn's events leaves the turn as they put it; a
+refused interrupt or stop is only noted, and an accepted one changes
+nothing (`Record.ordered`). A session's end closes every turn not yet ended
 (`Record.ended`). A batch's events move the turn, the phase and the
 transcript (`Record.apply`, `Record.applyBatch`), and a status replaces
 the field of its name in place and appends a new one (`mergeFields`); a
@@ -121,6 +124,52 @@ def recordChecks : List Check :=
               late.transcript.blocks ==
                 restarted.transcript.blocks.push (.note "repl-send: the session has ended"))
             (repr late).pretty },
+    { name :=
+        "an accepted input's reply that arrives after its turn has started leaves the turn as its events put it: an ended turn stays idle and takes the next send, and a turn in flight stays in flight"
+      run := do
+        let sent : Record :=
+          { opened with
+            turn := .pending, transcript := ({} : Transcript).send "x" }
+        let started := sent.apply .turnStarted
+        let finished := started.apply (.turnEnded .completed)
+        let lateAfterEnd := finished.ordered 1 "repl-send" (.input "x") (.ok ())
+        let lateInFlight := started.ordered 1 "repl-send" (.input "x") (.ok ())
+        saw
+            (started.turn == .inFlight && finished.turn == .idle && lateAfterEnd.turn == .idle &&
+              lateAfterEnd == finished &&
+              accepted? (lateAfterEnd.send "y") ==
+                some
+                  { finished with
+                    turn := .pending, transcript := finished.transcript.send "y" } &&
+              lateInFlight.turn == .inFlight &&
+              lateInFlight == started)
+            (repr lateAfterEnd).pretty },
+    { name :=
+        "a refused interrupt or stop is noted as its sender and the refusal, leaving the turn and the phase as they were"
+      run := do
+        let inFlight : Record :=
+          { opened with
+            turn := .inFlight, transcript := (({} : Transcript).send "x").apply .turnStarted }
+        let interrupt :=
+          inFlight.ordered 1 "repl-interrupt" .interrupt (.error (.refused "not now"))
+        let stop := inFlight.ordered 1 "repl-restart" .stop (.error (.noSession 1))
+        saw
+            (interrupt.transcript.blocks ==
+                inFlight.transcript.blocks.push (.note "repl-interrupt: refused: not now") &&
+              interrupt == { inFlight with transcript := interrupt.transcript } &&
+              stop.transcript.blocks ==
+                inFlight.transcript.blocks.push (.note "repl-restart: no session 1") &&
+              stop == { inFlight with transcript := stop.transcript })
+            (repr (interrupt, stop)).pretty },
+    { name := "an accepted interrupt or stop leaves the record as it was"
+      run := do
+        let inFlight : Record :=
+          { opened with
+            turn := .inFlight, transcript := (({} : Transcript).send "x").apply .turnStarted }
+        saw
+            (inFlight.ordered 1 "repl-interrupt" .interrupt (.ok ()) == inFlight &&
+              inFlight.ordered 1 "repl-restart" .stop (.ok ()) == inFlight)
+            (repr (inFlight.ordered 1 "repl-interrupt" .interrupt (.ok ()))).pretty },
     { name :=
         "a session's end closes the turn waiting for its start and the one in flight, notes the end once, and forgets the session, its turn and its landings"
       run := do
