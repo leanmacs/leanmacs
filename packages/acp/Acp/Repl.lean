@@ -31,7 +31,11 @@ REPL backend, as built"). Every decision is pure (`Acp/Repl/State.lean`,
   or loads it on a resume, through `AgentsApi.Job`, owns the agent's
   child, tells the service it is open or refused, then applies each batch
   of the agents session at the service and hands back the renders it owes,
-  drawn by the chosen view. It posts nothing to the editor per batch.
+  drawn by the chosen view. It posts nothing to the editor per batch. A
+  session whose start was cancelled before it opened (repl's close of a
+  buffer whose session is starting) is abandoned at the service, which
+  refuses the pump's report that it opened, or its next batch: the pump
+  then ends, and its child with it.
 - **`acp-repl-open <n> <agent> <root> [resume]`** resolves the agent by name
   (`AgentsApi.Agent.named`) and starts the pump with its data, or with
   none, which the pump reports as a refused open; **`acp-repl-stop <n>`**
@@ -209,7 +213,9 @@ def pumpWork (views : Array ConversationView) (arguments : List Argument) : Work
     discard <| Job.done (.refused session refusal.describe)
     return pure ()
   | .ok opened =>
-    discard <| Job.done (.opened session opened resume.isSome)
+    -- A session nobody holds, its start cancelled, refuses the report:
+    -- the pump ends, and its child with it.
+    let .ok () ← Job.done (.opened session opened resume.isSome) | return pure ()
     for _ in [0:takeLimit] do
       match ← AgentsApi.Job.next opened.session with
       | .error refusal =>

@@ -32,6 +32,12 @@ thread (`Contract.inJob`).
   session `cancel`, and the turn ends interrupted.
 - **An agent config does not define**: a backend named after it refuses its
   start, `no such agent`, and the agents fake is handed nothing.
+- **A start cancelled while the session opens** (`startPackage`): the
+  start parked in `awaitOpened`, its post of `acp-repl-open` on the host's
+  queue, the host takes the post, which starts the pump, then the cancel,
+  as repl's close of a buffer whose session is starting cancels its
+  session job; stepped to rest, the pump has ended, the agent's child is
+  killed and nothing holds a request.
 
 None is of the wiring set: the root runs them in a plain group.
 -/
@@ -61,6 +67,37 @@ def checkPackage (work : ReplApi.Backend → JobM String) : Package :=
             let saw ← work backend
             return message s!"{replCheckName}: {saw}"
       commandWith replCheckName fun _ => discard <| startJob replCheckName }
+
+/-- The name of the check's command that starts its start job, keyed by its
+name, and of that job, which starts a session of the backend `claude-code`
+in the workspace's root. -/
+def replStartName : String :=
+  "test-repl-start"
+
+/-- The name of the check's command that cancels the start job, as repl's
+close of a buffer whose session is starting cancels its session job. -/
+def replCancelName : String :=
+  "test-repl-cancel"
+
+/-- A package whose command `test-repl-start` starts its keyed job, which
+starts a session of the backend `claude-code` and says how it went, and
+whose command `test-repl-cancel` cancels that job. -/
+def startPackage : Package :=
+  { name := "test-repl-start"
+    setup := do
+      Extension.workJob ReplApi.Backend replStartName fun backends _ _ => do
+          match ReplApi.Backend.choose backends Acp.claudeCode.name with
+          | none =>
+            return message s!"{replStartName}: no backend"
+          | some backend =>
+            match ← backend.start { context := .workspace root } with
+            | .ok started =>
+              return message s!"{replStartName}: started {started.session}"
+            | .error refusal =>
+              return message s!"{replStartName}: {refusal.describe}"
+      commandWith replStartName fun _ =>
+          discard <| startJob replStartName (key := some replStartName)
+      commandWith replCancelName fun _ => cancelJob replStartName }
 
 /-- The contract's scenario on the stage. -/
 def replScenario : ReplApiTest.Contract.Scenario :=
@@ -202,6 +239,32 @@ def replChecks (context : HostContext) (packages : Array Package) : List Check :
                   return s!"no such agent {refusal == .refused "no such agent"}: {refusal.describe}")
               fun echo fake => do
               let log ← fake.log
-              saw (says echo "no such agent true" && log.isEmpty) s!"{echo}; log {log.size}" }]
+              saw (says echo "no such agent true" && log.isEmpty) s!"{echo}; log {log.size}" },
+      { name :=
+          "a start cancelled before the pump reports the session open, as closing a REPL buffer whose session is starting cancels it, ends the pump, which kills the agent's child"
+        run :=
+          withConversation context packages Fake.resumable (extra := #[startPackage])
+            fun session fake fakes => do
+            session.ask [.reload]
+            session.ask [.open opened]
+            session.step
+            -- The start job runs, mints the session, posts acp-repl-open and
+            -- parks in awaitOpened; the post waits on the host's queue.
+            session.ask [.run replStartName]
+            discard <| stepFakes fakes
+            let killedBefore := (← fakes.services.processes.model).killed
+            let openedBefore := (← fake.log).size
+            -- The host takes the post, which starts the pump, not yet run,
+            -- then the cancel, which withdraws the start's awaitOpened.
+            session.ask [.run replCancelName]
+            session.step
+            let killed := (← fakes.services.processes.model).killed
+            let quiescent ← fake.quiescent
+            let unquiet ← fakes.unquiet
+            saw
+                (killedBefore.isEmpty && openedBefore == 0 && killed == #[agentChild.command] &&
+                  quiescent &&
+                  unquiet.isEmpty)
+                s!"killed before {repr killedBefore}; opened before {openedBefore}; killed {repr killed}; quiescent {quiescent}; unquiet {unquiet}" }]
 
 end AcpTest.Linked

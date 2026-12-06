@@ -25,9 +25,11 @@ plays the pump's part over the agents fake's scripts
 - **the waits**: a `next` of a session not minted is refused `no session 7`
   at once, as a reply; a `next` with nothing queued parks and completes on
   the change that queues; a withdrawn `next` is never completed and its
-  events stay for the next one, as is a withdrawn `awaitOpened` and a
-  reply completed and not taken, and a withdraw of a wait not held changes
-  nothing;
+  events stay for the next one, and a withdraw of a wait not held changes
+  nothing; a withdrawn `awaitOpened`, parked or completed and not taken, is
+  never completed and abandons its session, whose start was cancelled, so
+  the pump's report that it opened is refused `ended`, and so is its next
+  batch;
 - **a turn**: started once per input, at the send's reply or the first
   change, whichever comes first; a call's update between turns waits for
   the next turn's start;
@@ -257,28 +259,43 @@ def replStateChecks : List Check :=
         let (events, client) := client.take session
         let before := client.state
         let unknown := State.withdraw 99 before
-        -- a parked awaitOpened, and a reply completed and not taken
-        let (opening, minted) :=
-          match ({} : Client).ask (.create none) with
-          | (some (.created number), client) => (number, client)
-          | (_, client) => (0, client)
-        let (_, minted) := minted.ask (.awaitOpened opening)
-        let awaiting := minted.nextId - 1
-        let minted := { minted with state := State.withdraw awaiting minted.state }
-        let minted := minted.tell (.opened opening { session := 1, sessionId := "s" } false)
-        let (woken, released) := State.start 50 (.stop opening) minted.state
-        let released := State.withdraw 50 released
         saw
             (!client.completed.contains wait && events == #[.turnStarted] &&
               client.state.quiescent &&
               unknown.pending.size == before.pending.size &&
-              unknown.parked == before.parked &&
-              !minted.completed.contains awaiting &&
-              minted.state.quiescent &&
-              woken == [50] &&
-              released.quiescent &&
-              (released.session? opening).any (·.ended))
+              unknown.parked == before.parked)
             s!"{repr events}" },
+    { name :=
+        "a withdrawn awaitOpened, parked or completed and not taken, is never completed and abandons its session: the pump's report that it opened is refused ended, and so is its next batch"
+      run := do
+        let minted (client : Client) : Nat × Client :=
+          match client.ask (.create none) with
+          | (some (.created number), client) => (number, client)
+          | (_, client) => (0, client)
+        let opened : AgentsApi.Opened := { session := 1, sessionId := "s" }
+        -- parked: the start is cancelled before the pump reports
+        let (first, client) := minted {}
+        let (_, client) := client.ask (.awaitOpened first)
+        let parked := client.nextId - 1
+        let client := { client with state := State.withdraw parked client.state }
+        let (reported, client) := client.ask (.opened first opened false)
+        let (applied, client) := client.ask (.apply first #[.chunk (some "msg-1") "Hi"])
+        -- completed and not taken: the pump reported, the start never took it
+        let (second, client) := minted client
+        let client := client.tell (.opened second opened false)
+        let client := { client with state := (State.start 60 (.awaitOpened second) client.state).2 }
+        let client := { client with state := State.withdraw 60 client.state }
+        let (late, client) := client.ask (.apply second #[.chunk (some "msg-1") "Hi"])
+        let refusedEnded (reply : Option Reply) : Bool :=
+          match reply with
+          | some (.done (.error .ended)) | some (.owed (.error .ended)) => true
+          | _ => false
+        saw
+            (!client.completed.contains parked && refusedEnded reported && refusedEnded applied &&
+              refusedEnded late &&
+              client.state.quiescent &&
+              [first, second].all fun number => (client.state.session? number).any (·.ended))
+            s!"reported {repr reported}; applied {repr applied}; late {repr late}" },
     { name :=
         "a turn starts once per input, at the send's reply or the first change, whichever comes first"
       run := do

@@ -51,9 +51,14 @@ pump reports the session open or refused. A reply is decided as the request
 is started, but a `next`'s, which takes every event queued up to the first
 render owed when it is taken, and an `awaitOpened`'s. A withdrawn wait
 (`withdraw`, the service's `cancel`) is removed wherever it is held and
-never completed; the session and its queued events stay for the next
-`next`. A wait it does not hold changes nothing. The service is quiescent
-when it holds no wait (`State.quiescent`).
+never completed; for a `next`, the session and its queued events stay for
+the next `next`. A withdrawn `awaitOpened`, parked or completed and not
+taken, abandons its session: the start that waited was cancelled (repl's
+close of a buffer whose session is starting), so nobody holds the session.
+It is ended as a stop ends it, so the pump's report that it opened, or its
+next batch, is refused `ended`, and the pump ends with its child. A wait it
+does not hold changes nothing. The service is quiescent when it holds no
+wait (`State.quiescent`).
 
 Pinned by `AcpTest.replStateChecks`.
 -/
@@ -546,10 +551,19 @@ def take (id : UInt64) (state : State) : Except String Reply × State :=
     | none, _ => (.error "no reply", state)
 
 /-- `state` with the wait `id` withdrawn wherever it is held: never completed
-after, and nothing else changed (the module docs). -/
+after; a withdrawn `awaitOpened` abandons its session, and nothing else
+changes (the module docs). -/
 def withdraw (id : UInt64) (state : State) : State :=
-  { state with
-    pending := state.pending.filter (·.1 != id), parked := state.parked.filter (· != id) }
+  let abandoned :=
+    match state.pending.find? (·.1 == id) with
+    | some (_, .awaitOpened number, _) => state.session? number
+    | _ => none
+  let state :=
+    { state with
+      pending := state.pending.filter (·.1 != id), parked := state.parked.filter (· != id) }
+  match abandoned with
+  | some session => state.put { (session.finish .stopped .interrupted) with stopped := true }
+  | none => state
 
 /-- Whether the service holds no wait. -/
 def quiescent (state : State) : Bool :=

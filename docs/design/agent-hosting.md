@@ -1501,7 +1501,12 @@ pinned by `acp`'s `lake test`; the jobs, commands and service are wiring.
   ([concurrency.md](concurrency.md), "A package's Lean service is shared
   state behind one reference"). A cancel withdraws the wait it names and
   keeps the session, the path repl's close takes when it orders a stop
-  and cancels its session job parked in `next`. It runs the job port's
+  and cancels its session job parked in `next`. A withdrawn
+  `awaitOpened` is the one exception: repl's close of a buffer whose
+  session is still starting cancels the start, so nobody holds the
+  session, and the service abandons it, ended as a stop ends it; the
+  pump's report that it opened, or its next batch, is then refused, and
+  the pump ends with the agent's child. It runs the job port's
   package contract (`JobContract.PackageStepped.madeRig`).
 - **The operations.** `start` mints a session (`create`), posts
   `acp-repl-open <n> <agent> <root> [resume]`, whose command resolves the
