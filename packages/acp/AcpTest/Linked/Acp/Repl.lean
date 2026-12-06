@@ -30,6 +30,8 @@ thread (`Contract.inJob`).
   the answer, and the item is replaced in its answered form.
 - **AC5**: an interrupt of the in-flight `work` turn sends the agents
   session `cancel`, and the turn ends interrupted.
+- **An agent config does not define**: a backend named after it refuses its
+  start, `no such agent`, and the agents fake is handed nothing.
 
 None is of the wiring set: the root runs them in a plain group.
 -/
@@ -187,6 +189,19 @@ def replChecks (context : HostContext) (packages : Array Package) : List Check :
               fun echo fake => do
               let orders ← ordersOf fake
               saw (says echo "interrupted true" && orders == #[.prompt "work", .cancel])
-                  s!"{echo}; orders {repr orders}" }]
+                  s!"{echo}; orders {repr orders}" },
+      { name :=
+          "a backend for an agent config does not define refuses its start, no such agent, and starts no child"
+        run := do
+          onReplStage context packages
+              (fun _ => do
+                match ← (Acp.Repl.backend "no-such-agent").start { context := .workspace root } with
+                | .ok started =>
+                  return s!"started {started.session}"
+                | .error refusal =>
+                  return s!"no such agent {refusal == .refused "no such agent"}: {refusal.describe}")
+              fun echo fake => do
+              let log ← fake.log
+              saw (says echo "no such agent true" && log.isEmpty) s!"{echo}; log {log.size}" }]
 
 end AcpTest.Linked

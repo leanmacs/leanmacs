@@ -34,10 +34,14 @@ plays the pump's part over the agents fake's scripts
 - **the end**: a stop ends the turn in flight `interrupted`, sends a render
   owed as its plain summary and ends `stopped`, after which a request is
   refused `ended` and a `next` once the end is taken; the agent's exit ends
-  the turn and the session `failed`;
+  the turn and the session `failed`, and so does the pump's lost session,
+  with its words;
 - **the orders**: an interrupt names the agents session only with a turn
   in flight; an answer names it only for a pending ticket's offered option;
-  a refused load of a resume is `cannot resume`.
+  a refused load of a resume is `cannot resume`, a refused open of no
+  resume the refusal's own words; an input the agent refuses starts no
+  turn;
+- **a message's text** that does not extend the text sent is a replace.
 -/
 
 namespace AcpTest
@@ -387,6 +391,64 @@ def replStateChecks : List Check :=
             match opened with
             | some (.started (.error (.cannotResume "sess-9"))) => true
             | _ => false]
-        saw (checks.all id) s!"{checks}" }]
+        saw (checks.all id) s!"{checks}" },
+    { name :=
+        "the pump's lost session in a turn ends the turn failed, then the session failed, with its words, and a later request is refused ended"
+      run := do
+        let (client, session) := Client.opened
+        let (_, client) := client.take session
+        let client := client.tell (.prompted session "x")
+        let client := client.tell (.sent session (some 1))
+        let client := client.tell (.lost session "gone")
+        let (events, client) := client.take session
+        let (prompted, _) := client.ask (.prompted session "y")
+        let refusedEnded :=
+          match prompted with
+          | some (.agents (.error .ended)) => true
+          | _ => false
+        saw
+            (events == #[.turnStarted, .turnEnded (.failed "gone"), .ended (.failed "gone")] &&
+              refusedEnded)
+            s!"{repr events}; refused ended {refusedEnded}" },
+    { name := "an input the agent refuses starts no turn, and a later change queues no turnStarted"
+      run := do
+        let (client, session) := Client.opened
+        let (_, client) := client.take session
+        let client := client.tell (.prompted session "x")
+        let client := client.tell (.promptRefused session "busy")
+        let (refused, client) := client.take session
+        let client := client.drawAll session #[.chunk (some "msg-1") "Hi"]
+        let (later, _) := client.take session
+        saw (refused.isEmpty && !later.contains .turnStarted && !later.isEmpty)
+            s!"{repr refused} {repr later}" },
+    { name := "a refused open that is no resume answers awaitOpened with the refusal's own words"
+      run := do
+        let (client, number) :=
+          match ({} : Client).ask (.create none) with
+          | (some (.created number), client) =>
+            (client.tell (.refused number "no such agent"), number)
+          | (_, client) => (client, 0)
+        let (opened, _) := client.ask (.awaitOpened number)
+        match opened with
+        | some (.started (.error refusal)) =>
+          saw (refusal == .refused "no such agent") refusal.describe
+        | _ =>
+          saw false "not answered with a refusal" },
+    { name :=
+        "a message's text that does not extend the text sent queues a replace of the whole item"
+      run := do
+        let session := Session.new 1 none
+        let session :=
+          (session.text "1/message/msg-1" .output "Hello").text "1/message/msg-1" .output "Help"
+        let events :=
+          session.queue.filterMap fun entry =>
+            match entry with
+            | .event event => some event
+            | .owed .. => none
+        saw
+            (events ==
+              #[.add { id := "1/message/msg-1", kind := .output, content := .markdown "Hello" },
+                .replace { id := "1/message/msg-1", kind := .output, content := .markdown "Help" }])
+            s!"{repr events}" }]
 
 end AcpTest

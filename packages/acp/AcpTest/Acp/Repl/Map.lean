@@ -13,8 +13,10 @@ message's chunks are one Markdown output item of the id scoped by its turn
 call's id, drawn by the view, added then replaced (**criterion 3**, the
 pure half); a replayed history's items are ids of their own turn and a
 replayed call's id is apart from a live one; a turn's end is its ending by
-stop reason; and an apply that changes the header queues one status of the
-changed fields (**criterion 6**, the pure half).
+stop reason; an apply that changes the header queues one status of the
+changed fields (**criterion 6**, the pure half); the status field `usage`
+says what the chat header's usage line says; and the agent's model and
+effort are status fields by name.
 -/
 
 namespace AcpTest
@@ -131,6 +133,19 @@ def replMapChecks : List Check :=
         saw
             ([withCost, without].all fun conversation =>
               usageOf conversation == some (Acp.Conversation.usageText conversation.header))
-            s!"{usageOf withCost} {usageOf without}" }]
+            s!"{usageOf withCost} {usageOf without}" },
+    { name :=
+        "settings with a model and an effort put both into the status by name, and a switch is a change of both"
+      run := do
+        let opening := replPrompted.apply (.settings Fake.openingSettings)
+        let switched := opening.apply (.settings Fake.switchedSettings)
+        let held := fields opening
+        let changed := statusChange opening switched
+        saw
+            (held.contains { name := "model", value := "Large" } &&
+              held.contains { name := "effort", value := "High" } &&
+              changed ==
+                #[{ name := "model", value := "Small" }, { name := "effort", value := "Medium" }])
+            s!"{repr held} {repr changed}" }]
 
 end AcpTest
