@@ -11,7 +11,10 @@ and its items land in it, after its input and before any note; appends
 extend an item; a replace keeps the item's place; an interrupted or failed
 turn keeps its ending; items a session sent before its first input are
 opening items before the first turn, one that crosses an input not yet
-taken among them; the session's end is a note; and a clear empties it. The
+taken among them; the session's end is a note; a turn closed not taken, or
+by its session's end before its start or mid-turn, is never matched again,
+so the next input's turn takes the next start and items, and the next
+session's opening items are an opening block; and a clear empties it. The
 test driver's root, `ReplTest/Model.lean`, runs them.
 -/
 
@@ -138,6 +141,50 @@ def transcriptChecks : List Check :=
               Ending.words .stopped == "stopped" &&
               Ending.words (.failed "gone") == "failed: gone")
             (repr ended).pretty },
+    { name :=
+        "an input the backend refused is closed not taken, and the next input's turn takes the next start and its items"
+      run := do
+        let shown :=
+          (((({} : Transcript).send "x").close Transcript.notTakenWords).send "y").applyBatch
+            { events := #[.turnStarted, .add (Fake.plainItem "out-1" .output "y")] }
+        saw
+            (shown.turns ==
+              #[{ input := "x", ending := some (.failed Transcript.notTakenWords) },
+                { input := "y", started := true, items := #[Fake.plainItem "out-1" .output "y"] }])
+            (repr shown).pretty },
+    { name :=
+        "a session that ends before it takes a sent input closes that turn, so the next session's first turn takes the next start and its items"
+      run := do
+        let ended := ((({} : Transcript).send "x").apply (.ended .stopped)).note "session restarted"
+        let shown :=
+          (ended.send "y").applyBatch
+            { events := #[.turnStarted, .add (Fake.plainItem "out-1" .output "y")] }
+        saw
+            (shown.turns ==
+                #[{ input := "x", ending := some (.failed Transcript.sessionEndedWords) },
+                  { input := "y", started := true,
+                    items := #[Fake.plainItem "out-1" .output "y"] }] &&
+              shown.blocks.size == 4)
+            (repr shown).pretty },
+    { name :=
+        "a session that ends mid-turn closes the turn in flight, so the next session's opening items are an opening block after it"
+      run := do
+        let midTurn :=
+          (({} : Transcript).send "x").applyBatch
+            { events := #[.turnStarted, .add (Fake.plainItem "out-1" .output "partial")] }
+        let closed := (midTurn.close Transcript.sessionEndedWords).note "session restarted"
+        let ended := (midTurn.apply (.ended (.failed "gone"))).note "session restarted"
+        let opening := Fake.plainItem "in-0" .input "replayed"
+        let x : Turn :=
+          { input := "x", started := true, items := #[Fake.plainItem "out-1" .output "partial"]
+            ending := some (.failed Transcript.sessionEndedWords) }
+        saw
+            ((closed.apply (.add opening)).blocks ==
+                #[.turn x, .note "session restarted", .opening #[opening]] &&
+              (ended.apply (.add opening)).blocks ==
+                #[.turn x, .note "session ended: failed: gone", .note "session restarted",
+                  .opening #[opening]])
+            (repr (ended.apply (.add opening))).pretty },
     { name := "a clear empties the transcript, and a note is added after what is there"
       run := do
         let shown := (played Fake.echo ["1", "2"]).note "session restarted"

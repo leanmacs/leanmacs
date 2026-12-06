@@ -13,16 +13,25 @@ input sent, its items and how it ended), or a note of the REPL's own
 - **A send** (`send`) adds a turn holding the input, not yet started. The
   turn is drawn at once, so the input is shown before the backend takes it.
 - **An event is applied** (`apply`):
-  - `turnStarted` marks the first turn not yet started as started;
+  - `turnStarted` marks the first waiting turn, one neither started nor
+    closed, as started;
   - `add` puts the item in the turn in flight, one started and not ended;
-    with none, it is an opening item, put before a turn not yet started, so
-    an item the backend sent before it took the input stays above it (the
-    protocol lets the two cross on the long poll);
+    with none, it is an opening item, put before the waiting turns at the
+    end, so an item the backend sent before it took the input stays above
+    it (the protocol lets the two cross on the long poll);
   - `append` extends the item of its id, and `replace` puts the item in the
     place of the one of its id, wherever it is;
   - `turnEnded` sets the ending of the turn in flight;
-  - `ended` adds the note `session ended: <how>` (`Ending.words`);
+  - `ended` closes every turn not yet ended (`close`, with
+    `sessionEndedWords`) and adds the note `session ended: <how>`
+    (`Ending.words`);
   - `status` changes nothing here: its fields are the record's.
+- **A close** (`close why`) ends every turn not yet ended, waiting or in
+  flight, `failed: <why>`: the REPL closes a turn whose input the backend
+  refused (`notTakenWords`) and every turn of a session that has ended
+  (`sessionEndedWords`). A closed turn is never matched again, so a later
+  session's start and items go to its own turn, never to a turn an earlier
+  session left open.
 - **A note** (`note`) adds a note; **a clear** (`clear`) empties the
   transcript.
 
@@ -51,6 +60,11 @@ structure Turn where
 /-- Whether `turn` is in flight: started and not ended. -/
 def Turn.inFlight (turn : Turn) : Bool :=
   turn.started && turn.ending.isNone
+
+/-- Whether `turn` waits for the backend to take it: not started and not
+closed. -/
+def Turn.waiting (turn : Turn) : Bool :=
+  !turn.started && turn.ending.isNone
 
 /-- One block of a transcript (the module docs). -/
 inductive Block where
@@ -88,6 +102,25 @@ def turns (transcript : Transcript) : Array Turn :=
 def send (transcript : Transcript) (text : String) : Transcript :=
   { blocks := transcript.blocks.push (.turn { input := text }) }
 
+/-- The words a turn the backend never took is closed with. -/
+def notTakenWords : String :=
+  "not taken"
+
+/-- The words a turn is closed with when its session ends before it does. -/
+def sessionEndedWords : String :=
+  "the session ended"
+
+/-- `transcript` with every turn not yet ended closed, its ending
+`failed: <why>` (the module docs). -/
+def close (transcript : Transcript) (why : String) : Transcript :=
+  {
+    blocks :=
+      transcript.blocks.map fun
+        | .turn turn =>
+          if turn.ending.isNone then .turn { turn with ending := some (.failed why) }
+          else .turn turn
+        | block => block }
+
 /-- `transcript` with the note `text`. -/
 def note (transcript : Transcript) (text : String) : Transcript :=
   { blocks := transcript.blocks.push (.note text) }
@@ -124,10 +157,10 @@ private def add (transcript : Transcript) (item : Item) : Transcript :=
             if turn.inFlight then some (.turn { turn with items := turn.items.push item }) else none
           | _ => none }
   else
-    -- An opening item: before the turns not yet started at the end.
+    -- An opening item: before the turns waiting at the end.
     let waiting :=
       (blocks.toList.reverse.takeWhile fun
-          | .turn turn => !turn.started
+          | .turn turn => turn.waiting
           | _ => false).length
     let at_ := blocks.size - waiting
     let before := blocks.extract 0 at_
@@ -162,7 +195,7 @@ def apply (transcript : Transcript) : Event → Transcript
     {
       blocks :=
         changeFirst transcript.blocks fun
-          | .turn turn => if turn.started then none else some (.turn { turn with started := true })
+          | .turn turn => if turn.waiting then some (.turn { turn with started := true }) else none
           | _ => none }
   | .turnEnded ending =>
     {
@@ -172,7 +205,7 @@ def apply (transcript : Transcript) : Event → Transcript
             if turn.inFlight then some (.turn { turn with ending := some ending }) else none
           | _ => none }
   | .status _ => transcript
-  | .ended how => transcript.note s!"session ended: {Ending.words how}"
+  | .ended how => (transcript.close sessionEndedWords).note s!"session ended: {Ending.words how}"
 
 /-- `transcript` with every event of `batch` applied, in order. -/
 def applyBatch (transcript : Transcript) (batch : Batch) : Transcript :=

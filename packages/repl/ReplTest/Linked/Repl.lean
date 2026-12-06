@@ -42,6 +42,10 @@ criterion it confirms.
 - **The refusals of `repl`**, **`repl-clear`**, **`repl-restart`** and
   **closing the buffer**, which stops the session and leaves the fake
   holding no request.
+- **A refused input across a restart**: an input sent while a restart
+  waits for the session's end, refused by the ended session, is closed
+  `-- failed: not taken`, and the fresh session's output lands under the
+  next input, not under it.
 
 The root, `ReplTest/Linked.lean`, runs them.
 -/
@@ -500,6 +504,27 @@ def bufferChecks (context : HostContext) : List Check :=
                   "transcript: > a | a | -- session ended: stopped | -- session restarted | > b | b | > " &&
                 starts.size == 2)
               s!"{restarted}; {after}" },
+    { name :=
+        "an input the ended session refused while a restart waits for its end is closed not taken, and the fresh session's output lands under the next input"
+      run :=
+        withRepl context Fake.echo fun session fake => do
+          unless ← openedRepl session "fake-lean" do
+            return false
+          unless ← sent session "a" do
+            return false
+          stepTurn session fake
+          pressLocal session "r"
+          unless ← sent session "y" do
+            return false
+          paused session
+          unless ← sent session "z" do
+            return false
+          stepTurn session fake (number := 2)
+          let after ← transcriptOf session
+          saw
+              (after ==
+                "transcript: > a | a | > y | -- failed: not taken | -- repl-send: the session has ended | -- session ended: stopped | -- session restarted | > z | z | > ")
+              after },
     { name := "closing a REPL buffer stops its session and leaves the fake holding no request"
       run :=
         withRepl context Fake.echo fun session fake => do

@@ -270,6 +270,15 @@ it shows and every rule it follows is decided by pure modules under
   takes it; `add` puts an item in the turn in flight, or, with none, among
   the opening items before a turn not yet started; `append` and `replace`
   find their item by id wherever it is.
+- **A turn that will get no more events is closed.** When the backend
+  refuses an input, its turn is closed `-- failed: not taken` (after the
+  refusal's note); when a session ends, by its `ended` event, a refusal of
+  `next` or a restart, every turn not yet ended, one waiting for its start
+  or one in flight, is closed `-- failed: the session ended`. A closed turn
+  keeps its input row and is never matched again: `turnStarted` takes the
+  first turn neither started nor closed, and `add` the turn in flight, so a
+  later session's events land in its own turn. A refusal that arrives after
+  its session has ended, for an input of that session, is only noted.
 - **Each change rewrites the generated part whole**, one splice, around
   which each view keeps its place or follows (below). Phase 4 replaces this
   with acp's item-by-item redraw.
@@ -396,6 +405,10 @@ conventions; the owner may revise any of them.
 9. **Refusals**: a send mid-turn says `repl-send: a turn is in flight` and
    keeps the region (phase 3's queue replaces it); `repl-clear` mid-turn is
    refused; `repl-restart` stops and starts afresh in the same buffer.
+10. **A turn that will get no more events is closed, not dropped**: its
+    input row stays, ended `-- failed: not taken` for a refused input and
+    `-- failed: the session ended` for a session that ended before the
+    turn did, so the transcript shows what was sent and what became of it.
 
 ## How the Vim behaviour is checked
 

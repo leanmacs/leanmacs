@@ -15,6 +15,17 @@ whether a restart waits for the session's end; the transcript, the
 session's status fields, and the landings of its sends
 (`Repl/Landing.lean`).
 
+- **A session's end** (`Record.ended`) notes `session ended: <how>`, unless
+  the session already said its end, closes every turn not yet ended
+  (`Transcript.close`, `failed: the session ended`), and forgets the
+  session, the turn and the landings.
+- **An order's reply** (`Record.ordered`): an accepted input puts the
+  waiting turn in flight. A refused input of the record's own session
+  closes its turn `failed: not taken`, notes `<command>: <refusal>` and
+  takes the turn back to idle; one of an earlier session, whose turns its
+  end has closed already, is only noted, so the current session's turn is
+  left alone. Any other refusal is noted.
+
 The records are kept in the unscoped store `repl-sessions` (`store`), so
 they survive a reload of config, and are not kept across a restart, where
 their buffers are gone too. A record is written as command arguments with
@@ -77,6 +88,36 @@ structure Record where
   /-- The landings of its sends, one a view at most. -/
   landings : Array Landing := #[]
   deriving DecidableEq, Repr, Inhabited
+
+/-- `record` once its session has ended, as `how` says (the module docs). -/
+def Record.ended (record : Record) (how : String) : Record :=
+  let record :=
+    match record.phase with
+    | .ended _ => record
+    | _ =>
+      { record with
+        transcript := record.transcript.note s!"session ended: {how}", phase := .ended how }
+  { record with
+    turn := .idle, session := none, landings := #[]
+    transcript := record.transcript.close Transcript.sessionEndedWords }
+
+/-- `record` with the reply `reply` of its session `session` to the order
+`order`, sent by the command `sender`, applied (the module docs). -/
+def Record.ordered (record : Record) (session : Nat) (sender : String) (order : Order)
+    (reply : Except Refusal Unit) : Record :=
+  match order, reply with
+  | .input _, .ok () =>
+    if record.turn == .pending then { record with turn := .inFlight } else record
+  | .input _, .error refusal =>
+    if record.session == some session then
+      { record with
+        turn := .idle
+        transcript :=
+          (record.transcript.close Transcript.notTakenWords).note s!"{sender}: {refusal.describe}" }
+    else { record with transcript := record.transcript.note s!"{sender}: {refusal.describe}" }
+  | _, .error refusal =>
+    { record with transcript := record.transcript.note s!"{sender}: {refusal.describe}" }
+  | _, .ok () => record
 
 /-- An optional number: `false`, or `true` and the number. -/
 private def optionalNat : Option Nat → List Argument

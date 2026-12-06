@@ -80,8 +80,12 @@ API and the backend point.
   each, until the session's end or a refusal, which it finishes with as
   `repl-ended`.
 - `repl-order`: hands the session an order and finishes with the reply, as
-  `repl-ordered`: a refusal is noted `-- <command>: <refusal>`, and a
-  refused input takes the turn back to idle.
+  `repl-ordered` (`Record.ordered`): a refusal is noted
+  `-- <command>: <refusal>`, and a refused input of the current session
+  closes its turn `-- failed: not taken` and takes the turn back to idle.
+- A session's end, said by its job as `repl-ended` (`Record.ended`), closes
+  every turn not yet ended `-- failed: the session ended`, so a later
+  session's events never land in an earlier session's turn.
 
 Each change of a record writes the buffer's generated part again, whole,
 from the record (`redraw`): one splice of the layout (`Repl/Render.lean`)
@@ -400,20 +404,11 @@ def startSession (record : Record) : EditorM Unit := do
   | .ok () =>
     pure ()
 
-/-- `repl-ended`: the REPL and how its session ended. A session that had not
-said its end is noted as ended; a restart waiting for the end starts a
-fresh session. -/
+/-- `repl-ended`: the REPL and how its session ended (`Record.ended`); a
+restart waiting for the end starts a fresh session. -/
 def endedCommand (number : Nat) (how : String) : EditorM Unit := do
   let some record ← record? number | return
-  let record :=
-    match record.phase with
-    | .ended _ => record
-    | _ =>
-      { record with
-        transcript := record.transcript.note s!"session ended: {how}", phase := .ended how }
-  let record :=
-    { record with
-      turn := .idle, session := none, landings := #[] }
+  let record := record.ended how
   if record.restarting then
     let fresh :=
       { record with
@@ -450,18 +445,9 @@ def sessionWork (backends : Array Backend) (arguments : List Argument) : Work :=
 
 /-- `repl-ordered`: the reply to `order`, sent by `sender`, applied to the
 REPL `number` (the module docs). -/
-def orderedCommand (number : Nat) (sender : String) (order : Order) (reply : Except Refusal Unit) :
-    EditorM Unit :=
-  update number fun record =>
-    match order, reply with
-    | .input _, .ok () =>
-      if record.turn == .pending then { record with turn := .inFlight } else record
-    | .input _, .error refusal =>
-      { record with
-        turn := .idle, transcript := record.transcript.note s!"{sender}: {refusal.describe}" }
-    | _, .error refusal =>
-      { record with transcript := record.transcript.note s!"{sender}: {refusal.describe}" }
-    | _, .ok () => record
+def orderedCommand (number session : Nat) (sender : String) (order : Order)
+    (reply : Except Refusal Unit) : EditorM Unit :=
+  update number (·.ordered session sender order reply)
 
 /-- The order job: hands the session its order and finishes with the
 reply. -/
@@ -470,8 +456,10 @@ def orderWork (backends : Array Backend) (arguments : List Argument) : Work := f
     | throw s!"{orderJob}: its arguments are not a REPL, a backend, a session, a sender and an order"
   let some order := Order.ofArguments? rest | throw s!"{orderJob}: its arguments hold no order"
   let some backend := Backend.choose backends name
-    | return orderedCommand number sender order (.error (.refused s!"no backend named {name}"))
-  return orderedCommand number sender order (← backend.order session order)
+    |
+    return orderedCommand number session sender order
+        (.error (.refused s!"no backend named {name}"))
+  return orderedCommand number session sender order (← backend.order session order)
 
 /-- Starts the order job with `order` for `record`'s session, sent by the
 command `sender`, or says under `sender` why not. Whether it started. -/
