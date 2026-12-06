@@ -1,0 +1,52 @@
+# A fixture package outside the core (docs/design/packages.md, "The package
+# set and its build"), used by tests alone: it registers repl-api's two fake
+# backends at `ReplApi.Backend` and a job that releases a fake session's next
+# held beat, so a headless fixture of the fixture set can open the REPL of a
+# fake backend with every real package of the set around it, the Vim scheme
+# among them, and stream a turn one step at a time. Its fixture support hands
+# the harness repl-api's fake service.
+#
+# Its layout is `greeting-loud`'s (../greeting-loud/lakefile.toml), without
+# a linked test: `ReplFakes` is its library, with its entry module
+# `ReplFakes/EditorPackage.lean`; `ReplFakesTest` holds its test modules and
+# its fixture support (`ReplFakesTest/FixtureSupport.lean`), which only the
+# fixture harness's root imports; `repl-fakes-test` is its test driver,
+# rooted at `ReplFakesTest/Model.lean`, and no default target;
+# `tests/headless/` holds its headless fixtures.
+#
+# It is an implementation package (docs/design/extension-points.md, "Three
+# layers"): it declares no `keywords`, so no package may import its
+# modules. It imports nothing of `repl`, an implementation package: its
+# fixture reaches the REPL by its commands' names.
+#
+# After changing a `require`, run in lean/:
+#   lake -d ../tests/packages/repl-fakes update --keep-toolchain
+# then the same for the fixture set (../), and commit each
+# lake-manifest.json.
+name = "repl-fakes"
+testDriver = "«repl-fakes-test»"
+defaultTargets = ["ReplFakes", "ReplFakesTest"]
+leanOptions = { linter.all = true, warningAsError = true }
+plugins = ["@editor-core/lintShared"]
+
+# The interface package whose point this package registers at, and whose
+# test library publishes the fake backends, their service and the package
+# that registers them (`ReplApiTest.twoBackends`).
+[[require]]
+name = "repl-api"
+path = "../../../packages/repl-api"
+
+[[require]]
+name = "editor-core"
+path = "../../../lean"
+
+[[lean_lib]]
+name = "ReplFakes"
+
+[[lean_lib]]
+name = "ReplFakesTest"
+globs = ["ReplFakesTest.+"]
+
+[[lean_exe]]
+name = "repl-fakes-test"
+root = "ReplFakesTest.Model"

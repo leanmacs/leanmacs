@@ -9,7 +9,9 @@ it through, over a table of waits whose completions it finishes at once:
 each request read back as written and a malformed one refused; a `next`
 completed at once when its session has events, and a pending one on a step
 or an order; a withdrawn `next` never completed; two backends' sessions
-kept apart; and a query answered with the script's candidates. The test driver's root, `ReplApiTest/Model.lean`, runs them.
+kept apart; a query answered with the script's candidates; and a fresh
+fake (`Fake.fresh`) made anew by each make, so no run sees another's
+sessions. The test driver's root, `ReplApiTest/Model.lean`, runs them.
 -/
 
 namespace ReplApiTest
@@ -145,6 +147,25 @@ def serviceChecks : List Check :=
             (repr
                 (answer.map fun
                   | .completed reply => reply
-                  | _ => .error (.refused "not a completion"))).pretty }]
+                  | _ => .error (.refused "not a completion"))).pretty },
+    { name :=
+        "a fresh fake is made anew by each make: each starts holding nothing, and a session started on one is not seen by the next"
+      run := do
+        let fresh := Fake.fresh #[("lean", Fake.echo)]
+        let completions ← Editor.Job.Completions.new
+        let first ← fresh.make completions .atOnce
+        let second ← fresh.make completions .atOnce
+        let idle ← second.quiescent
+        let started ← answeredAt first.service completions (.start "lean" { context := .editor })
+        let again ← answeredAt second.service completions (.start "lean" { context := .editor })
+        let taken ← answeredAt second.service completions (.next "lean" 2)
+        saw
+            (fresh.name == Fake.serviceName && idle &&
+              (started matches some (.started (.ok { session := 1, .. }))) &&
+              (again matches some (.started (.ok { session := 1, .. }))) &&
+              (taken matches some (.batch (.error (.noSession 2)))) &&
+              (← first.quiescent) &&
+              (← second.quiescent))
+            "fresh" }]
 
 end ReplApiTest

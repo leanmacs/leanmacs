@@ -109,7 +109,9 @@ def scrollTo : String :=
 /-- The check's command that sets the focused view's selection to one
 range, from the byte its first word names, the anchor, to the byte its
 second names, the head: what `v` and a motion leave under the Vim
-scheme, which the stage does not run. -/
+scheme, which the stage does not run. The real Vim scheme's `v`, motions
+and `y` over a REPL buffer are the fixture set's fixture
+`tests/packages/repl-fakes/tests/headless/vim-transcript`. -/
 def selectName : String :=
   "test-select"
 

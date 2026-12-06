@@ -2451,6 +2451,22 @@ status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buff
   child through a host is no static fixture: the package's linked test runs
   one on a stepped stage, the child the stage's process fake
   (`CompileTest.compileHostChecks`).
+- **The REPL's Vim fixture is `repl-fakes`'**:
+  `tests/packages/repl-fakes/tests/headless/vim-transcript`, on the fixture
+  set's harness, the REPL buffer under the real Vim scheme. `:repl
+  fake-lean` opens the REPL of repl-api's fake backend, which the fixture
+  package registers, and `:repl-send` sends `go`, whose reply streams a row
+  a step: config's `step-lean` starts the package's job `repl-fake-step`,
+  which releases the turn's next beat, and an `advance 50` passes the
+  session job's pause. While it streams, `k` and `j` in the transcript
+  move one line each, `C-p` goes to the turn's input row and `C-n` says
+  `repl-next-turn: no turn after the cursor`; `v` and `j` select `5..12`,
+  which a streamed row leaves as it is, and `y` then `G$p` put the yanked
+  text in the input region. After the turn ends, `v`, `j` and `l` select
+  `5..13` and `y` then `G$p` put it at the region's end; `:bd` closes the
+  buffer, which stops the session. Its service is repl-api's fake from
+  `repl-fakes`' fixture support. It is stepped only: through the CLI the
+  fake backends' service is missing and the session is refused.
 - **The conversation's fixture is `acp`'s**:
   `packages/acp/tests/headless/conversation`, in which `:e` opens a text
   file beside the working directory's marker (a text file of no language,

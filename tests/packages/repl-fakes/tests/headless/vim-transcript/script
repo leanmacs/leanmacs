@@ -1,0 +1,122 @@
+# A REPL buffer under the real Vim scheme, run stepped by the fixture
+# harness of the fixture set (`fixture-test`; docs/dev-practices/
+# headless-mode.md, "A package's fixtures"): the set's real packages, `repl`
+# and `evil` among them, with repl-api's fake backends registered by the
+# fixture package `repl-fakes` and its fake service from that package's
+# fixture support, whose `fake-lean` streams a turn's output a row a step
+# (`ReplFakesTest.FixtureSupport.lines`). It is stepped only: through the
+# CLI there is no fake service and the session is refused. What it prints
+# must be exactly `expected` (docs/design/repl.md, "How the Vim behaviour
+# is checked").
+#
+# Each step of the turn is `run step-lean`, config's command that starts
+# the package's job `repl-fake-step` on `fake-lean`'s session 1, which
+# releases the turn's next held beat; `advance 50` then moves the clock
+# past the session job's pause after a batch (`Repl.batchPause`). `run`
+# enters no Vim state, so a step leaves a visual selection as it is. A
+# scene's `decorations` line covers the rows its 0x0 view lays out.
+
+reload
+settle
+
+# `:repl fake-lean` opens the REPL: the marker `> `, the cursor at the
+# input region's start, in normal state.
+key : Semicolon shift
+commit repl fake-lean
+key <Enter> Enter -
+settle
+scene
+
+# `i` types `go` into the input region and `:repl-send` sends it: the
+# input row is written, the region emptied, and the turn's first output,
+# `line 1`, lands the cursor on its first byte (5).
+key i KeyI -
+commit go
+key <Escape> Escape -
+key : Semicolon shift
+commit repl-send
+key <Enter> Enter -
+settle
+advance 50
+settle
+scene
+
+# The second step streams `line 2`: the cursor holds on `line 1`.
+run step-lean
+settle
+advance 50
+settle
+scene
+
+# `k` and `j` in the transcript move exactly one line each: up to the input
+# row's start (0, row 1), back down to `line 1`'s (5, row 2).
+key k KeyK -
+scene
+key j KeyJ -
+scene
+
+# The turn keys under the Vim scheme: `C-p` goes to the turn's input row
+# (0), `C-n` says there is no turn after it, and `j` comes back down one
+# line (5).
+key p KeyP control
+scene
+key n KeyN control
+scene
+key j KeyJ -
+scene
+
+# `v` starts a visual selection at `line 1` and `j` extends it one line, to
+# `line 2`'s first byte: 5..12.
+key v KeyV -
+key j KeyJ -
+scene
+
+# While the selection is held, the third step streams `line 3` into the
+# transcript: the selection keeps both its ends, 5..12, in visual state.
+run step-lean
+settle
+advance 50
+settle
+scene
+
+# `y` yanks the selected text, back to normal state at its start; `G$p`
+# puts the unnamed register after the marker, in the input region, which
+# then holds what was yanked: `line 1` and the `l` the head was on.
+key y KeyY -
+scene
+key G KeyG shift
+key $ Digit4 shift
+key p KeyP -
+scene
+
+# The fourth step ends the turn: the transcript and the region are
+# unchanged, and the cursor stays in the region.
+run step-lean
+settle
+advance 50
+settle
+scene
+
+# After the turn has ended, `gg` then `j` go to `line 1`, `v` starts a
+# selection there that `j` and `l` extend to `line 2`'s second byte, 5..13,
+# and `y` yanks it; `G$p` puts it at the region's end: `line 1` and `li`.
+key g KeyG -
+key g KeyG -
+key j KeyJ -
+key v KeyV -
+key j KeyJ -
+key l KeyL -
+scene
+key y KeyY -
+key G KeyG shift
+key $ Digit4 shift
+key p KeyP -
+scene
+
+# `:bd` closes the buffer, which orders the session to stop and cancels
+# its job, so the fake holds no request at the end.
+key : Semicolon shift
+commit bd
+key <Enter> Enter -
+settle
+scene

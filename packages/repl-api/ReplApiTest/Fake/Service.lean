@@ -31,7 +31,8 @@ and the contract runs in a job over it (`ReplApiTest/Linked/Contract.lean`).
 
 It is made once and given to the runner over a table of waits: as a
 `PackageService` directly (`Fake.service`), or on a stepped stage as a
-package's fake (`Fake.packageFake`). It imports `Editor.Job.Fake`, a test
+package's fake (`Fake.packageFake`); or made afresh by each make, for a
+fixture harness's runs (`Fake.fresh`). It imports `Editor.Job.Fake`, a test
 double, and not the runner.
 -/
 
@@ -306,6 +307,16 @@ each of its completions is a step of the check's. -/
 def packageFake (fake : Fake) : Editor.Job.PackageFake where
   name := serviceName
   make completions answer :=
+    return { service := fake.serviceOver completions answer, quiescent := fake.quiescent }
+
+/-- A package's own fake of the service over a new fake of `scripts`, made
+afresh each time the stage makes it (`PackageFake.make`): so each stepped
+run, a fixture's among them (a fixture support's `fakes`), starts with no
+session, and what one run left cannot reach the next. -/
+def fresh (scripts : Array (String × Script)) : Editor.Job.PackageFake where
+  name := serviceName
+  make completions answer := do
+    let fake ← Fake.new scripts
     return { service := fake.serviceOver completions answer, quiescent := fake.quiescent }
 
 /-- Releases the next held beat of `backend`'s session `session`, from a

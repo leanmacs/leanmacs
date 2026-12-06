@@ -61,3 +61,10 @@ Vim scheme's name and the test scheme (`modeChecks`). The linked test,
 the refusals, the history across a restart, the turn keys, the landing and
 follow rules on a sized frame, a selection across writes, two backends at
 once, clear, restart and closing the buffer (`replChecks`).
+
+The buffer under the real Vim scheme, with every package of a set around
+it, is the fixture set's: the fixture package
+[`repl-fakes`](../../tests/packages/repl-fakes/) registers the fake
+backends, and its fixture `tests/headless/vim-transcript` presses `j`, `k`,
+`C-n`, `C-p`, `v`, a motion and `y` in the transcript while a reply streams
+and after it ends.

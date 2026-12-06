@@ -95,3 +95,13 @@ path = "../../packages/lsp"
 [[require]]
 name = "word-count"
 path = "../../docs/packages/word-count"
+
+# `repl-fakes` registers repl-api's two fake backends at the REPL's backend
+# point and a job that steps a fake session, and its fixture support hands
+# the harness repl-api's fake service (tests/packages/repl-fakes/), so its
+# fixture opens a REPL with every real package of the set around it, the
+# Vim scheme among them. It comes last: it registers no command or ex name,
+# only the backends, which only the REPL reads, and the job.
+[[require]]
+name = "repl-fakes"
+path = "repl-fakes"

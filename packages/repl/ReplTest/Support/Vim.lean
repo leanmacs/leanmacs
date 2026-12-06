@@ -27,7 +27,10 @@ scheme's.
   (`EvilApi.schemeName`), so the mode's keymaps bind the keys it tunes for
   Vim, with Vim's role keys `j` and `k` for `next-item` and
   `previous-item`, so a mode that filled those roles would take `j` and
-  `k`. How the real Vim scheme treats a tuned key is evil's checks'.
+  `k`. How the real Vim scheme treats a tuned key is evil's checks', and
+  the real scheme's `j`, `k`, `C-n` and `C-p` over a REPL buffer are the
+  fixture set's fixture
+  `tests/packages/repl-fakes/tests/headless/vim-transcript`.
 - **The stand-in for Vim's own line motions**: `j` and `k` bound to
   `row-down` and `row-up` behind the mode's keymaps, as the Vim scheme's
   own keymaps sit behind a mode's (VersionControlTest's `vimOwnBindings`).

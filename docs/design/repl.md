@@ -432,10 +432,23 @@ conventions; the owner may revise any of them.
   where no mode fills the item roles (`EvilTest.vimStateChecks`), and that
   `v`, its motions and `y` select and yank in a read-only buffer
   (`EvilTest.evilSelectionChecks`).
-- **No check runs the real Vim scheme over a REPL buffer yet.** A headless
-  fixture needs a registered backend, and no shipped package registers one
-  before phase 5, so phase 6's acp conversation fixture, on the fixture
-  set's Vim scheme, is where that check lands.
+- **The real Vim scheme over a REPL buffer** is run by the fixture
+  `tests/packages/repl-fakes/tests/headless/vim-transcript`, on the fixture
+  set's harness, stepped, with every real package of the set around it,
+  `repl` and `evil` among them. The fixture package `repl-fakes`
+  (`tests/packages/repl-fakes/`) registers repl-api's two fake backends
+  (`ReplApiTest.twoBackends`) and a job that releases a fake session's
+  next beat (`repl-fake-step`), and its fixture support hands the harness
+  repl-api's fake service, made afresh for each run (`Fake.fresh`), whose
+  `fake-lean` streams a row a step. The fixture opens `fake-lean`'s REPL
+  and sends an input; while its reply streams, `k` and `j` in the
+  transcript move one line each, `C-p` goes to the turn's input row and
+  `C-n` says there is none after it, `v` and `j` select across two rows,
+  the selection keeps both ends through a streamed write, and `y` yanks
+  the selected text, which `p` puts in the input region; after the turn
+  ends, `v`, `j` and `l` select again and `y` and `p` show what was
+  yanked. `:bd` then closes the buffer, so the fake holds no request at
+  the end. It is stepped only: through the CLI there is no fake service.
 
 ## Where each later phase plugs in
 
