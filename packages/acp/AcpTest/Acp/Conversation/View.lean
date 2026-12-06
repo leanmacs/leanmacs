@@ -15,9 +15,11 @@ and its permission requests, pure. Each
 header field (the agent, the root, the title, the mode and the usage) has
 one span of its own named face over exactly its value, before any report
 and after, the header's text byte for byte the four rows it was, and with
-a session's item its label's row after the title's; a listed session's
-row names its item's label after its workspace, and one with no item is
-as it was; a turn's
+a session's item its label's row after the title's, and with a user's
+name for the session its row after the title's, before the item's; a
+listed session's
+name cell names its item's label after its name, and one with no item is
+named as it was; a turn's
 end is one row under the turn-marker face; every face the view draws is in
 the core's vocabulary; a message is exactly the rendered description it is
 handed (agent-chat-interface phase 2's **criterion 1**, acp's half); and a
@@ -156,22 +158,35 @@ def defaultViewChecks : List Check :=
               rich.spans.size == 5)
             rich.text },
     { name :=
-        "a listed session's row names its item's label after its workspace, and a session with no item is listed as it was"
+        "a header with a user's name for the session shows it in a row of its own after the title's and before the item's, byte for byte, in no face"
+      run := do
+        let named := defaultView.header { fullHeader with name := some "Launcher check" }
+        let both :=
+          defaultView.header
+            { fullHeader with
+              name := some "Launcher check"
+              item := some { reference := "rdm:task/example", label := "Example task" } }
+        saw
+            (named.text ==
+                "claude-code in /work/example\ntitle: Example title\nname: Launcher check\nmode: Ask (mode-ask)\nusage: 1200 of 200000, 0.01 USD\n" &&
+              named.spans.size == 5 &&
+              both.text ==
+                "claude-code in /work/example\ntitle: Example title\nname: Launcher check\nitem: Example task\nmode: Ask (mode-ask)\nusage: 1200 of 200000, 0.01 USD\n")
+            s!"{named.text}; {both.text}" },
+    { name :=
+        "a listed session's name cell names its item's label after its name, and a session with no item is named as it was"
       run := do
         let record : AgentRecord :=
           { id := 1, agent := "claude-code", location := .local "/work/example"
             sessionId := some "sess-0001" }
+        let name (record : AgentRecord) : Option String :=
+          (Acp.Conversation.listedCells record { running := true })[1]?.map (·.text)
         let withItem :=
-          Acp.Conversation.listedRow
+          name
             { record with
               item := some { reference := "rdm:task/example", label := "Example task" } }
-            true
-        let without := Acp.Conversation.listedRow record true
-        saw
-            (withItem ==
-                "1 claude-code 1: idle, nothing in flight — claude-code in /work/example, item Example task, session sess-0001" &&
-              without ==
-                "1 claude-code 1: idle, nothing in flight — claude-code in /work/example, session sess-0001")
+        let without := name record
+        saw (withItem == some "claude-code 1 · Example task" && without == some "claude-code 1")
             s!"{withItem}; {without}" },
     { name := "a turn's end is its one row, under one span of the turn-marker face over that row"
       run := do

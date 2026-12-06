@@ -49,7 +49,8 @@ join
 key <Escape> Escape -
 scene
 
-# `q` is bound to `quit`. Nothing has unsaved changes, so the editor quits:
+# `q` is bound to `quit-buffer`. No buffer holds a file, so the window's
+# buffer is the last and `q` quits. Nothing has unsaved changes, so it does:
 # the loop ends at the accept key, and the `scene` line after it is not
 # run. The exit status is 0. The line is opened with the `:` key again.
 key : Semicolon shift

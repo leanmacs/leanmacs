@@ -1049,9 +1049,11 @@ the agent's id:
 `TableEvent`, a mandatory agent id and a `Change`: one of the session's
 typed events, or a step of the client's (prompted, the prompt's reply, an
 answer taken, opened, resumed, resuming, seen, the watchdog's verdict,
-stopped). Identity is the minted `id`, the provider's `sessionId`, and
-`AgentRecord.name`, the title's first line cut at 60 characters, or
-`<agent> <id>`.
+stopped, renamed, archived). Identity is the minted `id`, the provider's
+`sessionId`, and `AgentRecord.name`: the user's name given at the start
+or by a rename (`AgentRecord.userName`, agent-launcher-and-list phases 1
+and 2) when there is one, which a title never overwrites; otherwise the
+title's first line cut at 60 characters, or `<agent> <id>`.
 
 - **Attention** reads only the pending tickets, the prompt on its way, the
   turn in flight and the unread mark: `waiting`, else `working`, else
@@ -1097,14 +1099,46 @@ The timeout is a constant: making it config's is later work.
 
 **The agents list**: `agent-list` shows the focused buffer's project's
 sessions in one read-only buffer, `*agents: <project>*`, in the mode
-`agent-list`, ordered by attention (waiting, finished and unread, working,
-idle), then id (`Acp/Table/List.lean`). Each row is the view's `listed`
-field (`ConversationView.listed`), by default
-`<id> <name>: <attention>, <activity> — <agent> in <root>`, then
-`, item <label>` when a package started the session on an item ("A
-package's item on a session, as built", below), `, session <id>`, and
-`, not running; ended: <reason>` when no session of its id runs. Its text is derived on every redraw: after each table change
-and each conversation update.
+`agent-list` (`Acp/Table/List.lean`, agent-launcher-and-list phase 3). Its
+header is `agents · <project>` and the counts `<w> waiting · <k> working ·
+<i> idle`, or `no sessions`. Archived sessions are not shown. The rest
+are grouped under `Waiting`, `Finished, unread`, `Working` and `Idle`, in
+that order, each group in id order, an empty group not shown, and each
+group a fold over its rows (keyed `group <attention>`, its placeholder
+`<Group> (<k>)`), so the core's `fold-toggle` folds it and a rewrite keeps
+it folded. Each row is the cells of the view's `listed` field
+(`ConversationView.listed`, handed `ListedShown`), aligned in columns at
+stops; by default its id, its name (with ` · <label>` when a package
+started it on an item, "A package's item on a session, as built",
+below), its agent, its workspace's branch or last path segment, its age
+and what it wants: `? <title>` of its first pending permission, its last
+line when finished, its work in flight when working, and, idle, `ended:
+<reason>` or `not running` when no session of its id runs. Its text is
+derived on every redraw: after each table change, each conversation
+update and each tick of the list's clock. The clock is a job,
+`agent-list-clock`, keyed by its name: showing a list starts it at once,
+each tick keeps the job clock's time in an unscoped store
+(`acp-agent-list-time`), writes every list again and starts it again a
+minute later while a list is open, and closing the last list cancels it.
+An age is that time less the record's last activity, `-` when either is
+unknown.
+
+Each list has a filter (`Acp.Table.ListFilter`, agent-launcher-and-list
+phase 4), kept by its buffer in an unscoped, session-only store
+(`acp-agent-list-filters`) and dropped when the list is closed: whether it
+shows archived sessions, which `agent-list-all` sets and `agent-list`
+clears, and the text it is narrowed to (`agent-list-narrow`), kept across
+every redraw until cleared. Archived sessions shown go under a trailing
+group `Archived`, out of the counts; the header's first line ends ` · all`
+and ` · names with "<text>"` when they apply. The map of rows the keys
+read is drawn with the list's own filter (`Acp.Table.listed?`). The
+list's mode binds, under its localleader, `o` (and `RET`, its `activate`)
+to visit, `n`/`p` to move between session rows, `a` to answer the row's
+first pending permission, `k` to stop its session, `r` to rename it, `x`
+to archive it, `/` to narrow, `N` to open `agent-new` and `g` (and its
+`refresh`) to refresh, which writes every list again and restarts the
+list's clock at once (`Acp/Conversation.lean`, "The agent table, the list
+and resume").
 
 **Resume: `session/load`, never `session/resume`.** The phase asks for the
 history to be shown; `session/resume` returns none, so showing history
@@ -1161,8 +1195,16 @@ importing `acp`.
 
 - **The start request** is data, `AgentsApi.Start`: the workspace root,
   the agent's name (`claude-code`, `AgentsApi.defaultAgent`, unless it
-  names another) and the first prompt. The port grows by its fields, not by
-  a method per question.
+  names another) and the first prompt, optional since
+  agent-launcher-and-list phase 1 (none sends nothing). That phase also
+  added the user's name for the session (`name`, kept as the record's
+  `userName`) and `visit`: true by default, the conversation shown where
+  the display rules say for `agent-start`, its cursor at the start of the
+  input region; false, its buffer made and nothing shown, the focused view
+  and its cursor left where they were. The arguments are the kind's word,
+  the root, the agent, the prompt as an optional, the item, the name as
+  an optional and `visit` last, read wholly. The port grows by its fields,
+  not by a method per question.
 - **`AgentsApi.start target request`** runs the implementation's
   `agent-start` (`AgentsApi.startName`) by name, as part of the calling
   command, with the request as its arguments (`Start.toArguments`, the
@@ -1174,13 +1216,16 @@ importing `acp`.
 - **The root is looked up in the calling buffer's project**, as a typed
   `agent-start <root>` looks it up: the workspace of that project at the
   root (`AgentsApi.startingWorkspace`, shared by the implementation and the
-  start fake). A root outside the project, or a worktree with no
-  workspace open, is refused.
+  start fake), taken from the workspaces a session may start in
+  (`AgentsApi.startableWorkspaces`: the project's own, at a root, where
+  commands can run, each root once, the first workspace at it), the one
+  rule the launcher offers its roots by too. A root outside the project,
+  or a worktree with no workspace open, is refused.
 - **The refusals are `agent-start`'s**, as data, `AgentsApi.StartRefusal`,
   said by one function, `describe`: a buffer with no workspace, no
   workspace of the project at the root, a location where commands cannot
-  run, an agent nobody registered, and, for a request alone, a blank
-  first prompt. A typed `agent-start` says its refusals through the same
+  run, an agent nobody registered, and, for a request alone, a first
+  prompt given and blank. A typed `agent-start` says its refusals through the same
   function.
 - **The first prompt is sent once the session has opened, never before,
   and once.** In `acp`, the session job carries it in its arguments and
@@ -1197,7 +1242,10 @@ importing `acp`.
   then an open in the root and the prompt to that session after it, and
   the prompt the only order; each refusal said in `agent-start`'s words
   with nothing asked and no child started; and no order for a session
-  whose child cannot start. `agents-api`'s linked test runs it on the
+  whose child cannot start. Property 7: a request with no prompt opens
+  its session and sends no order. Property 8: a request naming the
+  session leaves its record with that name (`AgentRecord.name`), which
+  the caller reads through the command `contract-session-names`. `agents-api`'s linked test runs it on the
   start fake (`AgentsApiTest/StartFake.lean`), the model, a package that
   registers `agent-start` for a consumer's tests, and `acp`'s on its
   `agent-start`. That `AgentsApi.start` says `agent-start: no such
@@ -1226,11 +1274,13 @@ items.
   The conversation holds a copy (`Conversation.item`), from the request,
   or from the record on a resume; its unscoped store gained the field,
   read as none when missing, at the same version, since it is never kept.
-- **The store is at version 2.** Version 1 had no item. Its `migrate`
+- **The store moved to version 2.** Version 1 had no item. Its `migrate`
   rewrites a version-1 tree as version 2, each record's `item` null
   (`Table.migrateFirst`), as `VersionControl.reviewStore` migrates its
   first version; the restore applies it to the kept index, so a table kept
-  by an older build survives the upgrade.
+  by an older build survives the upgrade. The store is now at version 3
+  ("A session's record for the list, as built", below), and a version-1
+  tree migrates through both steps.
 - **Finding the sessions of an item**: `Table.withItem` keeps the records
   whose item's reference equals the one given; a record with no item never
   matches. `AgentsApi.sessionsWithItem` (`AgentsApi/Sessions.lean`) runs it
@@ -1263,6 +1313,157 @@ items.
   journal's recording fake, the list's row with the item and
   `sessionsWithItem` finding the session by its reference alone; and a
   resumed session's header showing the item.
+
+### The launcher, as built (agent-launcher-and-list phase 1)
+
+`agent-new` asks for the answers a session needs in one transient and
+starts it through the start request
+(`docs/design/agent-sessions-and-usage.md`, "Launching").
+
+- **Where it lives.** `packages/acp/Acp/Launcher.lean` is pure: the
+  declared transient, the `Scene` its provider reads, `fill`, `provided`
+  and `request`. It imports `agents-api` and `transient-api` alone,
+  nothing of acp's sessions. The wiring sits in `Acp.setup` beside
+  `agent-settings`'s (`Acp/Conversation.lean`): `launcherScene`, which
+  reads the scene, `launcherProvider`, and `launch`, the suffixes'
+  command, which asks for the session with `AgentsApi.start` alone, never
+  through acp's `agent-start` directly, so the launcher is a front end to
+  the start request.
+- **The rows.** Group `Session`: `a` Agent (`--agent=`, a choice of the
+  names registered at `AgentsApi.Agent`, each once, in first-registration
+  order), `w` Where (`--where=`, a choice of the roots of the current
+  buffer's project's workspaces the editor holds that can run commands,
+  each root once, in the editor's order, each labelled by
+  `Workspace.label`: `AgentsApi.startableWorkspaces`, the rule
+  `agent-start` accepts a root by, so the row offers no root it
+  refuses) and `n` Name
+  (`--name=`, an option, its placeholder `derived from the title`). Group
+  `Start`: `RET` runs `agent-new-start`, `s` runs
+  `agent-new-start-background`. `agent-new` has an ex name; its suffixes
+  have none.
+- **Defaults.** The provider opens the agent and where rows on the
+  project's latest session, the record with the largest id in its agent
+  table, while those values are still offered; otherwise `claude-code`,
+  or the first agent, and the origin buffer's own workspace. The name
+  opens unset. `transient-menu`'s remembered values, per project and
+  across a restart, beat these; `transient-api`'s fake remembers nothing,
+  so the tests over it see the provider's.
+- **The request.** Each suffix reads the values it is handed by argument
+  (`Chosen.optionValue?`), ignoring any other: an unset agent is the
+  default agent, an unset where the origin's own root (or, from a buffer
+  with no workspace, the empty root, and `agent-start` refuses that buffer
+  with `noWorkspace`'s words), a name trimmed and an empty one none. There is no
+  prompt; `RET` asks with `visit` true, `s` with false.
+- **Rows added later.** The provider fills infixes by their argument and
+  keeps every infix and group it does not know, and the request reads
+  only its own arguments, so agent-model-control phase 4 adds its group of
+  model, effort and mode rows without changing these. A new worktree and
+  its branch row are not built.
+- **The name** is kept in the record's `userName`, set once from the
+  request when `agent-start` adds the record, as the item is, and a restart
+  keeps it. This phase added no `Change` for it and kept the store at
+  version 2, a missing field read as none; phase 2 added the rename and
+  moved the store to version 3 ("A session's record for the list, as
+  built", below). The conversation holds a copy
+  (`Conversation.name`, from the request, or from the record on a resume)
+  and its header a row `name: <name>` after the title's
+  (`Header.name`), in no face of its own; the agents list shows it as the
+  session's name.
+- **Tests.** In `acp-test` (`AcpTest/Acp/Launcher.lean`): the declared
+  transient, what the provider computes of a scene, its fallbacks, the
+  request, and a foreign group kept and ignored. In `agents-api-test`:
+  the request's new fields through its codec, the record's user's name
+  and its version-2 tree without it. The start contract's properties 7
+  and 8. On the stepped host over `transient-api`'s fake
+  (`AcpTest/Linked/Acp/Launcher.lean`), with two checkouts of one project
+  and two agents: what `agent-new` offers and opens on before and after a
+  launch; `RET` reaching a probe `agent-start` registered after acp's,
+  which keeps the request it is handed, so only a start by name, as
+  `AgentsApi.start` runs it, is seen, with the cursor in the input region
+  and no order sent; `s` leaving the focused buffer and cursor as they
+  were; and a given name in the header and in `agent-list`.
+
+### A session's record for the list, as built (agent-launcher-and-list phase 2)
+
+The agents list (`docs/design/agent-sessions-and-usage.md`, "The agents
+list") reads four facts of a session that the record now keeps, all in
+`agents-api` (`packages/agents-api/AgentsApi/Table.lean`). None of them
+feeds attention, and the record still holds no transcript.
+
+- **The last activity** (`AgentRecord.lastActivity`) is the job clock's
+  time of the session's last batch of events: `.heardAt` sets it beside
+  `heardAt`, except while a loaded history is replayed, which is no new
+  activity. A stop or an end keeps it. `afterRestart` clears it: the job
+  clock (`timers::Monotonic` in editor-ffi) begins at each process's first
+  read, so a time kept from a dead process compares to nothing on the new
+  clock, and an age shown from it would be wrong. Across a restart an age
+  needs a wall clock, which the job port does not have:
+  rdm:task/agent-activity-wall-clock.
+- **The last line** (`AgentRecord.lastLine`) is the first line of the
+  agent's last message, trimmed and at most `AgentRecord.lineLimit` (80)
+  characters. A reply comes as many chunks, so the record keeps where the
+  line stands (`line`, a `MessageLine`: `closed`, `building` or
+  `complete`, each with the message's id), never the message's text
+  beyond that line: `building` holds the line so far untrimmed, so a
+  space at its end still joins the next chunk's text, while `lastLine`
+  holds it trimmed after every chunk.
+  `AgentRecord.heardChunk` grows the line while a chunk of the same message
+  (an id-less chunk continues an id-less message) comes and the line is not
+  done; whitespace is skipped while the line is empty, and the line is done
+  at the first line break or at the limit. Any other chunk begins a new
+  message, whose line becomes the last line (none while it has no text).
+  A tool call, a permission request, a turn's end, the session's end, a
+  message of the user's and a prompt end the message; usage, the mode,
+  the settings, the title and a withdrawn request do not, since they can
+  come in the middle of a reply. A user's message never sets the line. A
+  replayed history sets it as a live reply does. A stop, `quiet`, `fresh`
+  and a restart keep it.
+- **A rename** (`Change.renamed name`) sets `userName` to the trimmed name,
+  or none when it is blank, so the name is derived from the title again,
+  as the launcher's empty name row does. It is not cut at `nameLimit`: a
+  user's name is shown whole. No other change alters the name, and a title
+  never overwrites it.
+- **Archive** (`Change.archived`) sets `archived` only while the record is
+  `AgentRecord.archivable`, once its session ended (`ended` is set: after a
+  stop, the session's end or a restart); on a running record it is a no-op,
+  and `archivable` is public so a command can say why it refused. A session
+  that runs again (`.opened`, `.resumed`, `.resuming`) is no longer
+  archived, so an archived session is never one that runs. An archived
+  record stays in the table, is kept by a restart, and is still visited
+  and resumed: `Acp.Table.Visit.decide` does not read the flag. Nothing
+  is deleted, and there is no unarchive change yet.
+- **The store is at version 3.** `Table.migrateSecond` gives each record of
+  a version-2 tree a null last activity, last line and line and `archived`
+  false, and a null user's name only when the record holds none, so a
+  version-2 user's name is kept; a version-1 tree migrates through
+  `migrateFirst` and then `migrateSecond`. A version-3 tree always carries
+  `archived` and `line`, and `decode` requires them.
+- **Nothing crosses to Rust**: the session job's arguments, the `agents`
+  service's requests and replies and acp's C interface are unchanged, and
+  no production module of acp changed: `Acp.Table.change` folds any
+  `Change`, and the conversation's batches already feed `.heardAt` and the
+  events.
+- **Not yet built**: the user's commands for rename and archive and the
+  list's keys for them (phase 4), and hiding archived rows and the new
+  columns (phase 3). A rename does not refresh an open conversation's
+  header copy of the name (`Conversation.name`); phase 4 must, since only
+  then can a running session be renamed by the user.
+- **Tests.** In `agents-api-test` (`AgentsApiTest/AgentsApi/Table.lean`):
+  a batch's time as the last activity, kept by a stop, left by a replayed
+  batch and cleared by a restart; the last line built from chunks, cut at
+  the limit, begun again by a new message and kept by a stop and a
+  restart; a rename and a blank one; archive refused while running and
+  taken once ended, kept by a restart and cleared by a resume; none of the
+  facts changing attention over every row of the attention table; and
+  hand-written version-2 trees migrated, with and without a user's name.
+  `session_facts_keep_attention` is proved beside the table's other
+  theorems (`AgentsApiTest/AgentsApi/Table/Theorems.lean`). In `acp-test`,
+  an archived session decided resumed by a visit
+  (`AcpTest/Acp/Table/Visit.lean`). On the stepped host
+  (`AcpTest/Linked/Acp/Table.lean`), through the check's `test-rename`,
+  `test-archive` and `test-facts`: a renamed session not archived while it
+  runs, then stopped and archived, keeps its name and stays archived across
+  a restart over the journal's recording fake, and the list shows the name.
 
 ### The agent's settings, as kept (agent-model-control phase 1)
 
@@ -1872,7 +2073,7 @@ buffer name, so it could not change.
 |---|---|---|
 | Agent id | The editor mints it | Never |
 | Provider session id | The agent | Yes (for Claude Code, on `/clear`) |
-| Display name | Derived from the title the agent writes | Freely |
+| Display name | The user, at the start or by a rename; otherwise derived from the title the agent writes | Freely, by the user alone: a rename (`Change.renamed`) sets or clears the user's name; a title never overwrites it |
 
 **State is two axes.** One status field conflated two questions.
 
@@ -1897,7 +2098,12 @@ dropped updates when two sessions shared a directory.
 canonical path, set once), where the workspace is (a local worktree, or a
 remote and branch), and the item being worked on if there is one: a
 package's opaque reference and label, set once by a start request ("A
-package's item on a session, as built", above).
+package's item on a session, as built", above). For the agents list: the
+last activity, the job clock's time of the last batch, cleared by a
+restart; the last line, the first line of the agent's last message; and
+whether the user archived it, only once it ended, kept and still
+resumable. None of them feeds attention ("A session's record for the
+list, as built", above).
 
 ## Permissions
 

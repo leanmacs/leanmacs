@@ -13,7 +13,9 @@ never its transcript, which stays in the agent's own store.
 
 - **Identity is three fields**: the id the editor mints (`id`, never
   reused: `Table.mint`), the provider's session id (`sessionId`), and a
-  display name derived from the session's title (`AgentRecord.name`).
+  display name (`AgentRecord.name`): the user's name for the session
+  (`userName`) when one is set, otherwise derived from the session's
+  title, so a title never overwrites a user's name.
 - **Attention** (`AgentRecord.attention`) is `waiting` while a permission
   request is pending, else `working` while a prompt is on its way or a turn
   is in flight, else `finished` (and unread) when a turn or the session
@@ -27,8 +29,8 @@ The reducer is pure: `AgentRecord.apply` takes a record and a `Change`, and
 `Table.apply` applies a `TableEvent`, which names its agent by id, to that
 agent's record alone. A `Change` is a session's typed event (`.event`) or a
 step of the client's own: a prompt handed over, its reply, an answer taken,
-the session opened or resumed, a visit, the stall watchdog's verdict, or a
-stop.
+the session opened or resumed, a visit, the stall watchdog's verdict, a
+stop, a rename or an archive.
 
 - **The stall watchdog** watches a record while it works and has not
   stalled (`AgentRecord.watched`). It is armed once, at the generation it
@@ -60,10 +62,43 @@ stop.
   (`AgentsApi.Start.item`), when the record is added; no `Change` alters
   it, and a restart keeps it. The reference is never parsed: it is only
   compared, exactly (`Table.withItem`), and the label only shown, whole.
+- **A user's name** (`AgentRecord.userName`) is set from the start request
+  (`AgentsApi.Start.name`), when the record is added, as the item is, and
+  by a rename (`Change.renamed`), which sets it trimmed, or clears it when
+  the name is blank so the name is the title's again. No other `Change`
+  alters it, the derived name never overwrites it, and a restart keeps it.
 
-The store is at version 2. Version 1 had no item; its records migrate as
-having none (`Table.migrateFirst`), so a table kept by an older build
-survives the upgrade.
+The agents list reads four more facts, none of which feeds attention:
+
+- **The last activity** (`lastActivity`) is the job clock's time of the
+  session's last batch of events (`.heardAt`), the time `heardAt` stamps,
+  outside a replayed history, which is no new activity. A stop or an end
+  keeps it. A restart clears it: the job clock begins again with each
+  process, so a time kept from a dead one compares to nothing.
+- **The last line** (`lastLine`) is the first line of the agent's last
+  message, trimmed and at most `lineLimit` characters, built from the
+  reply's chunks (`AgentRecord.heardChunk`) with no text of the message
+  kept beyond that line: only where its line stands (`line`, a
+  `MessageLine`), which, while the line grows, holds it untrimmed, so a
+  space at its end still joins the next chunk's text. A chunk of
+  another message, or one after a tool call, a permission request, a
+  turn's end, the session's end, a message of the user's or a prompt,
+  begins a new message; a user's message never sets it. A stop, `quiet`,
+  `fresh` and a restart keep it.
+- **Archived** (`archived`) is set by `Change.archived` only while the
+  record is `archivable`, once its session ended, and is otherwise
+  nothing. An archived session stays in the table and can still be visited
+  and resumed: a session that runs again (`.opened`, `.resumed`,
+  `.resuming`) is no longer archived. A restart keeps it. Nothing is
+  deleted.
+
+The store is at version 3. Version 1 had no item; version 2 added it, and
+then a user's name, read as none when missing; version 3 added the list's
+facts. A version-2 tree migrates as never active, with no last line and
+not archived, keeping a user's name it holds (`Table.migrateSecond`), and
+a version-1 tree as having no item too (`Table.migrateFirst`, then
+`migrateSecond`), so a table kept by an older build survives the
+upgrade.
 
 `acp` (packages/acp/) feeds the table, keeps it in the project's store,
 registers its codec, lists it and resumes a session on its first visit.
@@ -127,6 +162,21 @@ structure SessionItem where
   label : String
   deriving DecidableEq, Repr
 
+/-- Where the first line of the agent's message being heard stands
+(`AgentRecord.heardChunk`): the bookkeeping that builds `lastLine` from a
+reply's chunks, with no text of the message kept beyond that line. -/
+inductive MessageLine where
+  /-- No message is being heard. -/
+  | closed
+  /-- The first line of the message `message` is still growing: `held` is
+  its text so far, untrimmed, so a space at its end still joins the next
+  chunk's text, while `lastLine` holds it trimmed. -/
+  | building (message : Option String) (held : String)
+  /-- The first line of the message `message` is done, and the rest of the
+  message is ignored. -/
+  | complete (message : Option String)
+  deriving DecidableEq, Repr
+
 /-- One session of the table (the module docs). -/
 structure AgentRecord where
   /-- The id the editor minted for it; it never changes. -/
@@ -166,6 +216,21 @@ structure AgentRecord where
   ended : Option String := none
   /-- What a package started it to work on, if it did; set once. -/
   item : Option SessionItem := none
+  /-- The user's name for it, if they gave one: set from the start request
+  and by a rename (`Change.renamed`). -/
+  userName : Option String := none
+  /-- When its session last did something, on the job clock: the time of
+  its last batch of events, outside a replayed history. A restart clears
+  it, since the job clock begins again with each process. -/
+  lastActivity : Option Nat := none
+  /-- The first line of the agent's last message, trimmed and at most
+  `lineLimit` characters; none until a message has some text. -/
+  lastLine : Option String := none
+  /-- Where the line of the message being heard stands (`MessageLine`). -/
+  line : MessageLine := .closed
+  /-- Whether the user archived it (`Change.archived`): only once it ended.
+  It is still kept, visited and resumed. -/
+  archived : Bool := false
   deriving DecidableEq, Repr
 
 /-- What happens to a session: one of its events, or a step of the
@@ -196,6 +261,12 @@ inductive Change where
   | stalled (heard : Nat)
   /-- The client stopped it, or it could not go on, for `reason`. -/
   | stopped (reason : String)
+  /-- The user named it `name`: the user's name, trimmed, or none when it is
+  blank, so the name is derived from the title again. -/
+  | renamed (name : String)
+  /-- The user archived it: taken only while it is `archivable`, and
+  otherwise nothing. -/
+  | archived
   deriving DecidableEq, Repr
 
 /-- What the stall watchdog does at its deadline (`AgentRecord.verdict`). -/
@@ -220,17 +291,28 @@ structure TableEvent where
 
 namespace AgentRecord
 
+/-- The longest last line, in characters. -/
+def lineLimit : Nat :=
+  80
+
+/-- Whether it may be archived: once its session ended, while no process
+runs. -/
+def archivable (record : AgentRecord) : Bool :=
+  record.ended.isSome
+
 /-- The longest display name, in characters. -/
 def nameLimit : Nat :=
   60
 
-/-- Its display name: its title's first line, trimmed and cut at
-`nameLimit` characters, or `<agent> <id>` with no title. -/
+/-- Its display name: the user's name when one is set; otherwise its
+title's first line, trimmed and cut at `nameLimit` characters, or
+`<agent> <id>` with no title. -/
 def name (record : AgentRecord) : String :=
   let fallback := s!"{record.agent} {record.id}"
-  match record.title with
-  | none => fallback
-  | some title =>
+  match record.userName, record.title with
+  | some given, _ => given
+  | none, none => fallback
+  | none, some title =>
     let line := ((title.splitOn "\n").headD "").trimAscii.toString
     if line.isEmpty then fallback else String.ofList (line.toList.take nameLimit)
 
@@ -256,23 +338,64 @@ def track (work : Array WorkItem) (call : ToolCall) : Array WorkItem :=
     else work.push (WorkItem.of call)
 
 /-- `record` with nothing of a running process left: no request pending, no
-prompt or turn, no work, no stall, no replay and no time it was heard
-at. -/
+prompt or turn, no work, no stall, no replay, no time it was heard at and
+no message being heard. Its last activity and last line are kept. -/
 def quiet (record : AgentRecord) : AgentRecord :=
   { record with
     pending := #[], awaiting := false, turn := none, work := #[], stalled := false
-    replaying := false, heardAt := none }
+    replaying := false, heardAt := none, line := .closed }
 
 /-- `record` as a new process of its session begins: `quiet`, and its turn
 numbering forgotten, since each process numbers its turns from 1. -/
 def fresh (record : AgentRecord) : AgentRecord :=
   { record.quiet with lastEnded := 0 }
 
+/-- `held`, the line of a message so far, with `text`, the message's next
+chunk, taken in: whitespace skipped while the line is empty, and the line
+done at the first line break or once it is `lineLimit` characters long.
+Says whether it is done. The line is untrimmed: `heardChunk` trims its
+end. -/
+def lineOf (held text : String) : String × Bool :=
+  go held text.toList
+where go (line : String) : List Char → String × Bool
+    | [] => (line, false)
+    | char :: rest =>
+      if line.isEmpty && char.isWhitespace then go line rest
+      else
+        if char == '\n' then (line, true)
+        else
+          let line := line.push char
+          if line.length ≥ lineLimit then (line, true) else go line rest
+
+/-- `record` after a chunk of the agent's message `messageId?` (the module
+docs): a chunk of the message being heard grows its line until the line is
+done, and any other begins a new message, whose line becomes the last
+line. The last line is none while the new message has no text. -/
+def heardChunk (record : AgentRecord) (messageId? : Option String) (text : String) : AgentRecord :=
+  let grow (held : String) :=
+    let (line, done) := lineOf held text
+    let shown := line.trimAsciiEnd.toString
+    { record with
+      lastLine := if shown.isEmpty then none else some shown
+      line := if done then .complete messageId? else .building messageId? line }
+  match record.line with
+  | .complete message => if message == messageId? then record else grow ""
+  | .building message held => if message == messageId? then grow held else grow ""
+  | .closed => grow ""
+
+/-- Whether `event` ends the agent's message being heard: something other
+than its reply's text came between, so the next chunk begins a new
+message. -/
+def endsMessage : Event → Bool
+  | .toolCall _ | .permission .. | .turnEnded .. | .ended _ | .userChunk .. => true
+  | .chunk .. | .usage .. | .mode _ | .settings _ | .title _ | .withdrawn _ => false
+
 /-- `record` after its session's event `event`. -/
 def heardEvent (record : AgentRecord) (event : Event) : AgentRecord :=
   let record :=
     { record with
-      heard := record.heard + 1, stalled := false }
+      heard := record.heard + 1, stalled := false
+      line := if endsMessage event then .closed else record.line }
   match event with
   | .permission ticket .. =>
     { record with
@@ -289,15 +412,19 @@ def heardEvent (record : AgentRecord) (event : Event) : AgentRecord :=
   | .ended how =>
     { record.quiet with
       ended := some how.describe, unread := true }
-  | .chunk .. | .userChunk .. | .usage .. | .mode _ | .settings _ => record
+  | .chunk messageId? text => record.heardChunk messageId? text
+  | .userChunk .. | .usage .. | .mode _ | .settings _ => record
 
 /-- `record` after `change` (the module docs). -/
 def apply (record : AgentRecord) : Change → AgentRecord
   | .event event => record.heardEvent event
-  | .heardAt time => { record with heardAt := some time }
+  | .heardAt time =>
+    { record with
+      heardAt := some time
+      lastActivity := if record.replaying then record.lastActivity else some time }
   | .prompted =>
     { record with
-      awaiting := true, unread := false, replaying := false }
+      awaiting := true, unread := false, replaying := false, line := .closed }
   | .sent (some turn) =>
     { record with
       awaiting := false, turn := if record.lastEnded ≥ turn then record.turn else some turn }
@@ -305,18 +432,22 @@ def apply (record : AgentRecord) : Change → AgentRecord
   | .answered ticket => { record with pending := record.pending.filter (· != ticket) }
   | .opened sessionId =>
     { record.fresh with
-      sessionId := some sessionId, ended := none }
+      sessionId := some sessionId, ended := none, archived := false }
   | .resumed sessionId =>
     { record.fresh with
-      sessionId := some sessionId, ended := none, replaying := true }
+      sessionId := some sessionId, ended := none, replaying := true, archived := false }
   | .resuming =>
     { record with
-      ended := none, unread := false }
+      ended := none, unread := false, archived := false }
   | .seen => { record with unread := false }
   | .stalled heard =>
     if heard == record.heard && record.attention == .working then { record with stalled := true }
     else record
   | .stopped reason => { record.quiet with ended := record.ended.orElse fun _ => some reason }
+  | .renamed name =>
+    let name := name.trimAscii.toString
+    { record with userName := if name.isEmpty then none else some name }
+  | .archived => if record.archivable then { record with archived := true } else record
 
 /-- How long a working agent may be silent before its activity is unknown,
 in milliseconds on the job clock. -/
@@ -354,7 +485,7 @@ ending. -/
 def afterRestart (record : AgentRecord) : AgentRecord :=
   let cut := record.attention == .waiting || record.attention == .working
   { record.quiet with
-    unread := record.unread || cut, heard := 0
+    unread := record.unread || cut, heard := 0, lastActivity := none
     ended := record.ended.orElse fun _ => some restartedWords }
 
 /-! ## As a tree -/
@@ -409,6 +540,27 @@ def decodeItem? : Value → Option SessionItem
     return { reference, label }
   | _ => none
 
+/-- Where a message's line stands as a tree: null when closed, otherwise a
+record of its message, whether its line is done and, while it grows, the
+text it holds. -/
+def encodeLine : MessageLine → Value
+  | .closed => .null
+  | .building message held =>
+    .record [("message", optional .str message), ("complete", .bool false), ("held", .str held)]
+  | .complete message => .record [("message", optional .str message), ("complete", .bool true)]
+
+/-- Where a message's line stands, as a tree is it (`encodeLine`). -/
+def decodeLine? : Value → Option MessageLine
+  | .null => some .closed
+  | .record fields => do
+    let message ← optional? str? (field fields "message")
+    let complete ← bool? (field fields "complete")
+    if complete then
+      return .complete message
+    let held ← str? (field fields "held")
+    return .building message held
+  | _ => none
+
 /-- A record as a tree. -/
 def encode (record : AgentRecord) : Value :=
   .record
@@ -420,7 +572,10 @@ def encode (record : AgentRecord) : Value :=
       ("work", .list (record.work.toList.map encodeWork)), ("stalled", .bool record.stalled),
       ("heard", .nat record.heard), ("heardAt", optional .nat record.heardAt),
       ("replaying", .bool record.replaying), ("ended", optional .str record.ended),
-      ("item", optional encodeItem record.item)]
+      ("item", optional encodeItem record.item), ("userName", optional .str record.userName),
+      ("lastActivity", optional .nat record.lastActivity),
+      ("lastLine", optional .str record.lastLine), ("line", encodeLine record.line),
+      ("archived", .bool record.archived)]
 
 /-- The record a tree is (`encode`), if it is one. -/
 def decode : Value → Option AgentRecord
@@ -445,9 +600,15 @@ def decode : Value → Option AgentRecord
     let replaying ← bool? (field fields "replaying")
     let ended ← optional? str? (field fields "ended")
     let item ← optional? decodeItem? (field fields "item")
+    let userName ← optional? str? (field fields "userName")
+    let lastActivity ← optional? nat? (field fields "lastActivity")
+    let lastLine ← optional? str? (field fields "lastLine")
+    let line ← decodeLine? (field fields "line")
+    let archived ← bool? (field fields "archived")
     return {
         id, agent, source, location, sessionId, title, pending, awaiting, turn, lastEnded, unread,
-        work, stalled, heard, heardAt, replaying, ended, item }
+        work, stalled, heard, heardAt, replaying, ended, item, userName, lastActivity, lastLine,
+        line, archived }
   | _ => none
 
 end AgentRecord
@@ -494,6 +655,26 @@ def migrateFirst : Value → Option Value
         | other => other
   | _ => none
 
+/-- The version-3 tree of a table its version 2 wrote: each record given
+none of the agents list's facts (a null `lastActivity`, `lastLine` and
+`line`, and `archived` false), and a null `userName` when it has none, so a
+user's name a version-2 tree holds is kept. `none` for a tree that is no
+list. -/
+def migrateSecond : Value → Option Value
+  | .list items =>
+    some <|
+      .list <|
+        items.map fun
+          | .record fields =>
+            let named :=
+              if fields.any (·.1 == "userName") then fields else fields ++ [("userName", .null)]
+            .record
+              (named ++
+                [("lastActivity", .null), ("lastLine", .null), ("line", .null),
+                  ("archived", .bool false)])
+          | other => other
+  | _ => none
+
 /-- What a table keeps across a restart: each record as
 `AgentRecord.afterRestart` keeps it. -/
 def keep (records : Array AgentRecord) : Array AgentRecord :=
@@ -502,15 +683,22 @@ def keep (records : Array AgentRecord) : Array AgentRecord :=
 /-- A project's agent table, in its project's store: the cell
 `agents-table`. An implementation that keeps it across a restart registers
 its codec with `keep` (`Table.store.keptAcrossRestart (keep := Table.keep)`).
-At version 2, which added a session's item; a version-1 tree migrates
-(`migrateFirst`). -/
+At version 3, which added the agents list's facts (the last activity, the
+last line and the message it is built from, archived); a version-2 tree
+migrates (`migrateSecond`), keeping a user's name it holds, and a version-1
+tree, which had no item, migrates through both (`migrateFirst`, then
+`migrateSecond`). -/
 def store : Store (Array AgentRecord) :=
-  { name := "agents-table", version := 2, initial := #[]
+  { name := "agents-table", version := 3, initial := #[]
     encode := fun records => .list (records.toList.map AgentRecord.encode)
     decode := fun
       | .list items => items.toArray.mapM AgentRecord.decode
       | _ => none
-    migrate := fun version tree => if version == 1 then migrateFirst tree else none }
+    migrate := fun version tree =>
+      match version with
+      | 1 => migrateFirst tree >>= migrateSecond
+      | 2 => migrateSecond tree
+      | _ => none }
 
 end Table
 

@@ -14,6 +14,7 @@ import AcpTest.Acp.Conversation.SettingsMenu
 import AcpTest.Acp.Conversation.State
 import AcpTest.Acp.Conversation.View
 import AcpTest.Acp.Generated.Follow
+import AcpTest.Acp.Launcher
 import AcpTest.Acp.Permissions.Audit
 import AcpTest.Acp.Permissions.Outbox
 import AcpTest.Acp.Permissions.Policy
@@ -24,6 +25,7 @@ import AcpTest.Acp.Repl.Render
 import AcpTest.Acp.Repl.Service
 import AcpTest.Acp.Repl.State
 import AcpTest.Acp.Service
+import AcpTest.Acp.Table
 import AcpTest.Acp.Table.List
 import AcpTest.Acp.Table.Visit
 
@@ -52,6 +54,10 @@ test modules and runs their checks:
   rows its provider computes of a conversation's settings and modes, the
   effort row tied to the session's model, and the orders its suffix sends
   (`Acp/Conversation/SettingsMenu.lean`);
+- `launcherChecks`: the transient `agent-new` as declared, the rows and
+  initial values its provider computes of the agents, workspaces and
+  records it is handed, and the start request its suffixes ask for
+  (`Acp/Launcher.lean`);
 - `claudeCodeChecks`: Claude Code's adapter, with nothing of the editor's
   in its environment, and what `Acp.setup` registers
   (`Acp/ClaudeCode.lean`, `Acp/Conversation.lean`);
@@ -126,9 +132,13 @@ test modules and runs their checks:
   read back, in event order (`Acp/Permissions/Audit.lean`);
 - `outboxChecks`: the audit log's outbox, one write at a time, each
   dropping exactly the lines it held (`Acp/Permissions/Outbox.lean`);
-- `listChecks`: a project's agents list, its order by attention, each
-  row's words, its header and its map of rows (`Acp/Table/List.lean`,
-  the default view's `listed`);
+- `listChecks`: a project's agents list, the default view's cells of each
+  attention, its groups by attention, its header's counts, its archived
+  sessions hidden, its columns at stops, its groups' folds and its map of
+  rows (`Acp/Table/List.lean`, the default view's `listed`);
+- `liveRowChecks`: an agent's live conversation and the request its row
+  of the agents list shows and `a` answers, the first pending one of that
+  conversation (`Acp/Table.lean`);
 - `visitChecks`: what a visit of an agent does (`Acp/Table/Visit.lean`);
 - `replMapChecks`: a conversation's changes as a REPL's items, their ids
   scoped by turn, a turn's ending and the status's changed fields
@@ -155,6 +165,7 @@ def AcpTest.checks : List AcpTest.Check :=
   AcpTest.codecChecks ++ AcpTest.serviceChecks ++ AcpTest.diffChecks ++ AcpTest.stateChecks ++
     AcpTest.agentSettingsChecks ++
     AcpTest.settingsMenuChecks ++
+    AcpTest.launcherChecks ++
     AcpTest.renderChecks ++
     AcpTest.defaultViewChecks ++
     AcpTest.redrawChecks ++
@@ -171,6 +182,7 @@ def AcpTest.checks : List AcpTest.Check :=
     AcpTest.auditChecks ++
     AcpTest.outboxChecks ++
     AcpTest.listChecks ++
+    AcpTest.liveRowChecks ++
     AcpTest.visitChecks ++
     AcpTest.replMapChecks ++
     AcpTest.replStateChecks ++

@@ -539,10 +539,20 @@ Long work belongs in a job.
 Status: decided 2026-11-14 and built, by the command loop's phase 12
 (`lean/Editor/State.lean`, "Quit"; `lean/Editor/Api.lean`, `quit`;
 `lean/Editor/Loop.lean`, "Quit"; `packages/ex/Ex.lean` for the commands
-`quit` and `save-and-quit`; `lean/Editor/Headless.lean` for the host).
+`quit`, `quit-buffer` and `save-and-quit`; `lean/Editor/Headless.lean` for
+the host).
 
 A command asks the editor to quit, and the editor quits once it can. A
 command cannot end the process.
+
+**The ex names reach the editor-wide quit on the last buffer only**
+(decided and built 2026-12-05, the task `quit-closes-current-buffer`;
+`packages/ex/Ex.lean`, "Quit a buffer"). `q`, `q!` and `wq` close the
+window's buffer, as Doom Emacs's do, and go on to the quit below only when
+that buffer is the last open one: no other open buffer holds a file
+(`BuffersApi.isLast`). Below, "`q`" and "`wq`" mean them on the last
+buffer. The close button, Command-Q, `window-quit` and the system's quit
+run the command `quit`, which is always the editor-wide quit.
 
 **Quit reaches the host as editor state that the step turns into
 "stop".**
@@ -574,7 +584,8 @@ command cannot end the process.
 - **Set aside: a one-shot output of the step**, like the jobs to start. A
   quit that waits for a save must outlive the command that asked, so it
   is state.
-- **A window's close request is a quit by `q`'s rule.** The loop runs the
+- **A window's close request is a quit by `quit`'s rule**, the one `q`
+  runs on the last buffer. The loop runs the
   quit rule itself for it (`Ex.closeRequested`), as it runs a delivered
   command: guarded, rolled back, and followed by a scene, with the echo
   area not cleared first. So it is refused, with `quit: <name> has unsaved
@@ -688,10 +699,12 @@ task `force-quit-command`: `lean/Editor/Quit.lean`, `Quit.command`;
 `packages/ex/Ex.lean`, "Quit").
 
 - **It is the quit command called with `true` first.** The ex name `q!`
-  binds `quit` with that fixed argument, as `w!` and `e!` bind theirs.
-  The command asks the editor to quit discarding (`forceQuit`), which is
-  never refused. Called with anything else, no arguments among them (`q`,
-  the close button, `s-q`, `window-quit`, the system's quit), it keeps the
+  binds `quit-buffer` with that fixed argument, as `w!` and `e!` bind
+  theirs, and on the last buffer `quit-buffer` asks the same; on another
+  buffer it closes that buffer discarding, never refused, and the editor
+  goes on. The command asks the editor to quit discarding (`forceQuit`), which is
+  never refused. Called with anything else, no arguments among them (`q`
+  on the last buffer, the close button, `s-q`, `window-quit`, the system's quit), it keeps the
   rules above, so nothing that does not pass `true` can force a quit.
 - **The state is asked to quit discarding** (`EditorState.discarding`,
   set with `quitting` by one state request). The editor then leaves
@@ -706,9 +719,9 @@ task `force-quit-command`: `lean/Editor/Quit.lean`, `Quit.command`;
   hands the session restore's last orders, which remove this run's
   journals and mark the index ended, so the unsaved text is discarded,
   not kept for the next run.
-- **`qa!` is not bound.** `q` quits the editor, not a window, and there is
-  one window per process, so `q!` already discards every buffer's
-  changes, as Vim's `qa!` does.
+- **`qa` and `qa!` are not bound.** `q!` discards only the window's
+  buffer unless it is the last; config can bind `qa!` to `quit` with
+  `true`, which discards every buffer's changes, as Vim's `qa!` does.
 
 Pinned by `ModelTest.dispatchQuitChecks` (a discarding quit stops with a
 file's buffer modified, and with a save's job still pending),
@@ -720,9 +733,18 @@ restore checks (the journal is removed and the index ended) and
 `ExTest.exChecks` (`q!` on the ex line).
 
 **`save-and-quit` is one command: it starts the save, and asks to quit
-only if the save started.**
+only if the save started** (on the last buffer).
 
-- It saves its target's buffer, reads the state again, and, when that
+- **On a buffer that is not the last it closes the buffer once the file
+  is written, and asks nothing of the quit.** The save is started with a
+  follow-up job, `close-after-save`, which the files implementation
+  starts only after the write succeeded (`FilesApi.Files.save`'s
+  follow-up) and never for a refused save; its finishing command runs
+  `q`'s step on the buffer. So the wait is the save's own job, not the
+  state: an edit made while the save ran refuses the close, and a refused
+  save closes nothing. Closing at once would lose the edits if the save
+  were then refused.
+- On the last buffer it saves its target's buffer, reads the state again, and, when that
   buffer has a save in flight, asks to quit. The quit then waits for the
   save by the rule above: the file is written, the result is delivered,
   and that step says stop. The order is fixed by the wait, not by timing.
@@ -731,12 +753,13 @@ only if the save started.**
 - **When the save is refused**, the file having changed on disk, the quit
   is withdrawn and the refusal is in the echo area, for a buffer that is
   not modified too.
-- **When another buffer has unsaved changes**, the save starts and the
-  quit is refused with that buffer's name: the file is written and the
-  editor goes on. Vim does the same.
+- **Another buffer with unsaved changes holds a file**, so it counts and
+  the buffer saved is not the last: it is closed once written, the other
+  stays open, and no quit is asked.
 - It saves a buffer that is not modified too, as Vim's `wq` does.
-- **Set aside: a save order that carries what to run next.** An order
-  crosses as arguments, and the wait already gives the order.
+- **A save order that carries what to run next** is used only off the
+  last buffer (`close-after-save`, above), where there is no quit to wait
+  in. On the last buffer the quit's wait already gives the order.
 
 **What a driver of the editor must do.** A quit that is waiting for a save
 has not ended the loop. A script that posts more after `wq`, or reaches
@@ -762,7 +785,8 @@ Pinned by `ModelTest.stateChecks`, `stateRequestChecks` and
 `apiStateChecks` (the state's rules and the API's `quit`, which also has a
 case on the real binding), `dispatchQuitChecks` (the loop: stop, the wait
 and the withdrawn quit, with commands written in the test), `exChecks`
-(the commands and the ex names `q` and `wq`), `ExTest.Linked.exScriptChecks`
+(the commands and the ex names `q`, `q!` and `wq`, on the last buffer and
+on another), `ExTest.Linked.exScriptChecks`
 (through the host, on real files), and the two process checks of the
 `ffi-test` task, which read the executable's exit status and the file's
 bytes.
@@ -2739,6 +2763,18 @@ verdict is pinned as a pure function (`AgentsApiTest/AgentsApi/Table.lean`)
 and on the stepped host by advancing the fake clock to one millisecond
 under each deadline and then to it (`AcpTest/Linked/Acp/Table.lean`,
 AC2).
+
+**The agents list's clock: one keyed job a minute while a list is open**
+(agent-launcher-and-list phase 3; `packages/acp/Acp/Table.lean`). A
+command has no clock, so the list's ages read a time a job read: one job,
+`agent-list-clock`, keyed by its name, waits on the job clock until its
+deadline (none: at once) and hands the loop a command with the time it
+read, which keeps it in an unscoped store, writes every list again and,
+while a list is open, starts the job again a minute later. Showing a list
+restarts it at once, closing the last list cancels it by its key, and a
+batch heard after the last tick reads as `now` (the age saturates at 0).
+Pinned on the stepped host by advancing the fake clock two ticks
+(`AcpTest/Linked/Acp/Table.lean`).
 
 **A load's history is queued before its open completes** (acp-agents phase
 7; `packages/acp/rust/src/session.rs`). The agent replays a loaded

@@ -39,7 +39,8 @@ that builds the library.
   adapter (`Acp.ClaudeCode`), the sessions and the conversation buffer
   (`Acp.Conversation` and the modules under it), the rewrite of a buffer
   whose text it generates and where its views go around a write
-  (`Acp.Generated` and the module under it), the queue of permission
+  (`Acp.Generated` and the module under it), the launcher's transient,
+  pure (`Acp.Launcher`), the queue of permission
   requests, the policy's application and the audit log (`Acp.Permissions`
   and the modules under it), the agent table, its agents lists, the stall
   watchdog and resume (`Acp.Table` and the modules under it), acp as a
@@ -48,7 +49,8 @@ that builds the library.
   `ReplApi.Backend` it registers a backend at, `buffers-api` for the hook
   `BuffersApi.Closing`, at which a closed conversation buffer stops its
   session, and `transient-api` for the transient `agent-settings`, the
-  conversation's settings menu. `AcpReal` is the Rust-backed binding alone,
+  conversation's settings menu, and the transient `agent-new`, the
+  launcher (`Acp.Launcher`). `AcpReal` is the Rust-backed binding alone,
   whose `moreLinkObjs` is the glue, so the glue is linked into exactly the
   executables that import `Acp.Real`: the set's editor, through the entry
   module, and the linked test.
@@ -87,9 +89,10 @@ require «repl-api» from ".." / "repl-api"
 at which closing a conversation buffer stops its session. -/
 require «buffers-api» from ".." / "buffers-api"
 
-/-- The interface package of transients: the point the transient
-`agent-settings` and its provider are registered at, and `define`, through
-which the conversation's settings menu is defined. -/
+/-- The interface package of transients: the point the transients
+`agent-settings` and `agent-new` and their providers are registered at,
+and `define`, through which the conversation's settings menu and the
+launcher are defined. -/
 require «transient-api» from ".." / "transient-api"
 
 require «editor-core» from ".." / ".." / "lean"
@@ -219,8 +222,9 @@ of the package but its tests and the binding. -/
 @[default_target] lean_lib Acp where
   globs :=
   #[.one `Acp.Codec, .one `Acp.Service, .one `Acp.ClaudeCode, .andSubmodules `Acp.Conversation,
-    .andSubmodules `Acp.Generated, .andSubmodules `Acp.Permissions, .andSubmodules `Acp.Table,
-    .andSubmodules `Acp.Repl, .one `Acp.Packages, .one `Acp.EditorPackage]
+    .andSubmodules `Acp.Generated, .one `Acp.Launcher, .andSubmodules `Acp.Permissions,
+    .andSubmodules `Acp.Table, .andSubmodules `Acp.Repl, .one `Acp.Packages,
+    .one `Acp.EditorPackage]
   plugins := lintPlugin
 
 /-- The Rust-backed binding, with the package's glue. -/

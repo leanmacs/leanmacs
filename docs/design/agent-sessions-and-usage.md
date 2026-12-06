@@ -51,13 +51,16 @@ What the display can do about spacing today:
 agent (`Acp.defaultAgent`, `claude-code`) in the focused buffer's
 workspace, or a root the text names, with no first prompt, no choice of
 agent and no name. **The agents list** (`agent-list`,
-`Acp/Table/List.lean`) is one project's sessions, one row each from
-`ConversationView.listed`:
-`<id> <name>: <attention>, <activity> — <agent> in <root>`, ordered by
-attention then id, with one key, localleader `o`, to visit. Nothing in it
-is aligned, grouped, timed or filtered, and there is no way to reach a
-session of another project, rename one, stop one or put an old one away
-from the list.
+`Acp/Table/List.lean`) is one project's sessions not archived, under the
+header `agents · <project>` and its counts of waiting, working and idle
+sessions, grouped under `Waiting`, `Finished, unread`, `Working` and
+`Idle`, each group a fold. Each row is the cells of
+`ConversationView.listed` (id, name, agent, workspace, age and what it
+wants) aligned in columns at stops, ordered by id within its group, with
+one key, localleader `o`, to visit (agent-launcher-and-list phase 3).
+Nothing in it is filtered, and there is no key to reach a session of
+another project, rename one, stop one or put an old one away from the
+list.
 
 **Usage** reaches the editor only as ACP's `usage_update`
 (`AgentsApi.Usage`: tokens used of the context window, and a cost when the
@@ -168,35 +171,50 @@ to the session that wants you, in any project, takes one key.
 
 `agent-new` opens a transient (`transient-api`, as the version-control
 porcelain's) with the answers it will use, each defaulted from the last
-launch in this project:
+launch in this project. As built (agent-launcher-and-list phase 1;
+agent-hosting.md, "The launcher, as built"):
 
 ```
 New agent session
-  a  agent       claude-code          (registered agents: claude-code, codex, gemini)
-  w  where       this workspace       (another workspace of the project, or a new worktree)
-  b  branch      -                    (asked when "where" is a new worktree)
-  m  mode        agent's default      (the modes the agent offered last time)
-  n  name        -                    (otherwise derived from the title, as today)
-
+ Session
+  a  Agent       claude-code          (the agents registered at AgentsApi.Agent)
+  w  Where       example@main         (the workspaces of this project the editor holds)
+  n  Name        derived from the title
+ Start
   RET  start and write the first prompt     s  start with no prompt
 ```
 
-- **RET** starts the session and puts the cursor in the input region, so
-  the first prompt is written in the conversation buffer like every other
-  (agent-chat-interface phase 7), not in the minibuffer.
-- **A new worktree** goes through the version-control interface's
-  `addWorktree`, and the session's workspace is that worktree
-  (agent-hosting.md, "Sessions and workspaces").
-- **Mode** is passed only when the agent advertised it; the editor still
-  sends no mode of its own by default (the decision on the user's Claude
-  settings, as amended 2026-12-03, stands: the editor sends no setting of
-  its own, a setting goes out only when the user orders it, and "agent's
-  default" is the default).
-- **It is built on the start API of rdm:roadmap/agents-for-packages
-  phase 2** (a root, a first prompt and, later, an item), so a package's
-  dispatch and the launcher start sessions the same way. If that phase
-  lands first, the launcher is a front end to it; if not, this part
-  builds the API there and that phase reuses it.
+- **RET** starts the session and puts the cursor at the start of the
+  conversation's input region, so the first prompt is written in the
+  conversation buffer like every other (agent-chat-interface phase 7), not
+  in the minibuffer. No prompt is sent.
+- **s** starts the session with no prompt and shows nothing: the focused
+  buffer and its cursor stay where they were.
+- **Where** lists only existing workspaces: those of the current buffer's
+  project that the editor holds and that can run commands, each by its
+  label. A worktree with no workspace open is not offered.
+- **Defaults** come from the project's latest session, the record with
+  the largest id in its agent table, while its agent and its workspace
+  are still offered; otherwise `claude-code` (or the first agent) and the
+  current buffer's own workspace. The name opens unset. The real menu's
+  remembered values (`transient-menu`, per project and across a restart)
+  beat these, and they are the same last launch's values, the name
+  included: answering the name row empty unsets it.
+- **A name** given is the session's name in the conversation's header and
+  in the agents list, kept in the agent table's record as its user's name,
+  which a title never overwrites. A name left empty is derived from the
+  title, as before.
+- **The start API is built** (rdm:roadmap/agents-for-packages phase 2),
+  and the launcher is a front end to it: its suffixes ask for the session
+  with `AgentsApi.start`, whose request gained an optional prompt, a name
+  and whether the conversation is shown (`visit`), so a package's dispatch
+  and the launcher start sessions the same way.
+- **Later rows.** The model, effort and mode rows are
+  rdm:roadmap/agent-model-control phase 4's, added as a group of their
+  own without changing these. A new worktree, with its branch row, is
+  later work (the roadmap's non-goals): it would go through the
+  version-control interface's `addWorktree`, and the session's workspace
+  would be that worktree (agent-hosting.md, "Sessions and workspaces").
 - `agent-start` stays as it is, for scripts and bindings.
 
 ### The agents list
@@ -226,19 +244,72 @@ Idle
   The record gains `lastActivity` (the job clock's time of the last batch,
   which the stall watchdog already stamps as `heardAt`) and
   `lastLine` (the first line of the last message, cut at 80 characters).
-  It still holds no transcript.
+  It still holds no transcript. Built in the record (agent-launcher-and-list
+  phase 2; agent-hosting.md, "A session's record for the list, as
+  built"). The last activity is on the job clock, so a restart clears it,
+  and an age shown across a restart waits on a wall clock reaching jobs
+  (rdm:task/agent-activity-wall-clock).
 - **Groups** come from the attention order the list already uses; a group
   header is a fold, so idle sessions can be folded away.
+- *As built* (agent-launcher-and-list phase 3): `listed` returns a row's
+  cells (`AgentsApi.ListedCell`, a text and an optional face) and is
+  handed what to show as data (`AgentsApi.ListedShown`: whether it runs,
+  its age, its workspace's branch and its first pending permission's
+  title), so the next fact a row needs is a field there. acp's default
+  (`Acp.Conversation.listedCells`) gives the columns above, with an
+  item's label after the name (` · <label>`); an age is `-` when unknown
+  (after a restart, or before the list's clock first ticks), `now` under
+  a minute, then `<m>m`, `<h>h` or `<d>d`; an idle session says nothing
+  while it runs, and `ended: <reason>` or `not running` when it does not.
+  The reader (`Acp/Table/List.lean`) owns the rest: archived sessions
+  hidden, rows indented under group rows, one set of column stops over
+  every row (`Editor.Columns`, cells measured in their faces, the gap 16
+  points or a space), each group a fold keyed `group <attention>` whose
+  placeholder is `<Group> (<k>)`, and the header's counts, which leave out
+  finished, unread sessions. Ages read the list's time, which a job,
+  `agent-list-clock`, sets each minute while a list is open (agent-hosting.md,
+  "The agents list"). The usage field of the mock-up is Part 3's and is
+  not built.
 - **Keys** (localleader in the list's mode): `o` or RET visit, `n`/`p`
   next and previous session, `a` answer the first pending permission of
   the session on the row, `k` stop it, `r` rename it, `x` archive it, `/`
   narrow by name, `N` new session (`agent-new`), `g` refresh.
+  *As built* (agent-launcher-and-list phase 4): each key is a named
+  command with an ex name, bound under the list mode's localleader
+  (`Acp.Conversation.listMode`), so config can rebind it: `o`, and RET as
+  the mode's `activate`, run `agent-visit`; `n`/`p` run
+  `agent-list-next`/`agent-list-previous`, which move between session
+  rows past group rows and folded groups and say so at either end; `a`
+  runs `agent-list-answer`, which answers the request the row's "wants"
+  cell shows, asking `Answer <ticket> (<ids>): ` as the queue does, and
+  says so when none is pending; `k` runs `agent-list-stop`, with no
+  confirmation, as the conversation's `k` asks none; `r` runs
+  `agent-list-rename`, asking `Rename <id>: ` prefilled with the name (an
+  empty answer gives the derived name back); `x` runs
+  `agent-list-archive`, which refuses a running session ("stop it first
+  (k)") and one archived already; `/` runs `agent-list-narrow`, asking for
+  text a name must hold, ignoring case, prefilled with the current
+  narrowing (empty clears it; the header says it, and it lasts until
+  cleared or the list is closed); `N` opens `agent-new`; and `g`, also the
+  mode's `refresh`, runs `agent-list-refresh`, which writes the lists
+  again and restarts their clock. A command acting on the row's session
+  says there is no agent on a header or group row; one acting on the list
+  works from any row of it. Unarchiving by key is not built: a session
+  leaves the archive by running again.
 - **Rename** sets a user name on the record that the derived name never
   overwrites. The identity table already says the display name "changes
-  freely"; this adds who may change it.
+  freely"; this adds who may change it. Built in the record
+  (`Change.renamed`, agent-launcher-and-list phase 2), and the key `r`
+  (phase 4).
 - **Archive** marks an ended session archived: hidden from the list unless
   `agent-list-all`, kept in the table so it can still be visited and
-  resumed. Nothing is deleted.
+  resumed. Nothing is deleted. Built in the record (`Change.archived`,
+  taken only once the session ended, agent-launcher-and-list phase 2),
+  archived rows are hidden (phase 3), and the key `x` and
+  `agent-list-all` are built (phase 4): `agent-list-all`, a command with
+  an ex name and no key, shows the list with its archived sessions under
+  a trailing group `Archived` (its fold keyed `group archived`), in id
+  order, the header ending ` · all` and its counts leaving them out.
 - **Preview**, optional: with `agent-list-preview` on, moving the cursor
   shows the conversation of the row in the other window without marking
   it seen, as dired's and magit's previews do.
@@ -262,12 +333,13 @@ Idle
 (pure, `acp-test`), its order and grouping, the record's new fields in
 `agents-api`'s reducer with its existing theorems kept
 (`attention_ignores_activity`, `stalled_keeps_attention`), rename and
-archive surviving a restart through the codec, and the launcher's
+archive surviving a restart on the stepped host (built:
+`AcpTest/Linked/Acp/Table.lean`), and the launcher's
 transient driving the start API on the stepped host with the scripted
 agent.
 
 **Done looks like.** WHEN I start a session THEN one transient asks for
-the agent, the workspace (or a new worktree) and a name, and I type the
+the agent, the workspace (a new worktree deferred) and a name, and I type the
 first prompt in the conversation; WHEN I open the agents list THEN
 sessions are grouped by attention in aligned columns with what each wants
 and how long ago it last did something, and one key takes me to the next

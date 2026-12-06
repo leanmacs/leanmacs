@@ -1,5 +1,6 @@
 import AcpTest.Linked.Acp.Conversation
 import AcpTest.Linked.Acp.Permissions
+import AcpTest.Linked.Support.List
 import AcpTest.Linked.Support.Restart
 
 /-!
@@ -10,9 +11,10 @@ the headless host stepped on the check's thread over `agents-api`'s fake
 (`AcpTest/Linked/Support/Stage.lean`), the agent `Fake.table`, whose
 prompts' texts say what they give, or `Fake.resumable`, whose store holds
 `sess-0001`'s history. A record is read through the check's `test-table`
-(`recordLine`), and the list from the scene. Time moves only by the
-check's own advances of the stage's fake clock; every wait is a step to
-rest.
+(`recordLine`), and the list from the scene, with the readers this module
+shares with the list's key checks (`AcpTest/Linked/Support/List.lean`).
+Time moves only by the check's own advances of the stage's fake clock;
+every wait is a step to rest.
 
 - **AC2**: a working agent silent past `AgentRecord.stallTimeout` is of
   unknown activity, and not one millisecond before; a batch makes it known
@@ -29,6 +31,11 @@ rest.
   naming an item (agents-for-packages phase 3) keeps it across the
   restart: the list shows its label, and `AgentsApi.sessionsWithItem`
   finds it by its reference alone.
+- **AC6 (agent-launcher-and-list phase 2)**: a session renamed and, once
+  stopped, archived through `Acp.Table.change` (the check's `test-rename`
+  and `test-archive`, as the list's commands will) keeps its name and
+  stays archived across a restart (`test-facts`), absent from the list;
+  archiving it while it ran changed nothing.
 - **AC5**: a session from before a restart is resumed by `session/load`
   when it is first visited, with its history shown; a second visit loads
   nothing, and the resumed session is live: working while its new
@@ -42,11 +49,26 @@ rest.
   the replayed reply's message id, shows the new reply once, after its
   prompt, and the replayed one unchanged (repl-mode phase 5's AC7, the
   turn-scoped message id).
+- **Agent-launcher-and-list phase 3**: the list's rows sit under their
+  attention's group row, each with its age and what it wants; an archived
+  session has no row and no count until a visit unarchives it (criterion
+  5, in the AC6 check); a group's row folds and unfolds its rows with the
+  fold toggle, the text unchanged, and stays folded across a table change
+  (criterion 3); `agent-visit` on a group's row finds no agent; and an age
+  moves with the list's clock (`Acp.Table.listTick`).
+- **Agent-launcher-and-list phase 4** (`filterChecks`): a list narrowed
+  with `agent-list-narrow` keeps its narrowing across a table change,
+  `agent-list-refresh` and `agent-list` run again, and across
+  `agent-list-all` and `agent-list`, which switch whether archived
+  sessions show; closing it drops its filter from the filter store
+  (`test-store`), and opened again it is not narrowed. The keys
+  themselves are checked beside the commands
+  (`AcpTest/Linked/Acp/Conversation.lean`, `listKeyChecks`).
 - **Supporting**: a load the agent refuses is recorded and tried again by
   the next visit; closing a list buffer drops it; `agent-list` refuses a
   buffer with no workspace; a stop with a request pending leaves the record
-  not waiting; `agent-visit` on the second row of a session a view lists
-  in two rows visits that session, after its conversation was rewritten
+  not waiting; `agent-visit` on the row of a session a view lists with an
+  extra cell visits that session, after its conversation was rewritten
   incrementally.
 
 None is of the wiring set: the root runs them in a plain group.
@@ -59,39 +81,6 @@ open Editor.Test
 open Editor.Test.Linked
 open AgentsApi
 open AgentsApiTest
-
-/-- What `test-table` says, without its label and quotes. -/
-def tableText (session : Session) : IO String := do
-  session.ask [.run tableName]
-  let said ← session.echo
-  -- The echo area's text comes quoted.
-  let label := "\"table: "
-  if said.startsWith label && said.endsWith "\"" then
-    return String.ofList ((said.toList.drop label.length).dropLast)
-  else
-    return said
-
-/-- The lines of the agents list the scene shows. -/
-def listLines (session : Session) : IO (Array String) :=
-  bufferLines session "agents of "
-
-/-- Moves the stage's clock by `ms` and steps the session to rest. -/
-def advanced (session : Session) (ms : Nat) : IO Unit := do
-  session.clock.advance ms
-  session.step
-
-/-- Prompts the focused conversation `text` and steps to rest. -/
-def promptedWith (session : Session) (text : String) : IO Bool :=
-  exStepped session s!"{Acp.Conversation.promptName} {text}"
-
-/-- The record line of agent 1 working on `call-bash-1`, with the activity
-`activity`. -/
-def workingLine (activity : String) : String :=
-  s!"1|sess-0001|claude-code 1|claude-code|/work/example|working|{activity}|-"
-
-/-- A list's row of an agent of `/work/example`. -/
-def listRow (id : Nat) (name state : String) : String :=
-  s!"{id} {name}: {state} — claude-code in /work/example, session sess-000{id}"
 
 /-- The requests the fake was handed, but each `next`. -/
 def requestsBeyondNext (fake : Fake) : IO (Array Request) := do
@@ -125,12 +114,13 @@ def stallChecks (context : HostContext) (packages : Array Package) : List Check 
           let knownRows ← listLines session
           saw
               (first == workingLine "Run the tests" && before == first &&
-                beforeRows[3]? ==
-                  some (listRow 1 "claude-code 1" "working, 1 in flight (Run the tests)") &&
+                beforeRows[4]? ==
+                  some (listRow 1 "claude-code 1" "1m" "1 in flight (Run the tests)") &&
                 stalled == workingLine "unknown" &&
-                stalledRows[3]? == some (listRow 1 "claude-code 1" "working, activity unknown") &&
+                stalledRows[4]? == some (listRow 1 "claude-code 1" "1m" "activity unknown") &&
                 known == first &&
-                knownRows[3]? == beforeRows[3]?)
+                knownRows[4]? ==
+                  some (listRow 1 "claude-code 1" "now" "1 in flight (Run the tests)"))
               s!"first {first}; before {before} {beforeRows}; stalled {stalled} {stalledRows}; known {known} {knownRows}" },
     { name :=
         "AC2: a batch heard before the deadline moves the stall to that batch's timeout: not unknown at the first deadline, nor one millisecond before the second, and unknown at it"
@@ -168,7 +158,8 @@ def stallChecks (context : HostContext) (packages : Array Package) : List Check 
           let rows ← listLines session
           saw
               (line == "1|sess-0001|Example title|claude-code|/work/example|finished|nothing|-" &&
-                rows[3]? == some (listRow 1 "Example title" "finished, unread, nothing in flight"))
+                rows[3]? == some "Finished, unread" &&
+                rows[4]? == some (listRow 1 "Example title" "20m" doneLine))
               s!"{line}; {rows}" },
     { name :=
         "an agent whose prompt the agent refused is idle, with no stall watchdog armed, and its activity is not unknown once the fake clock passes the stall timeout"
@@ -192,15 +183,6 @@ def stallChecks (context : HostContext) (packages : Array Package) : List Check 
                 says store "armed []" &&
                 later == idle)
               s!"lines {lines}; orders {repr orders}; refused {refused}; store {store}; later {later}" }]
-
-/-- Starts a session from the focused buffer and prompts it `text`, unless
-`text` is empty: whether both were handled. -/
-def startedWith (session : Session) (text : String) : IO Bool := do
-  unless ← exStepped session Acp.Conversation.startName do
-    return false
-  if text.isEmpty then
-    return true
-  promptedWith session text
 
 /-- The check of the agents list's order (AC3). -/
 def orderChecks (context : HostContext) (packages : Array Package) : List Check :=
@@ -228,14 +210,18 @@ def orderChecks (context : HostContext) (packages : Array Package) : List Check 
             return false
           let after ← listLines session
           let requests ← requestsBeyondNext fake
-          let header := #["agents of example", "4 sessions", ""]
-          let b := listRow 2 "claude-code 2" "waiting, 1 in flight (Edit notes.txt)"
-          let c := listRow 3 "claude-code 3" "finished, unread, 1 in flight (Run the tests)"
-          let a := listRow 1 "claude-code 1" "working, 1 in flight (Run the tests)"
-          let d := listRow 4 "claude-code 4" "idle, nothing in flight"
-          let seen := listRow 3 "claude-code 3" "idle, 1 in flight (Run the tests)"
+          let header (idle : Nat) :=
+            #["agents · example", s!"1 waiting · 1 working · {idle} idle", ""]
+          let b := listRow 2 "claude-code 2" "now" "? Edit notes.txt"
+          let c := listRow 3 "claude-code 3" "now" bgLine
+          let a := listRow 1 "claude-code 1" "now" "1 in flight (Run the tests)"
+          -- Agent 4 was never prompted, so it has no last activity.
+          let d := listRow 4 "claude-code 4" "-" ""
+          let seen := listRow 3 "claude-code 3" "now" ""
           saw
-              (rows == header ++ #[b, c, a, d] && after == header ++ #[b, a, seen, d] &&
+              (rows ==
+                  header 1 ++ #["Waiting", b, "Finished, unread", c, "Working", a, "Idle", d] &&
+                after == header 2 ++ #["Waiting", b, "Working", a, "Idle", seen, d] &&
                 says readOnly "read-only true" &&
                 requests.size == 7 &&
                 (requests.filter (· matches .open ..)).size == 4 &&
@@ -269,7 +255,8 @@ the session index. -/
 def beforeItemRestart (context : HostContext) (packages : Array Package)
     (model : IO.Ref FileModel) : IO Bool :=
   withStateHost context packages Fake.table model (extra :=
-    #[starterPackage { root, prompt := "done", item := some startedItem }]) fun session _ _ => do
+    #[starterPackage { root, prompt := some "done", item := some startedItem }]) fun session _ _ =>
+    do
     session.send (.restore none)
     session.step
     session.ask [.reload]
@@ -278,6 +265,34 @@ def beforeItemRestart (context : HostContext) (packages : Array Package)
     session.ask [.run startRequestName]
     session.step
     settledAfter session
+    stepIndexed session
+
+/-- Host 1 of a restart whose session the user renamed and archived:
+restores nothing, opens the lakefile, starts a session prompted `done`
+(whose turn ends with the title `Example title`), renames it `Renamed
+session`, tries to archive it while it runs, stops it, archives it, and
+writes the session index. `running` is set to what `test-facts` said after
+the archive tried while the session ran. -/
+def beforeRenamedRestart (context : HostContext) (packages : Array Package)
+    (model : IO.Ref FileModel) (running : IO.Ref String) : IO Bool :=
+  withStateHost context packages Fake.table model fun session _ _ => do
+    session.send (.restore none)
+    session.step
+    session.ask [.reload]
+    session.ask [.open opened]
+    session.step
+    unless ← startedWith session "done" do
+      return false
+    settledAfter session
+    unless ← exStepped session s!"{renameName} 1 Renamed session" do
+      return false
+    unless ← exStepped session s!"{archiveName} 1" do
+      return false
+    running.set (← factsText session)
+    unless ← stopped session do
+      return false
+    unless ← exStepped session s!"{archiveName} 1" do
+      return false
     stepIndexed session
 
 /-- Host 2 of a restart: restores the index, steps to rest and opens the
@@ -314,9 +329,9 @@ def restartChecks (context : HostContext) (packages : Array Package) : List Chec
                       [keptFirst,
                         "2|sess-0002|claude-code 2|claude-code|/work/example|idle|nothing|the editor restarted"] &&
                   rows ==
-                    #["agents of example", "2 sessions", "",
-                      "1 Example title: finished, unread, nothing in flight — claude-code in /work/example, session sess-0001, not running; ended: the editor restarted",
-                      "2 claude-code 2: idle, nothing in flight — claude-code in /work/example, session sess-0002, not running; ended: the editor restarted"] &&
+                    #["agents · example", "0 waiting · 0 working · 1 idle", "", "Finished, unread",
+                      listRow 1 "Example title" "-" doneLine, "Idle",
+                      listRow 2 "claude-code 2" "-" "ended: the editor restarted"] &&
                   log.isEmpty &&
                   started.isEmpty)
                 s!"table {table}; rows {rows}; log {log.size}; started {started.size}" },
@@ -356,11 +371,39 @@ def restartChecks (context : HostContext) (packages : Array Package) : List Chec
             let found ← echoAfter session s!"{itemSessionsName} {startedItem.reference}"
             let other ← echoAfter session s!"{itemSessionsName} rdm:task/other"
             saw
-                (rows.contains
-                    "1 Example title: finished, unread, nothing in flight — claude-code in /work/example, item Example task, session sess-0001, not running; ended: the editor restarted" &&
+                (rows.contains (listRow 1 "Example title · Example task" "-" doneLine) &&
                   says found "sessions: [1 Example task]" &&
                   says other "sessions: []")
-                s!"rows {rows}; found {found}; other {other}" }]
+                s!"rows {rows}; found {found}; other {other}" },
+    { name :=
+        "AC6 (agent-launcher-and-list phase 2): a renamed session is not archived while it runs, and once stopped and archived keeps its name and stays archived after a restart, the title the agent set not replacing the name; archived, it has no row and no count in agent-list (phase 3's criterion 5), and once a visit unarchives it, it has both"
+      run := do
+        let model ← IO.mkRef files
+        let running ← IO.mkRef ""
+        unless ← beforeRenamedRestart context packages model running do
+          return false
+        let running ← running.get
+        withStateHost context packages Fake.table model fun session _ _ => do
+            restored session
+            let facts ← factsText session
+            unless ← exStepped session Acp.Conversation.listName do
+              return false
+            let rows ← listLines session
+            -- A visit resumes it, which unarchives it; the fake refuses the
+            -- load, so it ends again, idle, and is listed.
+            unless ← exStepped session s!"{Acp.Conversation.visitName} 1" do
+              return false
+            settledAfter session
+            unless ← exStepped session Acp.Conversation.listName do
+              return false
+            let unarchived ← listLines session
+            saw
+                (says running "facts: 1|Renamed session|Renamed session|archived false" &&
+                  says facts "facts: 1|Renamed session|Renamed session|archived true" &&
+                  rows == #["agents · example", "no sessions"] &&
+                  unarchived[1]? == some "0 waiting · 0 working · 1 idle" &&
+                  (unarchived[4]?.any (·.startsWith "  1 Renamed session claude-code example -")))
+                s!"running {running}; facts {facts}; rows {rows}; unarchived {unarchived}" }]
 
 /-- The conversation's lines of the resumed session: its note and its
 replayed history, in order. -/
@@ -415,10 +458,7 @@ def resumeChecks (context : HostContext) (packages : Array Package) : List Check
             let turned ← conversationLines session
             let orders ← ordersOf fake
             saw
-                (before[3]? ==
-                    some
-                      "1 Example title: finished, unread, nothing in flight — claude-code in /work/example, session sess-0001, not running; ended: the editor restarted" &&
-                  quiet &&
+                (before[4]? == some (listRow 1 "Example title" "-" doneLine) && quiet &&
                   lines.extract 5 13 == resumedLines &&
                   lines[1]? == some "title: Example title" &&
                   says store "store: [1]" &&
@@ -537,15 +577,15 @@ def resumeChecks (context : HostContext) (packages : Array Package) : List Check
                 s!"lines {lines}; table {table}; loads {loads.size}; store {store}" }]
 
 /-- A package that registers, under the default name and after acp's, the
-default view with `listed` replaced by one of two rows: the default's row,
-then `  more`. -/
-def twoRowListed : Package :=
-  { name := "acp-two-row-listed"
+default view with `listed` replaced by the default's cells and then a cell
+`more`. -/
+def extraCellListed : Package :=
+  { name := "acp-extra-cell-listed"
     setup :=
       Extension.add
         { Acp.Conversation.defaultView with
-          listed := fun record running =>
-            ConversationView.lines #[Acp.Conversation.listedRow record running, "  more"] } }
+          listed := fun record shown =>
+            (Acp.Conversation.defaultView.listed record shown).push { text := "more" } } }
 
 /-- The checks of the list buffer's refusal and close, of a stop's effect
 on the record, and of a visit from a two-row session's second row. -/
@@ -569,7 +609,8 @@ def listBufferChecks (context : HostContext) (packages : Array Package) : List C
             return false
           let after ← listLines session
           saw
-              (before[1]? == some "1 session" && !says held "lists []" && says dropped "lists []" &&
+              (before[1]? == some "0 waiting · 0 working · 1 idle" && !says held "lists []" &&
+                says dropped "lists []" &&
                 after.isEmpty)
               s!"before {before}; held {held}; dropped {dropped}; after {after}" },
     { name := "agent-list in a buffer with no workspace says so and makes no list"
@@ -601,9 +642,9 @@ def listBufferChecks (context : HostContext) (packages : Array Package) : List C
                   "1|sess-0001|claude-code 1|claude-code|/work/example|idle|nothing|session stopped")
               s!"asked {asked}; after {after}" },
     { name :=
-        "agent-visit on any row of a two-row listed session visits that agent after its conversation was rewritten incrementally"
+        "agent-visit on the row of a session a view lists with an extra cell visits that agent after its conversation was rewritten incrementally"
       run :=
-        withConversation context packages Fake.table (extra := #[twoRowListed])
+        withConversation context packages Fake.table (extra := #[extraCellListed])
           fun session fake _ => do
           session.ask [.reload]
           session.ask [.open opened]
@@ -618,8 +659,8 @@ def listBufferChecks (context : HostContext) (packages : Array Package) : List C
           unless ← exStepped session Acp.Conversation.listName do
             return false
           let rows ← listLines session
-          -- Agent 1 is working and lists first, on rows 3 and 4; agent 2,
-          -- idle, on rows 5 and 6.
+          -- Agent 1 is working, on row 4 under its group's row; agent 2,
+          -- idle, on row 6.
           unless ← exStepped session s!"{cursorToRow} 6" do
             return false
           unless ← exStepped session Acp.Conversation.visitName do
@@ -628,15 +669,133 @@ def listBufferChecks (context : HostContext) (packages : Array Package) : List C
           saw
               (says rewrote "shown: conversation 1, wrote [2], header false" &&
                 rows.extract 3 7 ==
-                  #[listRow 1 "claude-code 1" "working, 1 in flight (Run the tests)", "  more",
-                    listRow 2 "claude-code 2" "idle, nothing in flight", "  more"] &&
+                  #["Working", listRow 1 "claude-code 1" "now" "1 in flight (Run the tests) more",
+                    "Idle", listRow 2 "claude-code 2" "-" " more"] &&
                 says visited "shown: conversation 2")
               s!"rewrote {rewrote}; rows {rows}; visited {visited}" }]
+
+/-- The checks of the list's groups as folds and of its clock
+(agent-launcher-and-list phase 3). -/
+def dashboardChecks (context : HostContext) (packages : Array Package) : List Check :=
+  [{  name :=
+        "criterion 3: a group's row folds and unfolds its rows with the fold toggle, the text unchanged; a table change keeps it folded; agent-visit on a group's row finds no agent"
+      run :=
+        withConversation context packages Fake.table fun session fake _ => do
+          unless ← workingAndIdle session do
+            return false
+          let rows ← listLines session
+          let first ← foldsOf session
+          let revision ← revisionOf session
+          -- Rows: the header's three, `Working`, agent 1, `Idle`, agent 2.
+          let idle := s!"group idle {bytesOf (rows.extract 0 5)}-{bytesOf rows}"
+          let working := s!"group working {bytesOf (rows.extract 0 3)}-{bytesOf (rows.extract 0 5)}"
+          unless ← exStepped session s!"{cursorToRow} 5" do
+            return false
+          pressRole session Role.toggle
+          let folded ← foldsOf session
+          let foldedRevision ← revisionOf session
+          fake.agentSends 1 [.event (.chunk (some "msg-w") " More.")]
+          settledAfter session
+          let kept ← foldsOf session
+          pressRole session Role.toggle
+          let unfolded ← foldsOf session
+          let after ← listLines session
+          unless ← exStepped session s!"{cursorToRow} 3" do
+            return false
+          let visited ← echoAfter session Acp.Conversation.visitName
+          saw
+              (rows.extract 3 7 ==
+                  #["Working", listRow 1 "claude-code 1" "now" "1 in flight (Run the tests)",
+                    "Idle", listRow 2 "claude-code 2" "-" ""] &&
+                says first s!"folds: [{working} shown, {idle} shown]" &&
+                says folded s!"folds: [{working} shown, {idle} folded]" &&
+                foldedRevision == revision &&
+                says kept s!"{idle} folded" &&
+                says unfolded s!"folds: [{working} shown, {idle} shown]" &&
+                after == rows &&
+                says visited "agent-visit: no agent on this line")
+              s!"rows {rows}; first {first}; folded {folded}; revisions {revision} {foldedRevision}; kept {kept}; unfolded {unfolded}; after {after}; visited {visited}" },
+    { name :=
+        "with a list open, a session's age moves with the list's clock: now when shown, 2m once the job clock moved two ticks"
+      run :=
+        withConversation context packages Fake.table fun session _ _ => do
+          unless ← started session do
+            return false
+          unless ← promptedWith session "done" do
+            return false
+          advanced session Acp.Conversation.batchPause
+          unless ← exStepped session Acp.Conversation.listName do
+            return false
+          let shown ← listLines session
+          advanced session (2 * Acp.Table.listTick)
+          let later ← listLines session
+          saw
+              (shown[4]? == some (listRow 1 "Example title" "now" doneLine) &&
+                later[4]? == some (listRow 1 "Example title" "2m" doneLine))
+              s!"shown {shown}; later {later}" }]
+
+/-- The header of the agents list of `example` narrowed to `code 2`, with
+` · all` when it shows archived sessions. -/
+def narrowedHeader (all : Bool) : String :=
+  s!"agents · example{if all then " · all" else ""} · names with \"code 2\""
+
+/-- The checks of a list's filter across its life (agent-launcher-and-list
+phase 4). -/
+def filterChecks (context : HostContext) (packages : Array Package) : List Check :=
+  [{  name :=
+        "phase 4: a narrowed list keeps its narrowing across a table change, agent-list-refresh and agent-list run again; agent-list-all and agent-list switch whether archived sessions show and keep it; closed and opened again, the list is not narrowed"
+      run :=
+        withConversation context packages Fake.table fun session fake _ => do
+          unless ← workingAndIdle session do
+            return false
+          let rows ← listLines session
+          unless ← exStepped session s!"{Acp.Conversation.listNarrowName} code 2" do
+            return false
+          let narrowed ← listLines session
+          let held ← storeProbe session
+          fake.agentSends 1 [.event (.chunk (some "msg-w") " More.")]
+          settledAfter session
+          let changed ← listLines session
+          unless ← exStepped session Acp.Conversation.listRefreshName do
+            return false
+          let refreshed ← listLines session
+          unless ← exStepped session Acp.Conversation.listName do
+            return false
+          let again ← listLines session
+          unless ← exStepped session Acp.Conversation.listAllName do
+            return false
+          let all ← listLines session
+          unless ← exStepped session Acp.Conversation.listName do
+            return false
+          let notAll ← listLines session
+          session.ask [.run BuffersApi.closeName]
+          session.step
+          let store ← storeProbe session
+          unless ← exStepped session s!"{showConversation} 1" do
+            return false
+          unless ← exStepped session Acp.Conversation.listName do
+            return false
+          let reopened ← listLines session
+          let only :=
+            #["0 waiting · 0 working · 1 idle", "", "Idle", listRow 2 "claude-code 2" "-" ""]
+          saw
+              (narrowed == #[narrowedHeader false] ++ only && changed == narrowed &&
+                refreshed == narrowed &&
+                again == narrowed &&
+                all == #[narrowedHeader true] ++ only &&
+                notAll == narrowed &&
+                !says held "filters []" &&
+                says store "lists []" &&
+                says store "filters []" &&
+                reopened == rows)
+              s!"rows {rows}; narrowed {narrowed}; held {held}; changed {changed}; refreshed {refreshed}; again {again}; all {all}; not all {notAll}; store {store}; reopened {reopened}" }]
 
 /-- Every check of the agent table, list and resume. -/
 def tableChecks (context : HostContext) (packages : Array Package) : List Check :=
   stallChecks context packages ++ orderChecks context packages ++ restartChecks context packages ++
     resumeChecks context packages ++
-    listBufferChecks context packages
+    listBufferChecks context packages ++
+    dashboardChecks context packages ++
+    filterChecks context packages
 
 end AcpTest.Linked

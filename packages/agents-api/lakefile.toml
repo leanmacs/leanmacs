@@ -8,7 +8,7 @@
 # and the agent table, a project's sessions with their attention and
 # activity, the pure reducer over their events and the project's store it
 # is kept in (`AgentsApi/Table.lean`); and the start request, with which a
-# package asks for a session in a given root with a first prompt, run as
+# package asks for a session in a given root, maybe with a first prompt, run as
 # the implementation's `agent-start` by name, which may name a package's
 # item for the session (`AgentsApi/Start.lean`); and the lookup of the
 # sessions that work on an item (`AgentsApi/Sessions.lean`).

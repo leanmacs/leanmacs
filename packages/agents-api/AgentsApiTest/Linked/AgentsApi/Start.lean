@@ -31,7 +31,7 @@ open Editor.Test.Linked
 open AgentsApi
 
 /-- The name of the command that says, in the echo area, the start fake's
-requests: `requests: [<root> <agent> <prompt>, …]`. -/
+requests: `requests: [<root> <agent> <prompt, or nothing>, …]`. -/
 def requestsProbe : String :=
   "start-fake-requests"
 
@@ -42,7 +42,7 @@ def requestsProbePackage : Package :=
       commandWith requestsProbe fun _ => do
         let held ← StartFake.requests
         let words :=
-          held.toList.map fun request => s!"{request.root} {request.agent} {request.prompt}"
+          held.toList.map fun request => s!"{request.root} {request.agent} {request.prompt.getD ""}"
         message s!"requests: {words}" }
 
 /-- The checks of the start request: the contract on the start fake, the

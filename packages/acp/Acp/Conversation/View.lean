@@ -31,7 +31,8 @@ no part in a buffer's editable tail, and the region's marker
 at the region. The lines are:
 
 - **The header**: `<agent> in <root>`, `title: <title>` (`(untitled)`
-  before the agent sets one), `item: <label>` when a package started the
+  before the agent sets one), `name: <name>` when the user named the
+  session at its start, `item: <label>` when a package started the
   session on an item, `mode: <name> (<id>)`, the id alone when no
   offered mode names it and `-` before the agent reports one, and
   `usage: <used> of <size>`, with `, <amount> <currency>` when the agent
@@ -86,13 +87,19 @@ at the region. The lines are:
   same checks.
 - **The end of a turn**: `-- turn <n>: <stop reason>`. **A note**:
   `-- <text>`.
-- **A listed session**, as a project's agents list shows it, one row:
-  `<id> <name>: <attention>, <activity> — <agent> in <root>`, the
-  attention `waiting`, `finished, unread`, `working` or `idle`, the
-  activity `nothing in flight`, `<k> in flight (<title>, …)` or `activity
-  unknown`; then `, item <label>` when a package started it on an item,
-  `, session <id>` once it has one, and, when no session of
-  its id runs, `, not running` and `; ended: <reason>` when it ended.
+- **A listed session**, as a project's agents list shows it, one row of
+  cells (`listedCells`), in no face: its id; its name (`AgentRecord.name`),
+  then ` · <label>` when a package started it on an item; its agent; its
+  workspace (`workspaceWords`), the branch checked out there or the last
+  segment of its root, never the root; how long since it last did
+  something (`ageWords`), `-` when that is not known (after a restart, or
+  before the list read the clock), `now` under a minute, then `<m>m`,
+  `<h>h` or `<d>d`, rounded down; and what it wants (`wantsWords`), by its
+  attention: waiting, `? <title>` of its first pending request (`?
+  permission` when no title is known); finished, its last line; working,
+  its activity, `<k> in flight (<title>, …)`, `nothing in flight` or
+  `activity unknown`; idle, nothing while it runs, and `ended: <reason>`
+  or `not running` when it does not.
 - **A user's message** replayed from a loaded session's history is shown
   as a prompt is.
 - **A queued request**, as the queue of a project's pending requests lists
@@ -363,13 +370,6 @@ def queuedLines (conversation : Nat) (request : PermissionRequest) : Array Strin
     request.call.content.flatMap contentLines ++
     #[s!"  options: {options}"]
 
-/-- An attention's words, as a listed session says it. -/
-def attentionWords : Attention → String
-  | .waiting => "waiting"
-  | .finished => "finished, unread"
-  | .working => "working"
-  | .idle => "idle"
-
 /-- An activity's words, as a listed session says it. -/
 def activityWords : Activity → String
   | .unknown => "activity unknown"
@@ -377,23 +377,50 @@ def activityWords : Activity → String
     if work.isEmpty then "nothing in flight"
     else s!"{work.size} in flight ({", ".intercalate (work.toList.map (·.title))})"
 
-/-- A listed session's row (the module docs). -/
-def listedRow (record : AgentRecord) (running : Bool) : String :=
-  let root := ((record.location.root?).map (·.toString)).getD record.location.describe
-  let session := (record.sessionId.map fun id => s!", session {id}").getD ""
-  let item := (record.item.map fun item => s!", item {item.label}").getD ""
-  let stopped :=
-    if running then ""
-    else ", not running" ++ (record.ended.map fun reason => s!"; ended: {reason}").getD ""
-  s!"{record.id} {record.name}: {attentionWords record.attention}, {activityWords record.activity} — {record.agent} in {root}{item}{session}{stopped}"
+/-- How long ago a listed session last did something, from its age in
+milliseconds (the module docs): `-` when unknown, `now` under a minute,
+then whole minutes, hours or days, each rounded down. -/
+def ageWords : Option Nat → String
+  | none => "-"
+  | some age =>
+    let minutes := age / 60000
+    if minutes == 0 then "now"
+    else
+      if minutes < 60 then s!"{minutes}m"
+      else if minutes < 24 * 60 then s!"{minutes / 60}h" else s!"{minutes / (24 * 60)}d"
+
+/-- A listed session's workspace (the module docs): the branch checked out
+there, or the last segment of its root; never the root. -/
+def workspaceWords (location : Editor.Location) : Option Editor.Workspace.Branch → String
+  | some (.named branch) => branch
+  | _ => location.name
+
+/-- What a listed session wants (the module docs), by its attention. -/
+def wantsWords (record : AgentRecord) (shown : ListedShown) : String :=
+  match record.attention with
+  | .waiting => s!"? {shown.permission.getD "permission"}"
+  | .finished => record.lastLine.getD ""
+  | .working => activityWords record.activity
+  | .idle =>
+    if shown.running then ""
+    else (record.ended.map fun reason => s!"ended: {reason}").getD "not running"
+
+/-- A listed session's cells (the module docs). -/
+def listedCells (record : AgentRecord) (shown : ListedShown) : Array ListedCell :=
+  let item := (record.item.map fun item => s!" · {item.label}").getD ""
+  #[{ text := s!"{record.id}" }, { text := record.name ++ item }, { text := record.agent },
+    { text := workspaceWords record.location shown.branch }, { text := ageWords shown.age },
+    { text := wantsWords record shown }]
 
 /-- How `acp` shows a conversation (the module docs). -/
 def defaultView : ConversationView where
   name := ConversationView.defaultName
   header header :=
+    let name := (header.name.map fun name => #[row #[plain s!"name: {name}"]]).getD #[]
     let item := (header.item.map fun item => #[row #[plain s!"item: {item.label}"]]).getD #[]
     (#[row #[faced agentFace header.agent, plain " in ", faced rootFace header.root],
             row #[plain "title: ", faced titleFace (header.title.getD "(untitled)")]] ++
+          name ++
           item ++
           #[row #[plain "mode: ", faced modeFace (modeText header)],
             row #[plain "usage: ", faced usageFace (usageText header)]]).foldl
@@ -405,6 +432,6 @@ def defaultView : ConversationView where
   turnEnded turn stopReason := row #[faced turnFace s!"-- turn {turn}: {stopReason}"]
   note text := ConversationView.lines #[s!"-- {text}"]
   queued conversation request := ConversationView.lines (queuedLines conversation request)
-  listed record running := ConversationView.lines #[listedRow record running]
+  listed := listedCells
 
 end Acp.Conversation

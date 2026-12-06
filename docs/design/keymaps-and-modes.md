@@ -60,7 +60,7 @@ registers, undo and dot repeat, on the editor API:
 | Evil's commands as compiled code registers them | `packages/evil/Evil/Compiled.lean` |
 | An ex line as data: its name and argument, and an ex binding | `lean/Editor/Ex/Line.lean` |
 | Ex bindings by owner, and binding one from `setup` | `lean/Editor/Config/Registry.lean` (`replaceEx`, `ex?`), `lean/Editor/Setup.lean` (`exCommand`) |
-| The ex command, and the commands `quit`, `save-and-quit` and `reload-config` | `packages/ex/Ex.lean` |
+| The ex command, and the commands `quit`, `quit-buffer`, `save-and-quit` and `reload-config` | `packages/ex/Ex.lean` |
 | The ex line's commands and the files', the ex line's own and the buffers' ex names, as the `ex` package registers them; the compile mode's and version control's ex names are bound by their own packages | `packages/ex/Ex/Compiled.lean`, `packages/compile/Compile/Compiled.lean`, `packages/version-control/VersionControl/Compiled.lean` |
 
 The command loop steps every key press through its one scheme and runs the
@@ -6824,7 +6824,8 @@ facility any package can define, built in the magit porcelain's phase 3,
 with version control as its first user. `acp` defines `agent-settings`,
 the conversation's settings menu, on the conversation mode's localleader
 `o` ([agent-hosting.md](agent-hosting.md), "The settings transient, as
-built").
+built"), and `agent-new`, the launcher of a session
+([agent-hosting.md](agent-hosting.md), "The launcher, as built").
 
 - **Three layers** ([extension-points.md](extension-points.md), "Three
   layers"). The interface package `transient-api` declares a transient as
@@ -7441,9 +7442,9 @@ command an ex name runs is a step of its own.**
 | `w!` | `save-buffer`, with `true` first | Nothing | Saves it whatever the file on disk now is: "write mine over theirs" |
 | `e` | `edit-file` | Text | Opens the path the rest of the line is. With no argument, reloads the window's file (`reload-buffer`), refused while the buffer has unsaved changes; on a buffer with no file it asks for a path, by `open-file`'s own rule |
 | `e!` | `edit-file`, with `true` first | Text | As `e`, but with no argument the reload discards unsaved changes as one step `u` undoes: "take theirs" |
-| `q` | `quit` | Nothing | Quits the editor |
-| `q!` | `quit`, with `true` first | Nothing | Quits at once, discarding unsaved changes and not waiting for a save in flight: the way out of a quit that waits, in place of the system's force quit |
-| `wq` | `save-and-quit` | Nothing | Starts the save, and quits once it has ended |
+| `q` | `quit-buffer` | Nothing | Closes the window's buffer, refused for unsaved changes and for a save in flight; quits the editor when it is the last open buffer |
+| `q!` | `quit-buffer`, with `true` first | Nothing | Closes the window's buffer, discarding its changes; on the last open buffer quits at once, discarding unsaved changes and not waiting for a save in flight: the way out of a quit that waits, in place of the system's force quit |
+| `wq` | `save-and-quit` | Nothing | Saves, then closes the buffer once written; on the last open buffer, quits once the save has ended |
 | `reload` | `reload-config` | Nothing | Reloads the config |
 | `b` | `switch-buffer` | Text | Shows the buffer the rest of the line names, exactly or by the first match of the style of the category `buffer` (the fuzzy matcher's by default). With no argument, asks with the open buffers as candidates, by `switch-buffer`'s own rule |
 | `ls` | `list-buffers` | Nothing | Shows the buffer list, a text view of the open buffers, most recently used first, with `+` for unsaved changes |
@@ -7460,8 +7461,31 @@ Where they differ from Vim:
   buffer cannot be saved, and `:w !cmd` is not built, so the rule would
   leave no way to quit once anything was typed in the scratch buffer. It refuses
   while a buffer that holds a file has unsaved changes.
-- **`q` quits the editor, not the current window.** No shipped command
-  splits a window.
+- **`q` closes the current buffer, not the current window, and quits
+  only on the last buffer**, as Doom Emacs's evil `:q` does. `wq` saves
+  and then closes the buffer once the file is written, and `q!` closes it
+  discarding. Only when the buffer closed is the last open one do they go
+  on to quit the editor, by the quit rule (`q`, `wq`) or at once,
+  discarding (`q!`). Vim's `q` closes the current window and quits on the
+  last; no shipped command splits a window, and `C-w q` (`window-quit`)
+  is the window's. The close button, Command-Q and the system's quit run
+  `quit` and still quit the whole editor.
+- **Which buffers count as open**, for the last-buffer test, is
+  `buffers-api`'s rule (`BuffersApi.counts`, `BuffersApi.isLast`;
+  `packages/buffers-api/BuffersApi.lean`, "Which buffers count as open"):
+  an open buffer counts when it holds a file, a new file an open made
+  included. The scratch buffer, the buffer list, compilation and shell
+  output, version control's views and the minibuffer's do not. A buffer
+  is the last when no other open buffer counts. So `q` in the scratch
+  buffer with a file's buffer open closes the scratch buffer, and `q` in
+  the only file's buffer quits however many special buffers are open.
+  It is Doom's "real buffer" rule as it applies here, where no command
+  makes a buffer of the person's own with no file but the scratch, and the
+  set the quit rule guards.
+- **`q` on a buffer that is not the last refuses a save in flight**, as
+  `bd` does, with `quit: <name> is being saved; try again when it is
+  written`; on the last buffer it waits for the save, by the quit rule.
+  Its refusal for unsaved changes is the quit rule's text on either.
 - **`e` with no argument reloads as one edit.** Vim reads the current
   file again and loses the undo history; here the file's text comes in as
   one edit made from a line diff, so the cursor and the marks stay where
@@ -7469,8 +7493,8 @@ Where they differ from Vim:
   no file it asks for a path.
 - **`e!`, `w!` and `q!` are names of their own**, bound with a fixed
   argument; only a leading `!` is parsed, as the shell's.
-- **`q!` is Vim's `qa!`.** `q` quits the editor, so `q!` discards every
-  buffer's changes. `qa` and `qa!` are not bound; config can bind
+- **`qa` and `qa!` are not bound.** Config can bind them to the
+  editor-wide quit: `exCommand "qa" "quit"` and
   `exCommand "qa!" "quit" (arguments := [.bool true])`.
 - **`w` takes no file name.** Saving under another name is not built.
 - **`reload` is no Vim command**, nor are `compile`, `recompile`,
@@ -7483,7 +7507,8 @@ Where they differ from Vim:
   cannot be saved.
 - **`bd` refuses a buffer with a save in flight**, until the save is
   delivered: the save may yet be refused, and the buffer then holds the
-  only copy of the edits. `q` waits for such a save instead.
+  only copy of the edits. `q` refuses it too on a buffer that is not the
+  last, and on the last waits for the save.
 - **The buffer left after the last `bd` is `scratch`**, empty and with no
   file, the name the initial buffer has. Vim calls it `[No Name]`.
 - **A buffer's cursor is not given back.** A window shown a buffer again,

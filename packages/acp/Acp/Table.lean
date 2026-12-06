@@ -1,8 +1,10 @@
 import Acp.Conversation.Store
 import Acp.Generated
+import Acp.Permissions.Queue
 import Acp.Table.List
 import AgentsApi.Table
 import Editor.Api
+import Editor.Display
 import Editor.Job
 
 /-!
@@ -48,9 +50,43 @@ read-only, in the major mode `agent-list`, in the workspace of the buffer
 it was opened from. Its text is derived from the project's table and the
 conversations on every redraw (`Acp/Table/List.lean`), never kept apart;
 each change of the table or of a conversation writes every list again,
-whole, from the list's rich-text description (`Acp.Table.render`), each
-view keeping its row (`Acp.Generated.rewrite`). The lists' numbers
-are kept in an unscoped store (`listStore`); closing one drops it.
+whole, from the list's rich-text description (`drawn`), each view keeping
+its row (`Acp.Generated.rewrite`), and each group's fold keeping its
+toggled state by its key. `agent-visit` and the list's keys read the
+agent on the cursor's row from the same description's map of rows
+(`listed?`), drawn with the list's own filter, so the map always matches
+the text, narrowed or not. The lists' numbers are kept in an unscoped
+store (`listStore`); closing one drops it.
+
+Each list has a filter (`ListFilter`, `Acp/Table/List.lean`): whether it
+shows archived sessions (`agent-list-all` sets it, `agent-list` clears it)
+and the text it is narrowed to (`agent-list-narrow`). The filters are kept
+by the list's buffer in an unscoped store (`filterStore`), for the session
+alone, so a narrowing holds across every redraw, a refresh and
+`agent-list` run again, until it is cleared; closing the list drops its
+filter.
+
+What each row is handed (`shownOf`, `ListedShown`) is read here: whether a
+session of its id runs, the branch of its workspace from the workspace
+table, the title of the first pending request of its live conversation
+(`rowRequest`, the request the list's `a` answers too, of the conversation
+`liveOf` finds), and its age, the list's time less its
+last activity (`AgentRecord.lastActivity`), saturating, so a batch heard
+after the last tick reads `now`. Each cell is measured in its face
+(`Display.measure`, `Display.widthIn`), and the columns are `gap` points
+apart, or a space's width when that is wider.
+
+## The list's clock
+
+The job clock is read only by a job, so the list keeps its time in an
+unscoped store (`timeStore`), for the session alone. One job,
+`agent-list-clock` (`clockJob`), keyed by its name, waits on the job clock
+until its deadline (none: at once), and hands the loop its command
+(`clockCommand`) with the time it read: it keeps that time, writes every
+list again and, while a list is open, starts the job again for `listTick`
+later. Showing a list starts it at once, restarting it if it ran, and
+closing the last list cancels it. Before the first tick the time is not
+known, and every age reads `-`.
 -/
 
 namespace Acp.Table
@@ -81,6 +117,37 @@ def listStore : Store (Array Nat) :=
           | _ => none
       | _ => none }
 
+/-- Each agents list's filter, by its buffer's number, in an unscoped
+store (the module docs). -/
+def filterStore : Store (Array (Nat × ListFilter)) :=
+  { name := "acp-agent-list-filters", version := 1, initial := #[]
+    encode := fun filters =>
+      .list
+        (filters.toList.map fun (number, filter) =>
+          .list
+            [.nat number, .bool filter.all,
+              match filter.name with
+              | some text => .str text
+              | none => .null])
+    decode := fun
+      | .list items =>
+        items.toArray.mapM fun
+          | .list [.nat number, .bool all, .str text] => some (number, { all, name := some text })
+          | .list [.nat number, .bool all, .null] => some (number, { all })
+          | _ => none
+      | _ => none }
+
+/-- The filter of the agents list `buffer`: none set is `{}`. -/
+def filterOf (buffer : BufferId) : EditorM ListFilter := do
+  let held := (← editorState).workspaces.getUnscoped filterStore
+  return ((held.find? (·.1 == buffer.index)).map (·.2)).getD {}
+
+/-- Sets the filter of the agents list `buffer`. -/
+def setFilter (buffer : BufferId) (filter : ListFilter) : EditorM Unit := do
+  let held := ((← editorState).workspaces.getUnscoped filterStore).filter (·.1 != buffer.index)
+  Workspace.setUnscoped filterStore
+      (if filter == {} then held else held.push (buffer.index, filter))
+
 /-- The records of the project `identity`. -/
 def records (identity : Project.Identity) : EditorM (Array AgentRecord) := do
   return (← editorState).workspaces.getOfProject Table.store identity
@@ -107,10 +174,25 @@ def mint : EditorM Nat := do
   let live := (← Acp.Conversation.conversations).map (·.number)
   return AgentsApi.Table.mint (kept ++ live)
 
-/-- Whether a session of the agent `id` runs in this process: a
-conversation of its id that has not ended. -/
+/-- The live conversation of the agent `id` among `conversations`: one of
+its number that has not ended. The one rule of which conversation is the
+agent's that `running`, `rowRequest` and the agents list's keys read. -/
+def liveOf (conversations : Array Conversation) (id : Nat) : Option Conversation :=
+  conversations.find? fun conversation => conversation.number == id && conversation.ended.isNone
+
+/-- Whether a session of the agent `id` runs in this process: it has a live
+conversation (`liveOf`). -/
 def running (conversations : Array Conversation) (id : Nat) : Bool :=
-  conversations.any fun conversation => conversation.number == id && conversation.ended.isNone
+  (liveOf conversations id).isSome
+
+/-- The request the row of the agent `id` shows and its `a` answers, with
+the conversation it is of: the first pending request of the agent's live
+conversation (`liveOf`); none when it has none. -/
+def rowRequest (conversations : Array Conversation) (id : Nat) :
+    Option (Conversation × PermissionRequest) := do
+  let conversation ← liveOf conversations id
+  let request ← (Permissions.pendingRequests conversation)[0]?
+  pure (conversation, request)
 
 /-- The numbers of the agents lists. -/
 def listBuffers : EditorM (Array Nat) := do
@@ -122,20 +204,126 @@ def listOf? (buffer : BufferId) : EditorM (Option (Project × Array AgentRecord)
   let some (_, project) := (← editorState).workspaceOf? buffer | return none
   return some (project, ← records project.identity)
 
-/-- Writes the text of every agents list again (the module docs). -/
-def redrawLists : EditorM Unit := do
+/-- The name of the agents lists' clock job (the module docs). -/
+def clockJob : String :=
+  "agent-list-clock"
+
+/-- How long the list's clock waits between ticks: a minute, the finest
+step an age shows. -/
+def listTick : Nat :=
+  60000
+
+/-- The least gap between two columns of the list, in points. -/
+def gap : Nat :=
+  16
+
+/-- The list's time on the job clock, once its clock ticked, in an
+unscoped store (the module docs). -/
+def timeStore : Store (Option Nat) :=
+  { name := "acp-agent-list-time", version := 1, initial := none
+    encode := fun
+      | some time => .nat time
+      | none => .null
+    decode := fun
+      | .nat time => some (some time)
+      | .null => some none
+      | _ => none }
+
+/-- The list's time, once its clock ticked. -/
+def listTime : EditorM (Option Nat) := do
+  return (← editorState).workspaces.getUnscoped timeStore
+
+/-- What a listed `record` is handed (the module docs): whether it runs
+among `conversations`, its age at `time`, the branch `branchOf` says its
+workspace has, and the title of the request its row shows
+(`rowRequest`). -/
+def shownOf (conversations : Array Conversation) (branchOf : Location → Option Workspace.Branch)
+    (time : Option Nat) (record : AgentRecord) : ListedShown :=
+  { running := running conversations record.id
+    age := do
+      let time ← time
+      let last ← record.lastActivity
+      pure (time - last)
+    branch := branchOf record.location
+    permission := (rowRequest conversations record.id).map (·.2.call.title) }
+
+/-- Each cell of `rows` measured in its face, row by row, and the gap
+between columns: `gap`, or a space's width when that is wider. -/
+def measure (rows : Array ListedRow) : EditorM (Array (Array Nat) × Nat) := do
+  let width (cell : ListedCell) : DisplayM Nat :=
+    match cell.face with
+    | some face => Display.widthIn face cell.text
+    | none => Display.measure { text := cell.text }
+  let widths ← rows.mapM fun row => row.cells.mapM fun cell => (width cell : EditorM Nat)
+  let space ← (Display.measure { text := " " } : EditorM Nat)
+  return (widths, max gap space)
+
+/-- The description of the agents list of `project` showing `records`
+under `filter`, and its map of rows, as the chosen view lists them now
+(the module docs). -/
+def drawn (project : Project) (records : Array AgentRecord) (filter : ListFilter) :
+    EditorM (RichText × Array (Option Nat)) := do
   let view ← Acp.Conversation.chosenView
   let conversations ← Acp.Conversation.conversations
+  let state ← editorState
+  let listed :=
+    rows view filter records (shownOf conversations (branchOf state.workspaces) (← listTime))
+  let (widths, gap) ← measure listed
+  return render project.name filter listed widths gap
+
+/-- The records of the open agents list `buffer` and its map of rows,
+drawn with its own filter, so the map matches its text; none for a buffer
+that is no agents list. -/
+def listed? (buffer : BufferId) : EditorM (Option (Array AgentRecord × Array (Option Nat))) := do
+  unless (← listBuffers).contains buffer.index do
+    return none
+  let some (project, held) ← listOf? buffer | return none
+  return some (held, (← drawn project held (← filterOf buffer)).2)
+
+/-- Writes the text of every agents list again (the module docs). -/
+def redrawLists : EditorM Unit := do
   for index in ← listBuffers do
     if let some (project, held)← listOf? ⟨index⟩ then
-      Generated.rewrite ⟨index⟩ (render view project.name held (running conversations)).1 (follow :=
-          false)
+      Generated.rewrite ⟨index⟩ (← drawn project held (← filterOf ⟨index⟩)).1 (follow := false)
 
-/-- Drops the buffer `id` from the agents lists, if it is one. -/
+/-- Starts the list's clock, to tick at `deadline`, or at once with none,
+in place of a clock that runs. -/
+def startClock (deadline : Option Nat) : EditorM Unit := do
+  let arguments := (deadline.map fun deadline => [.nat deadline]).getD []
+  discard <| startJob clockJob arguments (key := some clockJob)
+
+/-- The command the list's clock hands the loop once the job clock read
+`time` (the module docs): keeps it, writes every list again and, while a
+list is open, ticks again `listTick` later. -/
+def clockCommand (time : Nat) : EditorM Unit := do
+  Workspace.setUnscoped timeStore (some time)
+  redrawLists
+  unless (← listBuffers).isEmpty do
+    startClock (some (time + listTick))
+
+/-- The list's clock (the module docs): waits on the job clock until its
+deadline, at once with none, and hands the loop its command with the time
+it read. -/
+def clockWork (arguments : List Argument) : Work := fun _ => do
+  match arguments with
+  | [.nat deadline] =>
+    waitUntil deadline
+  | [] =>
+    pure ()
+  | _ =>
+    throw s!"{clockJob}: its arguments are not a deadline"
+  return clockCommand (← now)
+
+/-- Drops the buffer `id` from the agents lists, and its filter, if it is
+one, and stops the list's clock once no list is open. -/
 def closingList (id : BufferId) : EditorM Unit := do
   let held ← listBuffers
   if held.contains id.index then
-    Workspace.setUnscoped listStore (held.filter (· != id.index))
+    let left := held.filter (· != id.index)
+    Workspace.setUnscoped listStore left
+    setFilter id {}
+    if left.isEmpty then
+      cancelJob clockJob
 
 /-- The ids of the agents whose stall watchdog is armed, in an unscoped
 store. -/
@@ -245,10 +433,11 @@ def listBufferOf? (identity : Project.Identity) : EditorM (Option BufferId) := d
 
 /-- Shows the agents list of `project`, whose workspace is at `location`,
 where the display rules say for the opener `opener` acting on `asking`: its
-buffer, made if none is open, written again. Says under `opener` when it
-cannot be made. -/
-def showList (asking : ViewId) (location : Location) (project : Project) (opener : String) :
-    EditorM Unit := do
+buffer, made if none is open, set to show archived sessions when `all`
+and not otherwise, its narrowing kept, written again. Says under `opener`
+when it cannot be made. -/
+def showList (asking : ViewId) (location : Location) (project : Project) (opener : String)
+    (all : Bool := false) : EditorM Unit := do
   let id ←
     match ← listBufferOf? project.identity with
     | some id =>
@@ -262,7 +451,9 @@ def showList (asking : ViewId) (location : Location) (project : Project) (opener
       discard <| id.setMajorMode modeName
       Workspace.setUnscoped listStore ((← listBuffers).push id.index)
       pure id
+  setFilter id { (← filterOf id) with all }
   redrawLists
+  startClock none
   discard <| id.display asking opener
 
 end Acp.Table

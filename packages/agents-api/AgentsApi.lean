@@ -29,9 +29,11 @@ with no protocol in sight (`docs/design/agent-hosting.md`, "ACP"):
   a choice by name whose type admits no answer the request did not offer,
   and its default, which asks (`AgentsApi/Policy.lean`);
 - the start request, `AgentsApi.Start`: a session in a given root with a
-  given agent, `claude-code` unless it names another, sent a first prompt
-  once it has opened, and working on a package's item if it names one
-  (`AgentsApi.SessionItem`, an opaque reference and a label);
+  given agent, `claude-code` unless it names another, sent a first prompt,
+  if it gives one, once it has opened, working on a package's item if it
+  names one (`AgentsApi.SessionItem`, an opaque reference and a label),
+  named by the user if it gives a name, and shown unless it asks not to
+  be (`visit`);
   `AgentsApi.start`, which runs the implementation's
   `agent-start` by name with it, its refusals as data
   (`AgentsApi.StartRefusal`) and the workspace resolution `agent-start`

@@ -49,8 +49,10 @@ modes and their commands (`Links.setup`, `Folds.setup`, as the default set's
 `M-n` in a conversation are what the default set binds, then a check's own
 extra packages, then the check's own package (`probePackage`). It imports no
 implementation package. The file fake's model (`files`) holds the
-workspace's marker, `notes.txt`, the file the scripted edit touches, and
-`src/v.rs`, which the reference checks' message and output name.
+workspace's marker, `notes.txt`, the file the scripted edit touches,
+`src/v.rs`, which the reference checks' message and output name, and the
+marker of a worktree at `/work/example-wt`, which the launcher's checks
+open as a second workspace of the project with an attach of their own.
 -/
 
 namespace AcpTest.Linked
@@ -180,6 +182,23 @@ record of the focused buffer's project's agent table, as acp's project
 store holds it. -/
 def tableName : String :=
   "test-table"
+
+/-- The name of the check's command that renames the agent its first word
+names to the rest of its words, as a rename command would
+(`Acp.Table.change` with `Change.renamed`). -/
+def renameName : String :=
+  "test-rename"
+
+/-- The name of the check's command that archives the agent its words name,
+as an archive command would (`Acp.Table.change` with `Change.archived`). -/
+def archiveName : String :=
+  "test-archive"
+
+/-- The name of the check's command that says, in the echo area, the facts
+the agents list reads of each record of the focused buffer's project's
+agent table (`factsLine`). -/
+def factsName : String :=
+  "test-facts"
 
 /-- The name of the check's command that puts the focused view's cursor on
 the first row of the agent its words name, in the focused agents list. -/
@@ -318,6 +337,12 @@ of the open prompt: `prompt: <label>`, or `prompt: none`. -/
 def promptProbe : String :=
   "test-probe-prompt"
 
+/-- The name of the check's command that says, in the echo area, the label
+of the open prompt and the text its minibuffer holds, such as a prefilled
+answer: `prompt-text: <label>[<text>]`, or `prompt-text: none`. -/
+def promptTextProbe : String :=
+  "test-probe-prompt-text"
+
 /-- The name of the check's command that says, in the echo area, the texts
 of the fields `acp`'s mode-line segment `agent-settings` gives for the
 focused buffer: `mode-line: [<text>, …]`. -/
@@ -416,6 +441,11 @@ def recordLine (record : AgentRecord) : String :=
     [toString record.id, record.sessionId.getD "-", record.name, record.agent, root, attention,
       activity, record.ended.getD "-"]
 
+/-- A record as `test-facts` says it: `<id>|<name>|<user's name>|archived
+<bool>`, with `-` for no user's name. -/
+def factsLine (record : AgentRecord) : String :=
+  s!"{record.id}|{record.name}|{record.userName.getD "-"}|archived {record.archived}"
+
 /-- The words of a command's text argument, split at spaces. -/
 def wordsOf (call : Call) : List String :=
   match call.arguments with
@@ -508,15 +538,21 @@ conversation `n` keeps (`settingsLine`); `test-show-conversation <n>`, which sho
 `n` in the focused view; `test-read-only`, which says whether the focused
 buffer is read-only; `test-store`, which says the number of every conversation in the
 store, of every queue buffer in acp's queue store, of every agents list in its list
-store and the id of every agent whose stall watchdog is armed; `test-table`, which says each record of the focused buffer's project's agent
-table (`recordLine`); `test-cursor-to-agent <id>`, which places the cursor on the
-agent's first row of the focused agents list (`Acp.Table.rowOf`); and
+store, the id of every agent whose stall watchdog is armed and the number of
+every agents list with a filter in its filter store; `test-table`, which says each record of the focused buffer's project's agent
+table (`recordLine`); `test-facts`, which says the facts the agents list
+reads of each of those records (`factsLine`); `test-rename <id> <name>` and
+`test-archive <id>`, which rename and archive an agent through
+`Acp.Table.change` directly, which phase 2's restart check keeps; `test-cursor-to-agent <id>`, which places the cursor on the
+agent's first row of the focused agents list, as it is drawn with its
+own filter (`Acp.Table.listed?`, `Acp.Table.rowOf`); and
 `test-to-reachable`, which gives the focused buffer a workspace
 where commands cannot run; `test-jump-back`, which moves the focused view
 one step back through its jump list (`Jumps.move view (-1)`), the core
 call the Vim scheme's `C-o` (evil's `jump-backward`) makes, since the test
 scheme binds no jump key; `test-probe-prompt`, which says the open
-prompt's label; `test-probe-candidates`, which says the open prompt's label
+prompt's label; `test-probe-prompt-text`, which says the open prompt's
+label and the text its minibuffer holds; `test-probe-candidates`, which says the open prompt's label
 and its candidates, each `text=label`; `test-probe-mode-line`, which says
 the texts of the fields `acp`'s segment `agent-settings` gives for the
 focused buffer; `test-probe-transient`, which says the transient open
@@ -766,18 +802,30 @@ def probePackage : Package :=
       exCommand Acp.Conversation.showOutputName Acp.Conversation.showOutputName (takes := .text)
       commandWith storeName fun _ => do
           message
-              s!"store: {((← Acp.Conversation.conversations).map (·.number)).toList}, queues {(← Acp.Permissions.queueBuffers).toList}, lists {(← Acp.Table.listBuffers).toList}, armed {(← Acp.Table.armedIds).toList}"
+              s!"store: {((← Acp.Conversation.conversations).map (·.number)).toList}, queues {(← Acp.Permissions.queueBuffers).toList}, lists {(← Acp.Table.listBuffers).toList}, armed {(← Acp.Table.armedIds).toList}, filters {((← editorState).workspaces.getUnscoped Acp.Table.filterStore).toList.map (·.1)}"
       commandWith tableName fun call => do
           let some (_, project) := (← editorState).workspaceOf? call.target.window.buffer
             | message "table: none"
           let held ← Acp.Table.records project.identity
           message s!"table: {" ; ".intercalate (held.toList.map recordLine)}"
+      commandWith factsName fun call => do
+          let some (_, project) := (← editorState).workspaceOf? call.target.window.buffer
+            | message "facts: none"
+          let held ← Acp.Table.records project.identity
+          message s!"facts: {" ; ".intercalate (held.toList.map factsLine)}"
+      commandWith renameName fun call => do
+          let id :: words := wordsOf call | return
+          let some id := id.toNat? | return
+          Acp.Table.change id #[.renamed (" ".intercalate words)]
+      exCommand renameName renameName (takes := .text)
+      commandWith archiveName fun call => do
+          let some [id] := (wordsOf call).mapM String.toNat? | return
+          Acp.Table.change id #[.archived]
+      exCommand archiveName archiveName (takes := .text)
       commandWith cursorToAgent fun call => do
           let some [id] := (wordsOf call).mapM String.toNat? | return
-          let some (project, held) ← Acp.Table.listOf? call.target.window.buffer | return
-          let view ← Acp.Conversation.chosenView
-          let running := Acp.Table.running (← Acp.Conversation.conversations)
-          let some row := Acp.Table.rowOf view project.name held running id | return
+          let some (_, map) ← Acp.Table.listed? call.target.window.buffer | return
+          let some row := Acp.Table.rowOf map id | return
           let offset ← call.target.buffer.text.offsetOf ⟨row, 0⟩
           Jumps.placeCursor call.target.window.id offset
       exCommand cursorToAgent cursorToAgent (takes := .text)
@@ -788,6 +836,12 @@ def probePackage : Package :=
       commandWith promptProbe fun _ => do
           let label := ((← editorState).prompt.map (·.label)).getD "none"
           message s!"prompt: {label}"
+      commandWith promptTextProbe fun _ => do
+          let state ← editorState
+          let some asked := state.prompt | message "prompt-text: none"
+          let some minibuffer := state.target? asked.view | message "prompt-text: none"
+          let text := minibuffer.buffer.text
+          message s!"prompt-text: {asked.label}[{← text.slice 0 (← text.byteLength)}]"
       commandWith candidatesProbe fun _ => do
           let some asked := (← editorState).prompt | message "candidates: none"
           let shown :=
@@ -812,24 +866,38 @@ def foldsPackage : Package :=
   { name := "test-folds", setup := Folds.setup }
 
 /-- The packages a stage's host is handed (the module docs): the links and
-folds packages after `packages`, then `extra`. -/
-def stagePackages (packages : Array Package) (extra : Array Package := #[]) : Array Package :=
-  #[exLinePackage, Minibuffer.package, FilesApiTest.fake, BuffersApiTest.fake,
-      attachPackage (Workspace.Found.ofMarker root)] ++
+folds packages after `packages`, then `extra`; `attach` stands in for the
+workspace's attach, the attach stand-in at `/work/example` unless a check
+gives another. -/
+def stagePackages (packages : Array Package) (extra : Array Package := #[])
+    (attach : Package := attachPackage (Workspace.Found.ofMarker root)) : Array Package :=
+  #[exLinePackage, Minibuffer.package, FilesApiTest.fake, BuffersApiTest.fake, attach] ++
     packages.map (fun package => { package with services := #[] }) ++
     #[linksPackage, foldsPackage] ++
     extra ++
     #[probePackage]
 
+/-- The root of a linked worktree of the workspace's repository, which the
+launcher's checks open as a second workspace of the project. -/
+def worktreeRoot : String :=
+  "/work/example-wt"
+
+/-- The worktree's marker, which the launcher's checks open. -/
+def worktreeMarker : String :=
+  "/work/example-wt/lakefile.lean"
+
 /-- The file fake's model: `/work/example` holding an empty
 `lakefile.lean`, `notes.txt` holding `notesText` and `src/v.rs` holding
-`sourceText`. -/
+`sourceText`, and the worktree `/work/example-wt` holding an empty
+`lakefile.lean`. -/
 def files : FileModel :=
-  ((((({} : FileModel).withDirectory "/").withDirectory "/work").withDirectory root |>.withFile
-              opened .empty).withFile
-          notes notesText.toUTF8 |>.withDirectory
-        "/work/example/src").withFile
-    sourcePath sourceText.toUTF8
+  (((((({} : FileModel).withDirectory "/").withDirectory "/work").withDirectory root |>.withFile
+                    opened .empty).withFile
+                notes notesText.toUTF8 |>.withDirectory
+              "/work/example/src").withFile
+          sourcePath sourceText.toUTF8 |>.withDirectory
+        worktreeRoot).withFile
+    worktreeMarker .empty
 
 /-- Runs `check` against a host stepped on the check's thread over a stepped
 stage of `context`'s elaborator with no config, handed `stagePackages
@@ -844,16 +912,22 @@ parsed once (`Editor.Test.Markdown.canned`), so a prompt or a message of a
 fixture's text renders as the core renders it; without it the stage's
 default, the real binding, registers no Markdown grammar, and every parse
 is refused. `check` is handed the session, the fake and the stage's
-fakes. -/
+fakes. `attach` stands in for the workspace's attach, and `children` are
+the scripts the process fake runs, `agentChild` alone unless a check
+gives others, and `model` the file fake's model, `files` unless a check
+gives another. -/
 def withConversation (context : HostContext) (packages : Array Package) (script : Fake.Script)
     (check : Session → Fake → Stage.Fakes → IO Bool) (state : Option System.FilePath := none)
-    (extra : Array Package := #[]) (markdown : Bool := false) : IO Bool := do
+    (extra : Array Package := #[]) (markdown : Bool := false)
+    (attach : Package := attachPackage (Workspace.Found.ofMarker root))
+    (children : Array Process.StreamScript := #[agentChild]) (model : FileModel := files) :
+    IO Bool := do
   let fake ← Fake.new script
   let stage ←
     Stage.new context context.elaborator (memorySource [])
-        { packages := stagePackages packages extra }
-  let model := (state.map files.withDirectory).getD files
-  let stage ← stage.stepped model { streams := #[agentChild] } (packageFakes := #[fake.packageFake])
+        { packages := stagePackages packages extra attach }
+  let model := (state.map model.withDirectory).getD model
+  let stage ← stage.stepped model { streams := children } (packageFakes := #[fake.packageFake])
   let stage ←
     if markdown then
       pure
@@ -1029,6 +1103,12 @@ def linkRanges (echo : String) : Array (Nat × Nat) :=
           return (← start.toNat?, ← stop.toNat?)
         | _ => none).toArray
   | _ => #[]
+
+/-- Steps the session to rest, moves the clock a pause, and steps again. -/
+def settledAfter (session : Session) : IO Unit := do
+  session.step
+  session.clock.advance Acp.Conversation.batchPause
+  session.step
 
 /-- The echo area's text after `test-store`. -/
 def storeProbe (session : Session) : IO String := do

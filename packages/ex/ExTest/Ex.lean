@@ -1,3 +1,5 @@
+import BuffersApi
+import BuffersApiTest.Fake
 import Editor.Api
 import Editor.Command
 import Editor.Command.Call
@@ -89,8 +91,8 @@ def exListed (pattern : String) (chosen : Option Nat := none)
 
 /-- What a step of the ex checks is handed. The commands are the ones
 compiled code registers for the ex line (`Ex.package.registered.commands`),
-`files-api`'s fake's (`FilesApiTest.fake.registered.commands`) and
-the kit's minibuffer's (`Test.Minibuffer.package.registered.commands`,
+`files-api`'s fake's (`FilesApiTest.fake.registered.commands`),
+`buffers-api`'s fake's (`BuffersApiTest.commands`) and the kit's minibuffer's (`Test.Minibuffer.package.registered.commands`,
 `lean/Editor/Test/Minibuffer.lean`), and those `extra` registers (`shell-api`'s
 fake, for the bang lines' checks), each under the
 name it is registered under, and then the commands of the prompt checks:
@@ -106,8 +108,9 @@ to, a count and a register, `C-e l` runs it with the line `say hello there`
 as its first argument, `C-e y` and `C-e n` run the minibuffer's accept and
 cancel commands, `C-e t` runs its command that moves to the next
 candidate, and `C-e o` runs `other`. The extension points are answered as
-`files-api`'s fake registers them, so `save-and-quit` saves through its
-`FilesApi.Files` value. Prompts are matched and shown by the
+`files-api`'s and `buffers-api`'s fakes register them, so `save-and-quit`
+saves through the files fake's `FilesApi.Files` value and `quit-buffer`
+closes through the buffers fake's `BuffersApi.Buffers` value. Prompts are matched and shown by the
 style and the display written for the core's tests (`marking`,
 `windowed`). -/
 def exKeys (bindings : Array Ex.Binding := exTestBindings) (extra : Array Package := #[]) :
@@ -115,6 +118,7 @@ def exKeys (bindings : Array Ex.Binding := exTestBindings) (extra : Array Packag
   let compiled : List (String × Dispatched) :=
     (Ex.package.registered.commands ++ Test.Minibuffer.package.registered.commands ++
           FilesApiTest.fake.registered.commands ++
+          BuffersApiTest.fake.registered.commands ++
           extra.flatMap (·.registered.commands)).toList.filterMap
       fun registration =>
       match registration.action with
@@ -135,20 +139,24 @@ def exKeys (bindings : Array Ex.Binding := exTestBindings) (extra : Array Packag
     displaying := windowedDisplaying
     registered :=
       { ex := fun name => bindings.findRev? (·.name == name), exNames := exNamesOf bindings
-        extensions := (hostedRegistry #[FilesApiTest.fake]).extensionsAt } }
+        extensions := (hostedRegistry #[FilesApiTest.fake, BuffersApiTest.fake]).extensionsAt } }
 
 /-- A driver of the ex checks over the initial state, told of the ex
 bindings `bindings`, with the jobs of `files-api`'s fake's opener, its load
 and its save, with `files-api`'s hooks as their runners
 (`Opener.jobsWith FilesApi.runOpened FilesApi.runSaved`; the fake's
 `check-files` and `follow-file` are left out, as the file command checks'
-jobs leave the files feature's out), and the files of the file command
+jobs leave the files feature's out), then the `ex` package's own job
+(`close-after-save`), and the files of the file command
 checks, with the commands `extra` registers (`exKeys`); `none` if making
 the state was refused. -/
 def exDriver (bindings : Array Ex.Binding := exTestBindings) (extra : Array Package := #[]) :
     Option TestDriver :=
-  (Loop.Driver.over (exKeys bindings extra) (Opener.jobsWith FilesApi.runOpened FilesApi.runSaved)
-        (EditorState.initial ⟨640, 480⟩) editorModel).toOption.map
+  let jobs (name : String) : Option (List Argument → Work) :=
+    (Opener.jobsWith FilesApi.runOpened FilesApi.runSaved name).orElse fun _ =>
+      (Ex.package.registered.jobs.find? (·.name == name)).map (·.work)
+  (Loop.Driver.over (exKeys bindings extra) jobs (EditorState.initial ⟨640, 480⟩)
+        editorModel).toOption.map
     fun driver => { driver with jobs := { files := commandFiles } }
 
 /-- The echo area of each scene `after` recorded that `before` had not. -/
@@ -180,6 +188,20 @@ def exShellLines : Option TestDriver :=
 def exNoteOpen : Option TestDriver :=
   (exDriver Ex.package.registered.ex).map fun driver =>
     ((fedTo driver (exLine s!"e {inFiles "note.txt"}")).1.finish 1).1
+
+/-- `exNoteOpen` with the file `crlf.txt` open in view 0 too, by the ex line
+`e` and its path, its load finished: two files' buffers, neither the last,
+`crlf.txt` shown. Its load is job 2, so the next job started is job 3. -/
+def exTwoOpen : Option TestDriver :=
+  exNoteOpen.map fun opened => ((fedTo opened (exLine s!"e {inFiles "crlf.txt"}")).1.finish 2).1
+
+/-- Whether `driver` has an open buffer called `name`. -/
+def hasBuffer (driver : TestDriver) (name : String) : Bool :=
+  (driver.loop.state.findBuffer name).isSome
+
+/-- The name of the buffer view 0 of `driver` shows. -/
+def shownName (driver : TestDriver) : Option String :=
+  (showing driver).map (·.buffer.name)
 
 /-- The checks of the ex command line (`Ex.lean`,
 `Ex/Compiled.lean`), on the loop's driver over the editor's models,
@@ -610,7 +632,7 @@ def exChecks : List Check :=
                       some (Opener.notSaved path (.changed (stampOf changed path))) &&
                     bytesOf refused path == some JobContract.otherFile },
         { name :=
-            "the ex name wq while another file's buffer has unsaved changes starts this buffer's save and is refused the quit, with the other buffer's name: the file is written and the driver has not stopped"
+            "the ex name wq on a buffer that is not the last, while another file's buffer has unsaved changes, saves this buffer and then closes it: the file is written, the other buffer stays open and modified, and the driver has not stopped"
           run :=
             pure <|
               match exNoteOpen with
@@ -620,15 +642,196 @@ def exChecks : List Check :=
                 let (second, _) := fedTo opened ([.commit "x"] ++ exLine s!"e {path}")
                 let (second, _) := second.finish 2
                 let (asked, _) := fedTo second ([.commit "y"] ++ exLine "wq")
-                let (saved, _) := asked.finish 3
-                (showing second).map (·.buffer.name) == some "crlf.txt" &&
-                  promptEcho asked == Ex.notQuitting (.unsaved "note.txt") &&
-                  asked.pending.size == 1 &&
+                let settled := hostedSettled asked
+                shownName second == some "crlf.txt" && asked.pending.size == 1 &&
                   !asked.loop.state.quitting &&
-                  !saved.stopped &&
-                  (bytesOf saved path).map (·.size) == some (mostlyCrlf.size + 1) &&
-                  echoOf saved == some s!"wrote {path}" &&
-                  bytesOf saved (inFiles "note.txt") == some FileCases.noteBytes },
+                  !settled.stopped &&
+                  !settled.loop.state.quitting &&
+                  (bytesOf settled path).map (·.size) == some (mostlyCrlf.size + 1) &&
+                  !hasBuffer settled "crlf.txt" &&
+                  shownName settled == some "note.txt" &&
+                  (showing settled).map (·.buffer.isModified) == some true &&
+                  bytesOf settled (inFiles "note.txt") == some FileCases.noteBytes },
+        { name :=
+            "the ex name q with two files' buffers open closes the window's buffer and the editor goes on: the buffer is gone, the window shows the other, and the driver has not stopped"
+          run :=
+            pure <|
+              match exTwoOpen with
+              | none => false
+              | some two =>
+                let (closed, _) := fedTo two (exLine "q")
+                shownName two == some "crlf.txt" && !hasBuffer closed "crlf.txt" &&
+                  shownName closed == some "note.txt" &&
+                  !closed.stopped &&
+                  !closed.loop.state.quitting &&
+                  closed.loop.state.wellFormed },
+        { name :=
+            "the ex name q on the last file's buffer quits: with two files' buffers open, q closes the one and a second q stops the driver"
+          run :=
+            pure <|
+              match exTwoOpen with
+              | none => false
+              | some two =>
+                let (once, _) := fedTo two (exLine "q")
+                let (twice, _) := fedTo once (exLine "q")
+                !once.stopped && twice.stopped },
+        { name :=
+            "the ex name q in the scratch buffer while a file's buffer is open closes the scratch buffer, not the editor; and q in the file's buffer with the scratch buffer modified quits, the scratch buffer not counting"
+          run :=
+            pure <|
+              match exNoteOpen with
+              | none => false
+              | some opened =>
+                let (inScratch, _) := fedTo opened (exLine "b scratch")
+                let (closed, _) := fedTo inScratch (exLine "q")
+                let (typed, _) :=
+                  fedTo inScratch ([.commit "typed"] ++ exLine "b note.txt" ++ exLine "q")
+                shownName inScratch == some "scratch" && !hasBuffer closed "scratch" &&
+                  shownName closed == some "note.txt" &&
+                  !closed.stopped &&
+                  typed.stopped },
+        { name :=
+            "the ex name q on a modified buffer that is not the last is refused with the quit command's message and closes nothing: both buffers are open and the driver has not stopped"
+          run :=
+            pure <|
+              match exTwoOpen with
+              | none => false
+              | some two =>
+                let (refused, _) := fedTo two ([.commit "x"] ++ exLine "q")
+                promptEcho refused == Ex.notQuitting (.unsaved "crlf.txt") &&
+                  hasBuffer refused "crlf.txt" &&
+                  hasBuffer refused "note.txt" &&
+                  !refused.stopped &&
+                  !refused.loop.state.quitting },
+        { name :=
+            "the ex name w and then q on a buffer that is not the last, with the save not yet finished, is refused, the buffer being saved; once the save is finished q closes it"
+          run :=
+            pure <|
+              match exTwoOpen with
+              | none => false
+              | some two =>
+                let (refused, _) := fedTo two ([.commit "x"] ++ exLine "w" ++ exLine "q")
+                let (saved, _) := refused.finish 3
+                let (closed, _) := fedTo saved (exLine "q")
+                promptEcho refused == Ex.beingSaved "crlf.txt" && hasBuffer refused "crlf.txt" &&
+                  !refused.loop.state.quitting &&
+                  hasBuffer saved "crlf.txt" &&
+                  !hasBuffer closed "crlf.txt" &&
+                  !closed.stopped },
+        { name :=
+            "the ex name q! on a modified buffer that is not the last closes it, discarding: the buffer is gone, the file's bytes are as loaded, no save is pending and the driver has not stopped"
+          run :=
+            pure <|
+              match exTwoOpen with
+              | none => false
+              | some two =>
+                let (closed, _) := fedTo two ([.commit "x"] ++ exLine "q!")
+                !hasBuffer closed "crlf.txt" &&
+                  bytesOf closed (inFiles "crlf.txt") == some mostlyCrlf &&
+                  closed.pending.isEmpty &&
+                  !closed.stopped &&
+                  !closed.loop.state.quitting },
+        { name :=
+            "the ex name wq on a modified buffer that is not the last saves it and closes it once the save is finished: before, the buffer is open with a save in flight and no quit asked; after, the file holds its text, the buffer is gone and the driver has not stopped"
+          run :=
+            pure <|
+              match exTwoOpen with
+              | none => false
+              | some two =>
+                let path := inFiles "crlf.txt"
+                let (asked, _) := fedTo two ([.commit "x"] ++ exLine "wq")
+                let (saved, _) := asked.finish 3
+                let settled := hostedSettled saved
+                hasBuffer asked "crlf.txt" && (heldFile asked).bind (·.saving) != none &&
+                  !asked.loop.state.quitting &&
+                  asked.pending.size == 1 &&
+                  hasBuffer saved "crlf.txt" &&
+                  saved.pending.size == 1 &&
+                  (bytesOf settled path).map (·.size) == some (mostlyCrlf.size + 1) &&
+                  !hasBuffer settled "crlf.txt" &&
+                  shownName settled == some "note.txt" &&
+                  !settled.stopped &&
+                  !settled.loop.state.quitting },
+        { name :=
+            "the ex name wq and then an edit before the save is finished, on a buffer that is not the last: the file holds the text from before the edit, the close is refused with the quit command's message, and the buffer stays open and modified"
+          run :=
+            pure <|
+              match exTwoOpen with
+              | none => false
+              | some two =>
+                let path := inFiles "crlf.txt"
+                let (asked, _) := fedTo two ([.commit "x"] ++ exLine "wq" ++ [.commit "y"])
+                let settled := hostedSettled asked
+                (bytesOf settled path).map (·.size) == some (mostlyCrlf.size + 1) &&
+                  promptEcho settled == Ex.notQuitting (.unsaved "crlf.txt") &&
+                  shownName settled == some "crlf.txt" &&
+                  (showing settled).map (·.buffer.isModified) == some true &&
+                  !settled.stopped },
+        { name :=
+            "the ex name wq on a buffer that is not the last, which has become the last when the save is finished, quits: wq on crlf.txt, then b note.txt and q close note.txt while the save is in flight; once it is finished the file holds the buffer's text and the driver has stopped"
+          run :=
+            pure <|
+              match exTwoOpen with
+              | none => false
+              | some two =>
+                let path := inFiles "crlf.txt"
+                let (asked, _) := fedTo two ([.commit "x"] ++ exLine "wq")
+                let (alone, _) := fedTo asked (exLine "b note.txt" ++ exLine "q")
+                let settled := hostedSettled alone
+                asked.pending.size == 1 && !hasBuffer alone "note.txt" &&
+                  hasBuffer alone "crlf.txt" &&
+                  !alone.stopped &&
+                  !alone.loop.state.quitting &&
+                  (bytesOf settled path).map (·.size) == some (mostlyCrlf.size + 1) &&
+                  settled.stopped },
+        { name :=
+            "the ex name wq on a buffer that is not the last, which is gone when the save is finished, does nothing more: wq on crlf.txt, then q! closes it while the save is in flight and bd closes note.txt, leaving no file's buffer; once the save is finished the file holds the buffer's text and the driver has not stopped"
+          run :=
+            pure <|
+              match exTwoOpen with
+              | none => false
+              | some two =>
+                let path := inFiles "crlf.txt"
+                let (asked, _) := fedTo two ([.commit "x"] ++ exLine "wq")
+                let (discarded, _) := fedTo asked (exLine "q!")
+                let (emptied, _) := fedTo discarded (exLine "bd")
+                let settled := hostedSettled emptied
+                asked.pending.size == 1 && !hasBuffer discarded "crlf.txt" &&
+                  shownName discarded == some "note.txt" &&
+                  !discarded.stopped &&
+                  !hasBuffer emptied "note.txt" &&
+                  !emptied.stopped &&
+                  (bytesOf settled path).map (·.size) == some (mostlyCrlf.size + 1) &&
+                  !settled.stopped &&
+                  !settled.loop.state.quitting },
+        { name :=
+            "the ex name wq on a buffer that is not the last, with its file changed behind the editor: the save is refused, the echo area says so by the save command's message, and nothing closes"
+          run :=
+            pure <|
+              match exTwoOpen with
+              | none => false
+              | some two =>
+                let path := inFiles "crlf.txt"
+                let changed := rewritten two path JobContract.otherFile
+                let (asked, _) := fedTo changed ([.commit "x"] ++ exLine "wq")
+                let settled := hostedSettled asked
+                echoOf settled == some (Opener.notSaved path (.changed (stampOf changed path))) &&
+                  hasBuffer settled "crlf.txt" &&
+                  settled.pending.isEmpty &&
+                  bytesOf settled path == some JobContract.otherFile &&
+                  !settled.stopped },
+        { name :=
+            "the ex name q on a buffer that is not the last, with no buffers implementation, says so under quit-buffer's name and closes nothing"
+          run :=
+            pure <|
+              match exTwoOpen with
+              | none => false
+              | some two =>
+                let bare := { two with keys := withoutExtension BuffersApi.Buffers two.keys }
+                let (refused, _) := fedTo bare (exLine "q")
+                promptEcho refused == BuffersApi.noImplementation Ex.quitBufferName &&
+                  hasBuffer refused "crlf.txt" &&
+                  !refused.stopped },
         { name :=
             "the ex name reload asks for the config to be reloaded: the driver counts one reload, and two once the line is typed twice; with an argument it says it takes none and asks for none"
           run :=

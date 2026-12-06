@@ -13,7 +13,10 @@ sentences as they were:
 - `buffersApiChecks`: the interface library `buffers-api` (`BuffersApi.lean`):
   its names; its fake (`BuffersApiTest.fake`, a close over the core's API)
   keeps its contract; the contract fails a package lacking `close-buffer`
-  and one whose close runs no hook.
+  and one whose close runs no hook; and which buffers count as open
+  (`counts`, `isLast`): the scratch alone is the last, a file's buffer
+  beside it is and the scratch then is not, two files' buffers are neither,
+  and a buffer with no file and the minibuffer's do not count.
 -/
 
 /-- Every check of the test driver, in the order they run. -/

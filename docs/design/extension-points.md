@@ -300,7 +300,9 @@ extension points is:
   ([agent-hosting.md](agent-hosting.md), "Sessions and the conversation,
   as built"); its `queued` field lists a pending permission request as the
   queue of a project's requests shows it, and its `listed` field a session
-  of the agent table as a project's agents list shows it
+  of the agent table as a project's agents list shows it, as a row of
+  cells handed what to show as data (`ListedShown`), which the list
+  aligns and groups
   ([agent-hosting.md](agent-hosting.md), "The agent table and resume, as
   built"). `agents-api`'s
   `AgentsApi.PermissionPolicy` is a third (`PermissionPolicy.named`, which

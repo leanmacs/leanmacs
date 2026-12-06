@@ -11,6 +11,7 @@ import Acp.Conversation.State
 import Acp.Conversation.Store
 import Acp.Conversation.View
 import Acp.Generated
+import Acp.Launcher
 import Acp.Permissions
 import Acp.Repl
 import Acp.Table
@@ -53,7 +54,25 @@ its name, so this module imports nothing of the crate's binding
   typed or requested, so the words are one function's. A request that
   names an item (`AgentsApi.SessionItem`) has it kept in the session's
   record and its conversation, whose header shows its label; a typed
-  `agent-start` names none.
+  `agent-start` names none. A request may give no first prompt, which
+  sends none; may name the session, a name kept as its record's user's
+  name (`AgentRecord.userName`) and in its conversation, whose header
+  shows it and which the agents list shows as its name; and may ask that
+  the conversation not be shown (`visit` false), so its buffer is made
+  and the focused view and its cursor are left where they were. A typed
+  `agent-start` gives no prompt and no name, and is shown.
+- **`agent-new`** opens the launcher, the transient `agent-new`
+  (`Acp/Launcher.lean`, pure), defined with `TransientApi.define` and
+  drawn by the transient implementation, whose provider
+  (`launcherProvider`) reads the registered agents, the current buffer's
+  project's workspaces and its agent table (`launcherScene`). Its
+  suffixes **`agent-new-start`** (`RET`) and
+  **`agent-new-start-background`** (`s`) ask for the session the values
+  they are handed describe with `AgentsApi.start` (`launch`), never
+  through `agent-start` directly, so the launcher is a front end to the
+  start request: `RET` shows the conversation, its cursor at the start of
+  the input region, and `s` shows nothing. Neither sends a prompt, and
+  neither has an ex name.
 - **`agent-prompt [text]`**, in a conversation buffer: sends the text as a
   prompt, or asks `Prompt: ` for one. It refuses before the session is
   open, and while a prompt is on its way or a turn is in flight. The prompt
@@ -250,9 +269,9 @@ its cursor's row, clamped to the transcript (`Acp.Generated.keepingCursors`,
 its `trailer` the marker). A view that follows, on the last line or in the
 input area, also has its scroll placed so that the transcript's newest row
 is shown, and every other keeps its top row (agent-chat-interface phase 9,
-`Acp.Generated`'s "What a view shows"). `agent-start`, and a resume into a
-new buffer, put the cursor of the view that shows the buffer at the start
-of the input region (`displayInRegion`), so it follows from the session's
+`Acp.Generated`'s "What a view shows"). `agent-start` (unless a start request asks not to visit), and a resume
+into a new buffer, put the cursor of the view that shows the buffer at
+the start of the input region (`displayInRegion`), so it follows from the session's
 first output. Closing it cancels the session's job and drops
 its conversation and its record (`BuffersApi.Closing`); the region's
 unsent text goes with it.
@@ -277,9 +296,14 @@ session. A stall watchdog marks a working agent silent past
 - **`agent-list`** shows the agents list of the focused buffer's project,
   its sessions ordered by attention (`Acp/Table/List.lean`), in one buffer
   made if none is open, where the display rules say for the opener
-  `agent-list`; it refuses a buffer with no workspace.
+  `agent-list`; it refuses a buffer with no workspace. It sets the list to
+  hide archived sessions and keeps its narrowing.
+- **`agent-list-all`** shows the same list with its archived sessions,
+  under a trailing group `Archived`, the header ending ` · all`; it has no
+  key in the list, and refuses as `agent-list` does.
 - **`agent-visit [id]`** visits the agent the text names, or the one on
-  the cursor's row of an agents list (the list mode's localleader `o`):
+  the cursor's row of an agents list (the list mode's `activate` and
+  localleader `o`):
   it shows its conversation's buffer, or, when this process holds none, as
   after a restart, makes one and resumes the session with the protocol's
   session load from the agent's own store, its history replayed into the
@@ -287,6 +311,51 @@ session. A stall watchdog marks a working agent silent past
   visit marks the agent seen. A load is made once, on the first visit;
   one the agent refused is tried again by the next visit, in its buffer.
   Nothing loads a session at a restart or when the list is shown.
+
+The list's mode binds a key to each of the commands below, under its
+localleader, every one a named command with an ex name first, so config
+can rebind it (agent-launcher-and-list phase 4). Those that act on the
+session on the cursor's row (`o`, `RET`, `a`, `k`, `r`, `x`) read it as
+`agent-visit` does (`rowAgent`), and say `<name>: no agent on this line`
+on a header or group row or outside a list; those that act on the list
+(`n`, `p`, `/`, `g`) take any row of one, and say `<name>: not in an
+agents list` elsewhere.
+
+- **`agent-list-next`** and **`agent-list-previous`** (`n`, `p`) put the
+  cursor on the next or previous session row (`Acp.Table.nextSession`,
+  `previousSession`), past the header, the group rows and the rows of a
+  folded group (`BufferId.shownFolds`); at either end each says there is
+  no next or previous session and leaves the cursor. They are not the
+  `nextItem` and `previousItem` roles, so `j` and `k` still move by line.
+- **`agent-list-answer [option-id]`** (`a`) answers the first pending
+  permission of the row's live session, the one its row shows: with the
+  option given, or asking `Answer <ticket> (<ids>): ` as the queue does
+  (`askAnswer`, `answerTyped`, `answerTicket`); with none pending, or no
+  live session, it says `<name> has no pending permission` and sends
+  nothing.
+- **`agent-list-stop`** (`k`) stops the row's session as `agent-stop`
+  does (`stopConversation`), asking nothing; of a session not running it
+  says so.
+- **`agent-list-rename [name]`** (`r`) renames the row's session
+  (`Change.renamed`): with the name given, or asking `Rename <id>: `
+  prefilled with its display name, the answer coming back with the id. An
+  empty name clears the user's name, so the title's name shows again; the
+  prefilled name accepted as it is pins it.
+- **`agent-list-archive`** (`x`) archives the row's ended session
+  (`Change.archived`), whose row then leaves `agent-list`; it refuses a
+  running one (`… is running; stop it first (k)`) and, in
+  `agent-list-all`, one archived already. A session leaves the archive by
+  running again, as a visit resumes it.
+- **`agent-list-narrow [text]`** (`/`) narrows the list to the sessions
+  whose display name holds the text, ignoring case, or asks `Narrow to
+  names containing: ` prefilled with the current narrowing; an empty
+  answer clears it. The narrowing is the list's own filter
+  (`Acp.Table.setFilter`), kept until cleared or the list is closed.
+- **`agent-new`** (`N`) opens the launcher from the list, whose own
+  workspace it starts in.
+- **`agent-list-refresh`** (`g`, and the mode's `refresh`) writes every
+  list again and restarts the list's clock at once, so ages are read from
+  the job clock now.
 
 ## The queue, the policy and the audit log
 
@@ -386,6 +455,47 @@ def listName : String :=
 /-- The name of the command that visits an agent. -/
 def visitName : String :=
   "agent-visit"
+
+/-- The name of the command that shows a project's agents list with its
+archived sessions. -/
+def listAllName : String :=
+  "agent-list-all"
+
+/-- The name of the command that moves to the next session row of an
+agents list. -/
+def listNextName : String :=
+  "agent-list-next"
+
+/-- The name of the command that moves to the previous session row of an
+agents list. -/
+def listPreviousName : String :=
+  "agent-list-previous"
+
+/-- The name of the command that answers the first pending permission of
+the session on the list's row. -/
+def listAnswerName : String :=
+  "agent-list-answer"
+
+/-- The name of the command that stops the session on the list's row. -/
+def listStopName : String :=
+  "agent-list-stop"
+
+/-- The name of the command that renames the session on the list's row. -/
+def listRenameName : String :=
+  "agent-list-rename"
+
+/-- The name of the command that archives the session on the list's row. -/
+def listArchiveName : String :=
+  "agent-list-archive"
+
+/-- The name of the command that narrows an agents list by name. -/
+def listNarrowName : String :=
+  "agent-list-narrow"
+
+/-- The name of the command that writes the agents lists again and
+restarts their clock. -/
+def listRefreshName : String :=
+  "agent-list-refresh"
 
 /-- The name of the conversation buffer's major mode. -/
 def modeName : String :=
@@ -682,19 +792,20 @@ def eventsCommand (call : Call) : EditorM Unit := do
 
 /-! ## The user's commands -/
 
-/-- What `agent-start` was asked by `call`: a start request
-(`AgentsApi.Start`) gives its root, its agent, its first prompt and its
-item; typed, the root the text names, if any, the default agent, no prompt
-and no item. -/
-def startAsked (call : Call) : Option String × String × Option String × Option SessionItem :=
+/-- What `agent-start` was asked by `call`, as a start request
+(`AgentsApi.Start`) with its root optional: a request gives its own root,
+agent, first prompt, item, name and `visit`; typed, the root the text
+names, if any, the default agent, no prompt, no item, no name, and the
+conversation visited. -/
+def startAsked (call : Call) : Option String × Start :=
   match Start.ofArguments? call.arguments with
-  | some request => (some request.root, request.agent, some request.prompt, request.item)
+  | some request => (some request.root, request)
   | none =>
     let named :=
       match call.arguments with
       | .str text :: _ => if text.trimAscii.isEmpty then none else some text.trimAscii.toString
       | _ => none
-    (named, defaultAgent, none, none)
+    (named, { root := named.getD "" })
 
 /-- Displays the new conversation buffer `id` for the command `opener` acting
 on the view `asking` (`BufferId.display`), with the cursor of the view it is
@@ -708,7 +819,8 @@ def displayInRegion (id : BufferId) (asking : ViewId) (opener : String) : Editor
 
 /-- `agent-start` (the module docs). -/
 def startCommand (call : Call) : EditorM Unit := do
-  let (root?, name, firstPrompt?, item) := startAsked call
+  let (root?, request) := startAsked call
+  let item := request.item
   let workspace ←
     match ← AgentsApi.startingWorkspace call.target root? with
     | .ok workspace =>
@@ -716,16 +828,18 @@ def startCommand (call : Call) : EditorM Unit := do
     | .error refusal =>
       message refusal.describe
       return
-  let some agent ← Agent.named name | message (StartRefusal.noAgent name).describe
-  if firstPrompt?.any (·.trimAscii.isEmpty) then
+  let some agent ← Agent.named request.agent | message (StartRefusal.noAgent request.agent).describe
+  if request.prompt.any (·.trimAscii.isEmpty) then
     message StartRefusal.noPrompt.describe
     return
   let state ← editorState
   let number ← Acp.Table.mint
   let started : Conversation :=
-    { number, agent := agent.name, location := workspace.location, item }
+    { number, agent := agent.name, location := workspace.location, item, name := request.name }
   discard <|
-      Acp.Table.add { id := number, agent := agent.name, location := workspace.location, item }
+      Acp.Table.add
+        { id := number, agent := agent.name, location := workspace.location, item
+          userName := request.name }
   let started := started.noted s!"starting {agent.name} in {started.root}"
   let some id ←
     makeBuffer (state.freeName s!"*agent: {agent.name} {workspace.label}*")
@@ -736,13 +850,14 @@ def startCommand (call : Call) : EditorM Unit := do
   showSettings none started
   match
     ←
-      startJob sessionJob (sessionArguments number agent.name started.root none firstPrompt?)
+      startJob sessionJob (sessionArguments number agent.name started.root none request.prompt)
           (key := some (sessionKey number)) with
   | .error refusal =>
     update number (·.noted s!"{startName}: {refusal.describe}")
   | .ok () =>
     pure ()
-  displayInRegion id call.target.window.id startName
+  if request.visit then
+    displayInRegion id call.target.window.id startName
 
 /-- The conversation of `call`'s buffer, or what `name` says when it is
 none's. -/
@@ -902,13 +1017,38 @@ def queueCommand (call : Call) : EditorM Unit := do
     | message s!"{queueName}: {call.target.buffer.name} has no workspace"
   Permissions.showQueue call.target.window.id workspace.location project queueName
 
+/-- Answers, under `name`, the request `ticket` of the conversation
+`number` with `optionId`, the answer typed at `askAnswer`'s prompt or
+given to the command: refused as not pending when the conversation is
+gone, and as no option when the answer is empty; otherwise as
+`agent-answer` answers (`answerTicket`). -/
+def answerTyped (name : String) (number ticket : Nat) (optionId : String) : EditorM Unit := do
+  let some conversation ←
+    conversation? number | message s!"{name}: no permission request {ticket} is pending"
+  if optionId.isEmpty then
+    message s!"{name}: no option"
+  else
+    answerTicket name conversation ticket optionId
+
+/-- Asks `Answer <ticket> (<ids>): ` for the option, one of `options`, to
+answer the request `ticket` of the conversation `number` with, the answer
+going to the command `name` with the conversation and the ticket after it,
+so it answers the request it asked about whatever changed while the prompt
+was open. -/
+def askAnswer (name : String) (number ticket : Nat) (options : Array PermissionOption) :
+    EditorM Unit := do
+  let ids := ", ".intercalate (options.toList.map (·.id))
+  discard <|
+      prompt s!"Answer {ticket} ({ids}): "
+        { command := name, arguments := [.nat number, .nat ticket] }
+
 /-- `agent-queue-answer [option-id]` (the module docs): the option's id is
 its first argument; a prompt's answer comes back with the conversation and
 the ticket after it. -/
 def queueAnswerCommand (call : Call) : EditorM Unit := do
   match call.arguments with
   | .str text :: .nat number :: .nat ticket :: _ =>
-    answer number ticket text.trimAscii.toString
+    answerTyped queueAnswerName number ticket text.trimAscii.toString
   | arguments =>
     let text :=
       match arguments with
@@ -923,33 +1063,45 @@ def queueAnswerCommand (call : Call) : EditorM Unit := do
     let some (number, ticket) := ((Permissions.render (← chosenView) project found).2[row]?).join
       | message s!"{queueAnswerName}: no request on this line"
     if !text.isEmpty then
-      answer number ticket text
+      answerTyped queueAnswerName number ticket text
     else
-      let ids :=
+      let options :=
         ((found.find? fun entry =>
                   entry.conversation == number && entry.request.ticket == ticket).map
-              fun entry => ", ".intercalate (entry.request.options.toList.map (·.id))).getD
-          ""
-      discard <|
-          prompt s!"Answer {ticket} ({ids}): "
-            { command := queueAnswerName, arguments := [.nat number, .nat ticket] }
-where
-  /-- Answers the request `ticket` of the conversation `number` with
-  `optionId`. -/
-  answer (number ticket : Nat) (optionId : String) : EditorM Unit := do
-    let some conversation ←
-      conversation?
-          number | message s!"{queueAnswerName}: no permission request {ticket} is pending"
-    if optionId.isEmpty then
-      message s!"{queueAnswerName}: no option"
-    else
-      answerTicket queueAnswerName conversation ticket optionId
+              (·.request.options)).getD
+          #[]
+      askAnswer queueAnswerName number ticket options
+
+/-- Shows, under `name`, the agents list of the focused buffer's project,
+with its archived sessions when `all`: `agent-list` and `agent-list-all`
+(the module docs). -/
+def showListOf (name : String) (all : Bool) (call : Call) : EditorM Unit := do
+  let some (workspace, project) := (← editorState).workspaceOf? call.target.window.buffer
+    | message s!"{name}: {call.target.buffer.name} has no workspace"
+  Acp.Table.showList call.target.window.id workspace.location project name (all := all)
 
 /-- `agent-list` (the module docs). -/
-def listCommand (call : Call) : EditorM Unit := do
-  let some (workspace, project) := (← editorState).workspaceOf? call.target.window.buffer
-    | message s!"{listName}: {call.target.buffer.name} has no workspace"
-  Acp.Table.showList call.target.window.id workspace.location project listName
+def listCommand (call : Call) : EditorM Unit :=
+  showListOf listName false call
+
+/-- `agent-list-all` (the module docs). -/
+def listAllCommand (call : Call) : EditorM Unit :=
+  showListOf listAllName true call
+
+/-- The agent on the cursor's row of the agents list `call` is in, or what
+the command `name` says when there is none: on a header or group row, or
+in a buffer that is no agents list, there is no agent on the line. The
+row is read from the list's map of rows drawn with its own filter
+(`Acp.Table.listed?`), so it matches the text. -/
+def rowAgent (name : String) (call : Call) : EditorM (Except String AgentRecord) := do
+  let some (held, map) ←
+    Acp.Table.listed? call.target.window.buffer | return .error s!"{name}: no agent on this line"
+  let some row ←
+    Generated.cursorRow call.target.window.id
+        call.target.buffer.text | return .error s!"{name}: no agent on this line"
+  let some id := (map[row]?).join | return .error s!"{name}: no agent on this line"
+  let some record := held.find? (·.id == id) | return .error s!"{name}: no agent {id}"
+  return .ok record
 
 /-- The agent `agent-visit` asked from `call` visits: the id its text
 names, or the agent on the cursor's row of an agents list; or what it says
@@ -965,19 +1117,7 @@ def visitedAgent (call : Call) : EditorM (Except String AgentRecord) := do
     let some (_, record) ← Acp.Table.locate? id | return .error s!"{visitName}: no agent {id}"
     return .ok record
   | none =>
-    let some (project, held) ←
-      Acp.Table.listOf?
-          call.target.window.buffer | return .error s!"{visitName}: no agent on this line"
-    unless (← Acp.Table.listBuffers).contains call.target.window.buffer.index do
-      return .error s!"{visitName}: no agent on this line"
-    let some row ←
-      Generated.cursorRow call.target.window.id
-          call.target.buffer.text | return .error s!"{visitName}: no agent on this line"
-    let rendered :=
-      Acp.Table.render (← chosenView) project.name held (Acp.Table.running (← conversations))
-    let some id := (rendered.2[row]?).join | return .error s!"{visitName}: no agent on this line"
-    let some record := held.find? (·.id == id) | return .error s!"{visitName}: no agent {id}"
-    return .ok record
+    rowAgent visitName call
 
 /-- Resumes the session `sessionId` of `record` in a conversation of its id,
 in the buffer `buffer?` or a new one, shown for `call`: the session job
@@ -993,7 +1133,7 @@ def resume (call : Call) (record : AgentRecord) (sessionId : String) (buffer? : 
     return
   let resumed : Conversation :=
     { number := record.id, agent := record.agent, location := record.location
-      sessionId := some sessionId, item := record.item }
+      sessionId := some sessionId, item := record.item, name := record.userName }
   let resumed := resumed.noted s!"resuming {record.agent} session {sessionId} in {resumed.root}"
   let id ←
     match buffer? with
@@ -1134,6 +1274,46 @@ def settingsProvider : TransientApi.Provider :=
         saveOpening (SettingsMenu.opening conversation)
       return SettingsMenu.provided conversation? t }
 
+/-- What the launcher's provider reads of the editor from the origin of
+`call` (`Acp/Launcher.lean`): the registered agents' names, the root and
+label of each workspace a session of the origin buffer's project may start
+in (`AgentsApi.startableWorkspaces`, the rule `agent-start` accepts a root
+by), the origin's own root, and the project's agent table. With no
+workspace, the agents alone. -/
+def launcherScene (call : Call) : EditorM Launcher.Scene := do
+  let state ← editorState
+  let agents := (← Extension.values Agent).map (·.name)
+  let some (own, project) := state.workspaceOf? call.target.window.buffer | return { agents }
+  let places :=
+    (AgentsApi.startableWorkspaces project.identity
+          (state.workspaces.workspaces.map Prod.fst)).filterMap
+      fun (workspace : Workspace) =>
+      workspace.location.root?.map fun root => { root := root.toString, label := workspace.label }
+  return {
+      agents, places, own := own.location.root?.map (·.toString)
+      records := ← Acp.Table.records project.identity }
+
+/-- The provider of `agent-new` (`Acp/Launcher.lean`): its rows and the
+values they open on, of the editor as `launcherScene` reads it from the
+origin. It reads memory alone, so it has no refresh. -/
+def launcherProvider : TransientApi.Provider :=
+  { name := Launcher.name
+    compute := fun call t => do
+      return Launcher.provided (← launcherScene call) t }
+
+/-- `agent-new-start` (with `visit` true) and `agent-new-start-background`
+(false), the suffixes of `agent-new`: ask for the session the values they
+are handed describe (`Launcher.request`) with `AgentsApi.start`, as any
+package does, never through acp's `agent-start` directly, so the launcher
+is a front end to the start request. -/
+def launch (visit : Bool) (call : Call) : EditorM Unit := do
+  let own :=
+    ((← editorState).workspaceOf? call.target.window.buffer).bind fun (workspace, _) =>
+      workspace.location.root?.map (·.toString)
+  discard <|
+      AgentsApi.start call.target
+        (Launcher.request (TransientApi.Chosen.optionValue? call) own visit)
+
 /-- `agent-settings-apply`, the suffix of `agent-settings` (the module
 docs): sends one order a row whose value it is handed differs from the
 value it opened with, or says why it sends none. -/
@@ -1166,9 +1346,10 @@ def cancelCommand (call : Call) : EditorM Unit := do
   else
     message s!"{cancelName}: no turn in flight"
 
-/-- `agent-stop` (the module docs). -/
-def stopCommand (call : Call) : EditorM Unit := do
-  let some conversation ← ofCall? stopName call | return
+/-- Stops the session of `conversation`: cancels its job by its key, which
+ends its child, closes its pending tickets and notes `session stopped`. The
+one path of `agent-stop` and `agent-list-stop`. -/
+def stopConversation (conversation : Conversation) : EditorM Unit := do
   cancelJob (sessionKey conversation.number)
   closeTickets conversation Permissions.stoppedReason
   Acp.Table.change conversation.number #[.stopped "session stopped"]
@@ -1177,6 +1358,150 @@ def stopCommand (call : Call) : EditorM Unit := do
             ended := conversation.ended.orElse fun _ => some "stopped", turn := none
             awaiting := false }.noted
         "session stopped"
+
+/-- `agent-stop` (the module docs). -/
+def stopCommand (call : Call) : EditorM Unit := do
+  let some conversation ← ofCall? stopName call | return
+  stopConversation conversation
+
+/-- The agent on the cursor's row of the agents list of `call`
+(`rowAgent`), or none, what the command `name` says of it said in the echo
+area. -/
+def agentOnRow (name : String) (call : Call) : EditorM (Option AgentRecord) := do
+  match ← rowAgent name call with
+  | .ok record =>
+    return some record
+  | .error said =>
+    message said
+    return none
+
+/-- The records and the map of rows of the agents list `call` is in, or
+none, said under `name` in the echo area. -/
+def listCall? (name : String) (call : Call) :
+    EditorM (Option (Array AgentRecord × Array (Option Nat))) := do
+  let found ← Acp.Table.listed? call.target.window.buffer
+  if found.isNone then
+    message s!"{name}: not in an agents list"
+  return found
+
+/-- Moves the cursor, under `name`, to the session row `step` finds from its
+row in the agents list's map of rows, a row inside a folded group hidden;
+or says there is no `which` session and leaves it. -/
+def moveSession (name which : String) (step : Array (Option Nat) → (Nat → Bool) → Nat → Option Nat)
+    (call : Call) : EditorM Unit := do
+  let some (_, map) ← listCall? name call | return
+  let text := call.target.buffer.text
+  let row := (← Generated.cursorRow call.target.window.id text).getD 0
+  let shown ← call.target.window.buffer.shownFolds
+  match step map (fun row => (Fold.cover shown row).isSome) row with
+  | some target =>
+    Jumps.placeCursor call.target.window.id (← text.offsetOf ⟨target, 0⟩)
+  | none =>
+    message s!"{name}: no {which} session"
+
+/-- `agent-list-next` (the module docs). -/
+def listNextCommand (call : Call) : EditorM Unit :=
+  moveSession listNextName "next" Acp.Table.nextSession call
+
+/-- `agent-list-previous` (the module docs). -/
+def listPreviousCommand (call : Call) : EditorM Unit :=
+  moveSession listPreviousName "previous" Acp.Table.previousSession call
+
+/-- `agent-list-answer [option-id]` (the module docs): the option's id is
+its first argument; a prompt's answer comes back with the conversation and
+the ticket after it. -/
+def listAnswerCommand (call : Call) : EditorM Unit := do
+  match call.arguments with
+  | .str text :: .nat number :: .nat ticket :: _ =>
+    answerTyped listAnswerName number ticket text.trimAscii.toString
+  | arguments =>
+    let some record ← agentOnRow listAnswerName call | return
+    let none_ := s!"{listAnswerName}: {record.name} has no pending permission"
+    let some (conversation, request) :=
+      Acp.Table.rowRequest (← conversations) record.id | message none_
+    let text :=
+      match arguments with
+      | .str text :: _ => text.trimAscii.toString
+      | _ => ""
+    if text.isEmpty then
+      askAnswer listAnswerName conversation.number request.ticket request.options
+    else
+      answerTicket listAnswerName conversation request.ticket text
+
+/-- `agent-list-stop` (the module docs). -/
+def listStopCommand (call : Call) : EditorM Unit := do
+  let some record ← agentOnRow listStopName call | return
+  let some conversation := Acp.Table.liveOf (← conversations) record.id
+    | message s!"{listStopName}: {record.name} is not running"
+  stopConversation conversation
+
+/-- `agent-list-rename [name]` (the module docs): the name is its first
+argument; a prompt's answer comes back with the agent's id after it. -/
+def listRenameCommand (call : Call) : EditorM Unit := do
+  match call.arguments with
+  | .str text :: .nat id :: _ =>
+    Acp.Table.change id #[.renamed text]
+  | arguments =>
+    let some record ← agentOnRow listRenameName call | return
+    match arguments with
+    | .str text :: _ =>
+      if !text.trimAscii.isEmpty then
+        Acp.Table.change record.id #[.renamed text]
+        return
+    | _ =>
+      pure ()
+    discard <|
+        prompt s!"Rename {record.id}: " { command := listRenameName, arguments := [.nat record.id] }
+          (initial := record.name)
+
+/-- `agent-list-archive` (the module docs). -/
+def listArchiveCommand (call : Call) : EditorM Unit := do
+  let some record ← agentOnRow listArchiveName call | return
+  if record.archived then
+    message s!"{listArchiveName}: {record.name} is archived already"
+  else
+    if !record.archivable then
+      message s!"{listArchiveName}: {record.name} is running; stop it first (k)"
+    else
+      Acp.Table.change record.id #[.archived]
+
+/-- Narrows the agents list `buffer` to the names holding `text`, trimmed,
+or clears its narrowing when that is empty, and writes the lists again;
+nothing once the buffer is no agents list. -/
+def narrowList (buffer : BufferId) (text : String) : EditorM Unit := do
+  unless (← Acp.Table.listBuffers).contains buffer.index do
+    return
+  let trimmed := text.trimAscii.toString
+  Acp.Table.setFilter buffer
+      { ← Acp.Table.filterOf buffer with name := if trimmed.isEmpty then none else some trimmed }
+  Acp.Table.redrawLists
+
+/-- `agent-list-narrow [text]` (the module docs): the text is its first
+argument; a prompt's answer comes back with the list's buffer after it. -/
+def listNarrowCommand (call : Call) : EditorM Unit := do
+  match call.arguments with
+  | .str text :: .nat index :: _ =>
+    narrowList ⟨index⟩ text
+  | arguments =>
+    let some _ ← listCall? listNarrowName call | return
+    let buffer := call.target.window.buffer
+    match arguments with
+    | .str text :: _ =>
+      if !text.trimAscii.isEmpty then
+        narrowList buffer text
+        return
+    | _ =>
+      pure ()
+    let current := ((← Acp.Table.filterOf buffer).name).getD ""
+    discard <|
+        prompt "Narrow to names containing: "
+          { command := listNarrowName, arguments := [.nat buffer.index] } (initial := current)
+
+/-- `agent-list-refresh` (the module docs). -/
+def listRefreshCommand (call : Call) : EditorM Unit := do
+  let some _ ← listCall? listRefreshName call | return
+  Acp.Table.redrawLists
+  Acp.Table.startClock none
 
 /-- The tool call `id` of `conversation`, as it stands, if it has one. -/
 def callNamed? (conversation : Conversation) (id : String) : Option ToolCall :=
@@ -1407,11 +1732,27 @@ def conversationMode : Editor.Mode :=
         ("]", "next code block"), ("[", "previous code block"), ("y", "copy the code block"),
         ("o", "agent settings")] }
 
-/-- The agents list's major mode: the localleader's `o` visits the agent on
-the cursor's row. -/
+/-- The agents list's major mode: `activate` and the localleader's `o`
+visit the agent on the cursor's row, `refresh` and `g` write the lists
+again, `n` and `p` move to the next and previous session, `a` answers the
+row's first pending permission, `k` stops its session, `r` renames it, `x`
+archives it, `/` narrows the list by name and `N` opens `agent-new`. Its
+groups are folded and unfolded by the core's folds mode, whose `toggle`
+goes before this mode's keymaps. -/
 def listMode : Editor.Mode :=
-  { name := Acp.Table.modeName, locals := [("o", visitName)]
-    localDescs := [("o", "visit the agent on this line")] }
+  { name := Acp.Table.modeName
+    roles := [(Role.activate, visitName), (Role.refresh, listRefreshName)]
+    locals :=
+      [("o", visitName), ("n", listNextName), ("p", listPreviousName), ("a", listAnswerName),
+        ("k", listStopName), ("r", listRenameName), ("x", listArchiveName), ("/", listNarrowName),
+        ("N", Launcher.name), ("g", listRefreshName)]
+    roleDescs :=
+      [(Role.activate, "visit the agent on this line"), (Role.refresh, "refresh the list")]
+    localDescs :=
+      [("o", "visit the agent on this line"), ("n", "next session"), ("p", "previous session"),
+        ("a", "answer its permission"), ("k", "stop the session"), ("r", "rename the session"),
+        ("x", "archive the session"), ("/", "narrow by name"), ("N", "new agent"),
+        ("g", "refresh the list")] }
 
 /-- The queue buffer's major mode: the localleader's `a` answers the request
 on the cursor's row. -/
@@ -1430,8 +1771,9 @@ open Acp.Conversation
 at `AgentsApi.Agent`, the default view at `AgentsApi.ConversationView`, the
 default policy, which asks, at `AgentsApi.PermissionPolicy`, the commands,
 the jobs, the modes, the mode-line segment `agent-settings`, the transient
-`agent-settings` with its provider (`TransientApi.define`), the closing
-hook and the ex names; and acp's REPL backend (`Acp.Repl.register`). -/
+`agent-settings` with its provider (`TransientApi.define`), the launcher
+`agent-new` with its provider and its suffixes, the closing hook and the
+ex names; and acp's REPL backend (`Acp.Repl.register`). -/
 def setup : SetupM Unit := do
   Extension.add claudeCode
   Extension.add defaultView
@@ -1458,16 +1800,29 @@ def setup : SetupM Unit := do
   commandWith queueAnswerName queueAnswerCommand
   commandWith listName listCommand
   commandWith visitName visitCommand
+  commandWith listAllName listAllCommand
+  commandWith listNextName listNextCommand
+  commandWith listPreviousName listPreviousCommand
+  commandWith listAnswerName listAnswerCommand
+  commandWith listStopName listStopCommand
+  commandWith listRenameName listRenameCommand
+  commandWith listArchiveName listArchiveCommand
+  commandWith listNarrowName listNarrowCommand
+  commandWith listRefreshName listRefreshCommand
   commandWith References.openUrlName OpenUrl.openUrlCommand
   commandWith References.confirmUrlName OpenUrl.confirmUrlCommand
   commandWith setOptionName setOptionCommand
   commandWith setOptionValueName setOptionValueCommand
   TransientApi.define SettingsMenu.transient (provider := some settingsProvider)
   commandWith SettingsMenu.applyName settingsApplyCommand
+  TransientApi.define Launcher.transient (provider := some launcherProvider)
+  commandWith Launcher.startName (launch true)
+  commandWith Launcher.backgroundName (launch false)
   Extension.workJob AgentsApi.Agent sessionJob sessionWork
   workJob sendJob sendWork
   workJob Permissions.auditJob Permissions.auditWork
   workJob Acp.Table.stallJob Acp.Table.stallWork
+  workJob Acp.Table.clockJob Acp.Table.clockWork
   AgentsApi.Table.store.keptAcrossRestart (keep := AgentsApi.Table.keep)
   defineMode conversationMode
   defineMode permissionsMode
@@ -1486,7 +1841,17 @@ def setup : SetupM Unit := do
   exCommand queueAnswerName queueAnswerName (takes := .text)
   exCommand listName listName
   exCommand visitName visitName (takes := .text)
+  exCommand listAllName listAllName
+  exCommand listNextName listNextName
+  exCommand listPreviousName listPreviousName
+  exCommand listAnswerName listAnswerName (takes := .text)
+  exCommand listStopName listStopName
+  exCommand listRenameName listRenameName (takes := .text)
+  exCommand listArchiveName listArchiveName
+  exCommand listNarrowName listNarrowName (takes := .text)
+  exCommand listRefreshName listRefreshName
   exCommand setOptionName setOptionName (takes := .text)
+  exCommand Launcher.name Launcher.name
   Acp.Repl.register
 
 end Acp

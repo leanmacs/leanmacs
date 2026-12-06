@@ -1,6 +1,6 @@
 # The ex command line: the command `ex`, which asks for a line and runs it as
-# the command its name is bound to, `quit`, `save-and-quit` and
-# `reload-config`, the ex names that ship for the files, the buffers and its
+# the command its name is bound to, `quit`, `quit-buffer`, `save-and-quit`
+# and `reload-config`, the job `close-after-save`, the ex names that ship for the files, the buffers and its
 # own commands, and the ex line's two completion sources: a default package, a
 # Lake package outside the core that the default package set requires
 # (../lakefile.toml; docs/design/packages.md, "The package set and its
@@ -61,7 +61,8 @@ name = "ex-api"
 path = "../ex-api"
 
 # The interface package of the buffer commands: the names the ex names
-# `b`, `ls` and `bd` run.
+# `b`, `ls` and `bd` run, the close `q` and `wq` reach through it, and the
+# last-buffer rule (`BuffersApi.isLast`) they read.
 [[require]]
 name = "buffers-api"
 path = "../buffers-api"
