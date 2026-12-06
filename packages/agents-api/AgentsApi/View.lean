@@ -80,6 +80,18 @@ Besides the conversation's own items, it shows a permission request as the
 queue of a project's pending requests lists it (`queued`), and a session
 of the agent table as a project's agents list shows it (`listed`), so
 config restyles them as it restyles a conversation's item.
+
+**A listed session is one row of cells** (`ListedCell`): its text, and a
+face to draw it in when the cell names one. The reader owns everything
+around the rows: it groups them under their attention, writes the
+header, aligns the cells of every row in columns at align-to stops and
+makes each group a fold. A view gives only each session's cells, so config
+restyles a row by replacing `listed`, or by putting a face on a cell. A
+cell is one row: a line feed in its text reads as a space. The field is
+handed what to show as data (`ListedShown`), as a tool call's is: whether a
+session of its id runs, how long since it last did something, the branch
+of its workspace and the title of its first pending permission request. The
+next fact a row needs is a field of `ListedShown`, not another argument.
 -/
 
 namespace AgentsApi
@@ -144,6 +156,33 @@ structure ToolCallShown where
   root : Option System.FilePath := none
   deriving DecidableEq, Repr, Inhabited
 
+/-- A cell of a listed session's row (the module docs, "A listed session is
+one row of cells"): its text, one row, and the face it is drawn in when it
+names one. -/
+structure ListedCell where
+  /-- What it says. -/
+  text : String
+  /-- The face it is drawn in over the default face, if any. -/
+  face : Option Editor.FaceName := none
+  deriving DecidableEq, Repr, Inhabited
+
+/-- What the reader hands a listed session's field, as data, so a fact can
+be added without another argument (the module docs). -/
+structure ListedShown where
+  /-- Whether a session of its id runs in this process. -/
+  running : Bool
+  /-- How many milliseconds ago on the job clock it last did something
+  (`AgentRecord.lastActivity`); `none` when that, or the time, is not
+  known, as after a restart. -/
+  age : Option Nat := none
+  /-- What is checked out in its workspace, when the workspace is known
+  and is a repository. -/
+  branch : Option Editor.Workspace.Branch := none
+  /-- The title of its first pending permission request, when it has one
+  and its conversation is live. -/
+  permission : Option String := none
+  deriving DecidableEq, Repr, Inhabited
+
 /-- How each item of a conversation is shown: the extension point, a choice
 by `name`. Each field gives an item's description, at offsets of its own
 text (the module docs). -/
@@ -178,10 +217,10 @@ structure ConversationView where
   the queue of a project's pending requests lists it: the tool call's
   title, its input, its diff and its options. -/
   queued : (conversation : Nat) → (request : PermissionRequest) → Editor.RichText
-  /-- A session of the agent table, as a project's agents list shows it:
-  its record (`AgentsApi/Table.lean`) and whether a session of its id runs
-  in this process. -/
-  listed : (record : AgentRecord) → (running : Bool) → Editor.RichText
+  /-- A session of the agent table, as a project's agents list shows it: the
+  cells of its row (the module docs), from its record (`AgentsApi/Table.lean`)
+  and what to show of it (`ListedShown`). -/
+  listed : (record : AgentRecord) → (shown : ListedShown) → Array ListedCell
   deriving TypeName
 
 namespace ConversationView

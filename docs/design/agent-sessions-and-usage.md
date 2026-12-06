@@ -51,13 +51,16 @@ What the display can do about spacing today:
 agent (`Acp.defaultAgent`, `claude-code`) in the focused buffer's
 workspace, or a root the text names, with no first prompt, no choice of
 agent and no name. **The agents list** (`agent-list`,
-`Acp/Table/List.lean`) is one project's sessions, one row each from
-`ConversationView.listed`:
-`<id> <name>: <attention>, <activity> — <agent> in <root>`, ordered by
-attention then id, with one key, localleader `o`, to visit. Nothing in it
-is aligned, grouped, timed or filtered, and there is no way to reach a
-session of another project, rename one, stop one or put an old one away
-from the list.
+`Acp/Table/List.lean`) is one project's sessions not archived, under the
+header `agents · <project>` and its counts of waiting, working and idle
+sessions, grouped under `Waiting`, `Finished, unread`, `Working` and
+`Idle`, each group a fold. Each row is the cells of
+`ConversationView.listed` (id, name, agent, workspace, age and what it
+wants) aligned in columns at stops, ordered by id within its group, with
+one key, localleader `o`, to visit (agent-launcher-and-list phase 3).
+Nothing in it is filtered, and there is no key to reach a session of
+another project, rename one, stop one or put an old one away from the
+list.
 
 **Usage** reaches the editor only as ACP's `usage_update`
 (`AgentsApi.Usage`: tokens used of the context window, and a cost when the
@@ -243,11 +246,30 @@ Idle
   `lastLine` (the first line of the last message, cut at 80 characters).
   It still holds no transcript. Built in the record (agent-launcher-and-list
   phase 2; agent-hosting.md, "A session's record for the list, as
-  built"); the columns are not. The last activity is on the job clock, so
-  a restart clears it, and an age shown across a restart waits on a wall
-  clock reaching jobs (rdm:task/agent-activity-wall-clock).
+  built"). The last activity is on the job clock, so a restart clears it,
+  and an age shown across a restart waits on a wall clock reaching jobs
+  (rdm:task/agent-activity-wall-clock).
 - **Groups** come from the attention order the list already uses; a group
   header is a fold, so idle sessions can be folded away.
+- *As built* (agent-launcher-and-list phase 3): `listed` returns a row's
+  cells (`AgentsApi.ListedCell`, a text and an optional face) and is
+  handed what to show as data (`AgentsApi.ListedShown`: whether it runs,
+  its age, its workspace's branch and its first pending permission's
+  title), so the next fact a row needs is a field there. acp's default
+  (`Acp.Conversation.listedCells`) gives the columns above, with an
+  item's label after the name (` · <label>`); an age is `-` when unknown
+  (after a restart, or before the list's clock first ticks), `now` under
+  a minute, then `<m>m`, `<h>h` or `<d>d`; an idle session says nothing
+  while it runs, and `ended: <reason>` or `not running` when it does not.
+  The reader (`Acp/Table/List.lean`) owns the rest: archived sessions
+  hidden, rows indented under group rows, one set of column stops over
+  every row (`Editor.Columns`, cells measured in their faces, the gap 16
+  points or a space), each group a fold keyed `group <attention>` whose
+  placeholder is `<Group> (<k>)`, and the header's counts, which leave out
+  finished, unread sessions. Ages read the list's time, which a job,
+  `agent-list-clock`, sets each minute while a list is open (agent-hosting.md,
+  "The agents list"). The usage field of the mock-up is Part 3's and is
+  not built.
 - **Keys** (localleader in the list's mode): `o` or RET visit, `n`/`p`
   next and previous session, `a` answer the first pending permission of
   the session on the row, `k` stop it, `r` rename it, `x` archive it, `/`
@@ -259,8 +281,9 @@ Idle
 - **Archive** marks an ended session archived: hidden from the list unless
   `agent-list-all`, kept in the table so it can still be visited and
   resumed. Nothing is deleted. Built in the record (`Change.archived`,
-  taken only once the session ended, agent-launcher-and-list phase 2);
-  hiding archived rows and the key are not.
+  taken only once the session ended, agent-launcher-and-list phase 2),
+  and archived rows are hidden (phase 3); the key and `agent-list-all`
+  are not.
 - **Preview**, optional: with `agent-list-preview` on, moving the cursor
   shows the conversation of the row in the other window without marking
   it seen, as dired's and magit's previews do.

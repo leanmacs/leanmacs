@@ -1064,14 +1064,29 @@ The timeout is a constant: making it config's is later work.
 
 **The agents list**: `agent-list` shows the focused buffer's project's
 sessions in one read-only buffer, `*agents: <project>*`, in the mode
-`agent-list`, ordered by attention (waiting, finished and unread, working,
-idle), then id (`Acp/Table/List.lean`). Each row is the view's `listed`
-field (`ConversationView.listed`), by default
-`<id> <name>: <attention>, <activity> — <agent> in <root>`, then
-`, item <label>` when a package started the session on an item ("A
-package's item on a session, as built", below), `, session <id>`, and
-`, not running; ended: <reason>` when no session of its id runs. Its text is derived on every redraw: after each table change
-and each conversation update.
+`agent-list` (`Acp/Table/List.lean`, agent-launcher-and-list phase 3). Its
+header is `agents · <project>` and the counts `<w> waiting · <k> working ·
+<i> idle`, or `no sessions`. Archived sessions are not shown. The rest
+are grouped under `Waiting`, `Finished, unread`, `Working` and `Idle`, in
+that order, each group in id order, an empty group not shown, and each
+group a fold over its rows (keyed `group <attention>`, its placeholder
+`<Group> (<k>)`), so the core's `fold-toggle` folds it and a rewrite keeps
+it folded. Each row is the cells of the view's `listed` field
+(`ConversationView.listed`, handed `ListedShown`), aligned in columns at
+stops; by default its id, its name (with ` · <label>` when a package
+started it on an item, "A package's item on a session, as built",
+below), its agent, its workspace's branch or last path segment, its age
+and what it wants: `? <title>` of its first pending permission, its last
+line when finished, its work in flight when working, and, idle, `ended:
+<reason>` or `not running` when no session of its id runs. Its text is
+derived on every redraw: after each table change, each conversation
+update and each tick of the list's clock. The clock is a job,
+`agent-list-clock`, keyed by its name: showing a list starts it at once,
+each tick keeps the job clock's time in an unscoped store
+(`acp-agent-list-time`), writes every list again and starts it again a
+minute later while a list is open, and closing the last list cancels it.
+An age is that time less the record's last activity, `-` when either is
+unknown.
 
 **Resume: `session/load`, never `session/resume`.** The phase asks for the
 history to be shown; `session/resume` returns none, so showing history

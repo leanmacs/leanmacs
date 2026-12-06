@@ -326,14 +326,14 @@ def launcherChecks (context : HostContext) (packages : Array Package) : List Che
           let titled ← conversationLines session
           unless ← exStepped session Acp.Conversation.listName do
             return false
-          let rows ← bufferLines session "agents of "
+          let rows ← bufferLines session "agents · "
           saw
               (says starts "name Launcher check visit true" &&
                 header[1]? == some "title: (untitled)" &&
                 header[2]? == some "name: Launcher check" &&
                 titled[1]? == some "title: Example title" &&
                 titled[2]? == some "name: Launcher check" &&
-                rows.any (·.startsWith "1 Launcher check: "))
+                rows.any (·.startsWith "  1 Launcher check claude-code "))
               s!"starts {starts}; header {header}; titled {titled}; rows {rows}" }]
 
 end AcpTest.Linked

@@ -58,7 +58,8 @@ pump, one pump a process, which only the wired groups use, and runs:
   the same stepped host, two of them in turn across a restart over the
   journal's recording fake (`AcpTest.Linked.tableChecks`,
   `AcpTest/Linked/Acp/Table.lean`): AC2 to AC5 of the agent-table phase,
-  likewise handed `Acp.packages`;
+  and the list's groups as folds and its clock (agent-launcher-and-list
+  phase 3), likewise handed `Acp.packages`;
 - the launcher `agent-new` through the same stepped host over
   `transient-api`'s fake (`AcpTest.Linked.launcherChecks`,
   `AcpTest/Linked/Acp/Launcher.lean`): AC1 to AC4 of

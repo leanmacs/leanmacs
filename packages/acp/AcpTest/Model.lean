@@ -126,9 +126,10 @@ test modules and runs their checks:
   read back, in event order (`Acp/Permissions/Audit.lean`);
 - `outboxChecks`: the audit log's outbox, one write at a time, each
   dropping exactly the lines it held (`Acp/Permissions/Outbox.lean`);
-- `listChecks`: a project's agents list, its order by attention, each
-  row's words, its header and its map of rows (`Acp/Table/List.lean`,
-  the default view's `listed`);
+- `listChecks`: a project's agents list, the default view's cells of each
+  attention, its groups by attention, its header's counts, its archived
+  sessions hidden, its columns at stops, its groups' folds and its map of
+  rows (`Acp/Table/List.lean`, the default view's `listed`);
 - `visitChecks`: what a visit of an agent does (`Acp/Table/Visit.lean`).
 
 The service over the real crate, with `agents-api`'s contract, is the

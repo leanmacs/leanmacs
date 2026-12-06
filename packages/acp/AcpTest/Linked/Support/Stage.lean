@@ -816,9 +816,8 @@ def probePackage : Package :=
       commandWith cursorToAgent fun call => do
           let some [id] := (wordsOf call).mapM String.toNat? | return
           let some (project, held) ← Acp.Table.listOf? call.target.window.buffer | return
-          let view ← Acp.Conversation.chosenView
-          let running := Acp.Table.running (← Acp.Conversation.conversations)
-          let some row := Acp.Table.rowOf view project.name held running id | return
+          let (_, map) ← Acp.Table.drawn project held
+          let some row := Acp.Table.rowOf map id | return
           let offset ← call.target.buffer.text.offsetOf ⟨row, 0⟩
           Jumps.placeCursor call.target.window.id offset
       exCommand cursorToAgent cursorToAgent (takes := .text)

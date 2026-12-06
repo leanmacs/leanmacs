@@ -10,7 +10,9 @@ the latest of a name chosen, and none for a name nobody registered, read
 from what packages register (`Package.registered`); a view that names no
 line count shows ten lines of a tool call's output (`outputLines`,
 agent-chat-interface phase 3's **criterion 3**, the count named on the
-view), and one built with another keeps every other field; and the reader's row
+view), and one built with another keeps every other field; a view whose
+`listed` is replaced keeps every other field, is handed what to show as
+data (`ListedShown`) and gives a row's cells; and the reader's row
 rule: `lines` builds a plain description a line feed a line, `terminated`
 ends a text that does not end in a line feed with one, keeping every part,
 and `rowCount` counts a terminated text's rows; and the fold-key scope
@@ -32,7 +34,7 @@ def lineView (name line : String) : ConversationView :=
   { name, header := fun _ => shown, prompt := fun _ _ => shown, message := fun _ _ => shown
     toolCall := fun _ _ => shown, permission := fun _ _ _ _ => shown
     turnEnded := fun _ _ => shown, note := fun _ => shown, queued := fun _ _ => shown
-    listed := fun _ _ => shown }
+    listed := fun _ _ => #[{ text := line }] }
 
 /-- The views `packages` register, in registration order. -/
 def registeredViews (packages : Array Package) : Array ConversationView :=
@@ -71,6 +73,30 @@ def viewChecks : List Check :=
               (three.toolCall call { limit := none }).text == "x\n" &&
               (three.note "").text == "x\n")
             s!"{view.outputLines}, {three.outputLines}" },
+    { name :=
+        "a view built from another with listed replaced keeps every other field, and its listed is handed what to show as data and gives a row's cells"
+      run := do
+        let view := lineView "a" "x"
+        let record : AgentRecord := { id := 1, agent := "claude-code", location := .local "/w" }
+        let cells :=
+          { view with
+            listed := fun record shown =>
+              #[{ text := s!"{record.id}" },
+                { text := (shown.permission.getD "-"), face := some ⟨"face"⟩ },
+                { text := s!"{shown.running} {shown.age} {shown.branch.isSome}" }] }
+        let shown : ListedShown :=
+          { running := true, age := some 3, branch := some (.named "b")
+            permission := some "Edit" }
+        let listed := cells.listed record shown
+        let plain := cells.listed record { running := false }
+        saw
+            (listed.map (·.text) == #["1", "Edit", "true (some 3) true"] &&
+              listed.map (·.face) == #[none, some ⟨"face"⟩, none] &&
+              plain.map (·.text) == #["1", "-", "false none false"] &&
+              (view.listed record { running := true }).map (·.text) == #["x"] &&
+              cells.name == "a" &&
+              (cells.note "").text == "x\n")
+            s!"{listed.map (·.text)}; {plain.map (·.text)}" },
     { name := "lines builds a plain description: each line ended by a line feed, and no parts"
       run := do
         let built := ConversationView.lines #["a", "b"]

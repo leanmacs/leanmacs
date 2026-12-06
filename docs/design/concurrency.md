@@ -2745,6 +2745,18 @@ and on the stepped host by advancing the fake clock to one millisecond
 under each deadline and then to it (`AcpTest/Linked/Acp/Table.lean`,
 AC2).
 
+**The agents list's clock: one keyed job a minute while a list is open**
+(agent-launcher-and-list phase 3; `packages/acp/Acp/Table.lean`). A
+command has no clock, so the list's ages read a time a job read: one job,
+`agent-list-clock`, keyed by its name, waits on the job clock until its
+deadline (none: at once) and hands the loop a command with the time it
+read, which keeps it in an unscoped store, writes every list again and,
+while a list is open, starts the job again a minute later. Showing a list
+restarts it at once, closing the last list cancels it by its key, and a
+batch heard after the last tick reads as `now` (the age saturates at 0).
+Pinned on the stepped host by advancing the fake clock two ticks
+(`AcpTest/Linked/Acp/Table.lean`).
+
 **A load's history is queued before its open completes** (acp-agents phase
 7; `packages/acp/rust/src/session.rs`). The agent replays a loaded
 session's history as notifications before it answers `session/load`; the

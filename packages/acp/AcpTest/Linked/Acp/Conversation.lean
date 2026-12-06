@@ -2643,13 +2643,12 @@ def acpStartChecks (context : HostContext) (packages : Array Package) : List Che
             let lines ← conversationLines session
             unless ← exStepped session Acp.Conversation.listName do
               return false
-            let rows ← bufferLines session "agents of "
+            let rows ← bufferLines session "agents · "
             unless ← stopped session do
               return false
             saw
                 (lines[1]? == some "title: (untitled)" && lines[2]? == some "item: Example task" &&
-                  rows.any fun row =>
-                    says row "— claude-code in /work/example, item Example task, session sess-0001")
+                  rows.any fun row => says row " · Example task claude-code example ")
                 s!"lines {lines}; rows {rows}" }]
 
 /-- The reply the selection checks' first chunk sends: a fenced rust block

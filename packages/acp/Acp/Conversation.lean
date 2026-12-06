@@ -999,9 +999,8 @@ def visitedAgent (call : Call) : EditorM (Except String AgentRecord) := do
     let some row ←
       Generated.cursorRow call.target.window.id
           call.target.buffer.text | return .error s!"{visitName}: no agent on this line"
-    let rendered :=
-      Acp.Table.render (← chosenView) project.name held (Acp.Table.running (← conversations))
-    let some id := (rendered.2[row]?).join | return .error s!"{visitName}: no agent on this line"
+    let (_, map) ← Acp.Table.drawn project held
+    let some id := (map[row]?).join | return .error s!"{visitName}: no agent on this line"
     let some record := held.find? (·.id == id) | return .error s!"{visitName}: no agent {id}"
     return .ok record
 
@@ -1538,6 +1537,7 @@ def setup : SetupM Unit := do
   workJob sendJob sendWork
   workJob Permissions.auditJob Permissions.auditWork
   workJob Acp.Table.stallJob Acp.Table.stallWork
+  workJob Acp.Table.clockJob Acp.Table.clockWork
   AgentsApi.Table.store.keptAcrossRestart (keep := AgentsApi.Table.keep)
   defineMode conversationMode
   defineMode permissionsMode
