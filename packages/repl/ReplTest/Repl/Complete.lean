@@ -52,6 +52,12 @@ def completeChecks : List Check :=
                 { start := 6, stop := 9, text := "fool" }] }
         let rows := rowsOf (candidates "print(fo)" 8 (some mid))
         saw (rows == #[("print(foo", some "foo", none)]) (repr rows).pretty },
+    { name :=
+        "a candidate stopping before the cursor keeps the region's text between its stop and the cursor"
+      run := do
+        let answer : Completion := { candidates := #[{ start := 6, stop := 8, text := "foo" }] }
+        let rows := rowsOf (candidates "print(fo) x" 11 (some answer))
+        saw (rows == #[("print(foo) x", some "foo", none)]) (repr rows).pretty },
     { name := "offsets count characters, not bytes"
       run := do
         let answer : Completion := { candidates := #[{ start := 2, stop := 3, text := "xyz" }] }

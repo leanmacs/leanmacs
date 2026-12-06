@@ -449,8 +449,12 @@ session's backend as the completion query (`ReplApi.Query.complete`).
   is asked only by a key (an open question below).
 - **The mapping** (C3): a backend candidate, in characters of the region's
   text, is offered only when `start ≤ stop ≤` the cursor's offset, as the
-  region's first `start` characters and then its text, labelled its label
-  or else its text, with its annotation. One reaching past the cursor is
+  region's first `start` characters, then its text, then the region's
+  characters from `stop` to the cursor, labelled its label or else its
+  text, with its annotation. Accepting replaces the whole region before the
+  cursor, so the text between the candidate's `stop` and the cursor, which
+  the backend did not ask to replace, is kept (`print(fo) x` at 11 with
+  `{6, 8, "foo"}` becomes `print(foo) x`). One reaching past the cursor is
   dropped: accepting replaces the text before the cursor and keeps the
   rest.
 - **Asked once** (C4): the source answers later (`Source.answeringLater`,

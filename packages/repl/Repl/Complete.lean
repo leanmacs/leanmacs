@@ -38,9 +38,12 @@ trigger outside them is asked only by a key.
 
 A backend's candidate names a range of the region's text in characters.
 It is offered when `start ≤ stop ≤` the cursor's offset, as the region's
-first `start` characters followed by its text, labelled its label or else
-its text, with its annotation. A candidate reaching past the cursor is
-dropped: accepting replaces the text before the cursor only.
+first `start` characters, then its text, then the region's characters from
+`stop` to the cursor, labelled its label or else its text, with its
+annotation: accepting replaces the text before the cursor, so the text the
+candidate does not name, between its stop and the cursor, is kept. A
+candidate reaching past the cursor is dropped: accepting replaces the text
+before the cursor only.
 
 ## The ask (`Ask`)
 
@@ -124,8 +127,11 @@ def candidates (text : String) (offset : Nat) (reply : Option ReplApi.Completion
   | some answer =>
     answer.candidates.filterMap fun candidate =>
       if candidate.start ≤ candidate.stop && candidate.stop ≤ offset then
+        let chars := text.toList
         some
-          { text := String.ofList (text.toList.take candidate.start) ++ candidate.text
+          { text :=
+              String.ofList (chars.take candidate.start) ++ candidate.text ++
+                String.ofList ((chars.take offset).drop candidate.stop)
             label := some (candidate.label.getD candidate.text)
             annotation := candidate.annotation }
       else none
