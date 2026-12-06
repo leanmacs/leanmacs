@@ -1046,8 +1046,10 @@ lean-toolchain       generated when absent
   the base hold `Lean`, the editor accepts another file that uses `Lean`
   without importing it, and the server rejects that file. The reverse does
   not happen for config files: each sees only the config files it imports.
-- Scratch evaluation (a REPL) sits on top and is discarded by a reload. It
-  is not built: the prototype's was not carried into the executable.
+- Scratch evaluation (a REPL) sits on top and is discarded by a reload. Its
+  interface is the package `repl-api`, the backend port a REPL buffer and
+  each backend are written against ([repl.md](repl.md)); evaluation itself
+  is still not built: the prototype's was not carried into the executable.
 
 Config defines commands and a `setup` action that registers them: key
 bindings, subscriptions, options. The editor runs `setup` after a successful

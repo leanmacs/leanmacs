@@ -1,0 +1,105 @@
+import Editor.Extension
+import Editor.Package
+import Editor.Setup
+import Editor.Test.Hosted
+import ReplApi.Backend
+import ReplApiTest.Check
+import ReplApiTest.Fake.Service
+
+/-!
+# Model tests: `ReplApi/Backend.lean`
+
+`backendChecks`: the backend point, a choice by name, registered from a
+test package's `setup` as a host installs packages (`hostedRegistry`) and
+read as the loop runs a command (`hostedAsked`): the registry lists both
+of `twoBackends`' backends with their names, languages, contexts and
+minor modes, in order; `named` finds each by its name; config's backend of
+a package's name is listed once, in the package's place, with config's
+value; nothing is listed with no package; and the pure `list` and
+`choose` agree on arrays built by hand. The backends are the fake's
+(`Fake.backend`), as the REPL's own tests register them. The test driver's
+root, `ReplApiTest/Model.lean`, runs them.
+-/
+
+namespace ReplApiTest
+
+open Editor
+open Editor.Test
+open ReplApi
+
+/-- A fake backend of Lean, started in the editor, with no minor mode. -/
+def fakeLean : Registration :=
+  { name := "fake-lean", language := "lean", startsIn := .editor }
+
+/-- A fake backend of an agent, started in a workspace, whose buffers get the
+minor mode `fake-agent-keys`, completing after `/`. -/
+def fakeAgent : Registration :=
+  { name := "fake-agent", language := "markdown", startsIn := .workspace
+    minorMode := some "fake-agent-keys", completionTriggers := #['/'] }
+
+/-- A test package that registers the two fake backends from its `setup`, in
+that order. -/
+def twoBackends : Package :=
+  { name := "repl-fakes"
+    setup := do
+      Extension.add (Fake.backend fakeLean)
+      Extension.add (Fake.backend fakeAgent) }
+
+/-- Config's backend of the name `fake-lean`, of the language `lean4`. -/
+def configLean : Registration :=
+  { fakeLean with language := "lean4" }
+
+/-- The registrations a command reading the registered backends answers,
+over `registry`. -/
+def listedIn (registry : Config.Registry) : Option (Array Registration) :=
+  hostedAsked registry ((·.map (·.toRegistration)) <$> Backend.registered)
+
+/-- The registration of the backend a command choosing `name` answers, over
+`registry`. -/
+def chosenIn (registry : Config.Registry) (name : String) : Option (Option Registration) :=
+  hostedAsked registry ((·.map (·.toRegistration)) <$> Backend.named name)
+
+/-- The checks of the backend point. -/
+def backendChecks : List Check :=
+  [{  name :=
+        "a package that registers two backends from its setup has both listed, in order, with their names, languages, contexts and minor modes"
+      run := do
+        let listed := listedIn (hostedRegistry #[twoBackends])
+        saw (listed == some #[fakeLean, fakeAgent]) (repr listed).pretty },
+    { name := "a backend is chosen by its name, and a name nobody registered chooses none"
+      run := do
+        let registry := hostedRegistry #[twoBackends]
+        let agent := chosenIn registry "fake-agent"
+        let nobody := chosenIn registry "fake-python"
+        saw (agent == some (some fakeAgent) && nobody == some none)
+            s!"{(repr agent).pretty}, {(repr nobody).pretty}" },
+    { name :=
+        "config's backend of a package's name is listed once, in the package's place, with config's value, and is the one chosen by that name"
+      run := do
+        let registry := hostedRegistry #[twoBackends] (Extension.add (Fake.backend configLean))
+        let listed := listedIn registry
+        let chosen := chosenIn registry "fake-lean"
+        saw (listed == some #[configLean, fakeAgent] && chosen == some (some configLean))
+            s!"{(repr listed).pretty}, {(repr chosen).pretty}" },
+    { name := "with no package, no backend is listed"
+      run := do
+        let listed := listedIn (hostedRegistry #[])
+        saw (listed == some #[]) (repr listed).pretty },
+    { name :=
+        "the pure listing keeps each name once, at its first place, with its latest value, and the pure choice is the latest of a name"
+      run := do
+        let fakePython : Registration :=
+          { name := "fake-python", language := "python", startsIn := .directory }
+        let values :=
+          #[fakeLean, fakeAgent, configLean, fakePython, { fakeAgent with minorMode := none }].map
+            Fake.backend
+        let listed := (Backend.list values).map (·.toRegistration)
+        let chosen := (Backend.choose values "fake-agent").map (·.toRegistration)
+        let unknown := (Backend.choose values "fake-ruby").map (·.toRegistration)
+        saw
+            (listed == #[configLean, { fakeAgent with minorMode := none }, fakePython] &&
+              chosen == some { fakeAgent with minorMode := none } &&
+              unknown == none)
+            s!"{(repr listed).pretty}, {(repr chosen).pretty}" }]
+
+end ReplApiTest

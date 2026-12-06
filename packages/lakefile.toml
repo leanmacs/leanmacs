@@ -43,7 +43,9 @@
 # a child's directory environment source (mise/), then the login shell as
 # the base of a child's environment in the window mode (login-shell/). They
 # register in that order. Last come the kill commands (kill-ring/, with its
-# interface package kill-ring-api/, which it and evil/ require). The core's Lake package
+# interface package kill-ring-api/, which it and evil/ require), and after
+# them the REPL's interface package (repl-api/), which registers nothing.
+# The core's Lake package
 # registers no package and has no entry module, since the ex line, the
 # last feature it held, moved out (features-as-packages phase 8). This is
 # also the lakefile a user's
@@ -406,3 +408,14 @@ path = "lean-input"
 [[require]]
 name = "kill-ring"
 path = "kill-ring"
+
+# The REPL's interface package (repl-mode phase 1; docs/design/repl.md):
+# the backend point `ReplApi.Backend`, a choice by name, a session's
+# vocabulary of orders, a query and items keyed by id, and the fake backend
+# and contract it publishes. It registers nothing and has no entry module:
+# it is required so the set covers it before the REPL package `repl`
+# (phase 2) requires it. It comes last, so no earlier package's order
+# moves.
+[[require]]
+name = "repl-api"
+path = "repl-api"

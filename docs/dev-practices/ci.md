@@ -403,8 +403,8 @@ does not hold them, and may relink), and saves nothing. A change of `lean/lean-t
   not, so a bump checks the new revision out in place over the restored
   clone.
 - **Not the sets' or the packages' build output**: `packages/.lake`,
-  each `.lake` under `packages/` (the twenty-seven default packages' and the
-  eighteen interface packages'), `tests/packages/.lake`, each fixture package's `.lake` and
+  each `.lake` under `packages/` (the thirty-three default packages' and the
+  twenty-two interface packages'), `tests/packages/.lake`, each fixture package's `.lake` and
   `tests/empty-set/.lake` are in no cache. So every run writes and
   compiles the three generated roots, links the default set's editor, the
   fixture set's and the one built from the core alone, builds the default

@@ -1,0 +1,60 @@
+# The interface package of the REPL (docs/design/repl.md): the backend
+# point `ReplApi.Backend`, a choice by name, through which a backend is
+# registered and the REPL buffer starts, feeds, interrupts and stops its
+# sessions; the session's vocabulary, orders, the completion query and the
+# events a session sends back, items keyed by id whose content is plain
+# text, Markdown or the core's rich-text description. It registers no
+# behaviour: the package `repl` (the UI) reads the point, and each backend
+# package registers at it.
+# Its test library publishes the protocol's rules as a pure model
+# (`ReplApiTest/Protocol.lean`), a scripted fake backend, pure
+# (`ReplApiTest/Fake.lean`) and as a package service with its backend value
+# (`ReplApiTest/Fake/Service.lean`), and the contract every backend is held
+# to (`ReplApiTest/Contract.lean`), which a backend's linked test runs in a
+# job (`ReplApiTest/Linked/Contract.lean`).
+#
+# It is an interface package: it declares the keyword `editor-interface`
+# below, so another package may import its modules, and the three-layer
+# rule reads that keyword (.agents/rules/structure.md).
+#
+# - `ReplApi` is the package's library: `ReplApi.lean` and the modules
+#   under `ReplApi/`.
+# - `ReplApiTest` holds what it publishes for other packages' tests, as the
+#   owner of a port publishes its fake and its contract check (AGENTS.md,
+#   "Testing with hand-written mocks"), its own tests, and the root of its
+#   linked test (`ReplApiTest/Linked.lean`), which runs the contract in jobs
+#   over the fake's service.
+# - `repl-api-test` is its test driver (`lake test`), rooted at
+#   `ReplApiTest/Model.lean`. It is no default target, as the core's
+#   `model-test` is not: `mise run lean` links with the system compiler,
+#   which this executable has no flags for.
+#
+# Every Lean linter is on and a warning fails the build, as in the core,
+# and the build's own linters, the wait linters, are loaded as a Lean plugin
+# as the core's libraries load them (`plugins`; lean/Lint/Wait.lean).
+#
+# After changing a `require`, run in lean/:
+#   lake -d ../packages/repl-api update --keep-toolchain
+# then the same for every package and set that reaches this package
+# (packages/, tests/packages), and commit each lake-manifest.json.
+name = "repl-api"
+keywords = ["editor-interface"]
+testDriver = "«repl-api-test»"
+defaultTargets = ["ReplApi", "ReplApiTest"]
+leanOptions = { linter.all = true, warningAsError = true }
+plugins = ["@editor-core/lintShared"]
+
+[[require]]
+name = "editor-core"
+path = "../../lean"
+
+[[lean_lib]]
+name = "ReplApi"
+
+[[lean_lib]]
+name = "ReplApiTest"
+globs = ["ReplApiTest.+"]
+
+[[lean_exe]]
+name = "repl-api-test"
+root = "ReplApiTest.Model"

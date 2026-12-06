@@ -333,7 +333,13 @@ extension points is:
   (`Transient.provider`) rather than found by the transient's name, so
   config's transient, which names none, replaces the package's provider
   with it ([keymaps-and-modes.md](keymaps-and-modes.md), "Transients
-  (built)", "Computed when it opens").
+  (built)", "Computed when it opens"). `repl-api`'s `ReplApi.Backend` is a
+  choice by name (`ReplApi.Backend.named`, the pure choice
+  `ReplApi.Backend.choose`) whose listing reader, `Backend.registered`,
+  keeps each name once, at the place of its first registration, with the
+  latest value of that name, as `DirectorySource.ordered` does, so the
+  REPL's prompt lists config's backend of a package's name in the
+  package's place ([repl.md](repl.md), "The backend point").
 
 The core's interface library `environment-api` (`lean/EnvironmentApi.lean`;
 [packages.md](packages.md), "The core interface library `environment-api`")

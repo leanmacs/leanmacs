@@ -1,0 +1,92 @@
+import Editor.Extension
+import Editor.Job
+import ReplApi.Session
+
+/-!
+# The backend point
+
+A backend the REPL can start sessions of, registered at the extension
+point `ReplApi.Backend` (`Extension.add`) from a package's `setup` or
+config's, and chosen by its name (`Backend.named`): the latest registered
+under that name, so config's backend of a package's name replaces the
+package's (`docs/design/extension-points.md`, "A hook, or a choice").
+
+- **The registration** (`Registration`, plain data): the backend's name,
+  the language its input is written in, what its sessions are started in,
+  the minor mode its buffers get, if any, and the characters after which
+  the REPL asks it for completions.
+- **The operations**, each a `JobM` request keyed by the backend's number
+  for the session, as a session of `agents-api` is: `start`, `next`, the
+  long poll of the session's events, `order`, and `ask`, the query. The
+  REPL runs a session as one long-lived job registered over the point
+  (`Extension.workJob ReplApi.Backend …`): it starts the session and loops
+  on `next`, and other jobs send it orders.
+- **The listing** (`Backend.registered`, pure `Backend.list`): each name
+  once, at the place of its first registration, with the latest value of
+  that name, as `EnvironmentApi.DirectorySource.ordered` keeps a name, so
+  config's replacement keeps the package's place in the REPL's prompt.
+-/
+
+namespace ReplApi
+
+/-- What a backend says of itself: plain data, which the REPL lists. -/
+structure Registration where
+  /-- Its name, which a choice finds it by. -/
+  name : String
+  /-- The language its input is written in, which the REPL's input region
+  takes its mode from. -/
+  language : String
+  /-- What its sessions are started in. -/
+  startsIn : StartsIn
+  /-- The minor mode its buffers get, for keys of its own; none for none. -/
+  minorMode : Option String := none
+  /-- The characters after which the REPL asks it for completions. -/
+  completionTriggers : Array Char := #[]
+  deriving DecidableEq, Repr, Inhabited
+
+/-- A backend: its registration and its operations. The extension point, a
+choice by name. -/
+structure Backend extends Registration where
+  /-- Starts a session: the session, or why there is none, a resume of an
+  id it does not hold among the reasons (`Refusal.cannotResume`). -/
+  start : Start → Editor.JobM (Except Refusal Started)
+  /-- Waits for the session's next events: a batch of at least one, or why
+  there is none, the session having ended among the reasons. A long poll. -/
+  next : Nat → Editor.JobM (Except Refusal Batch)
+  /-- Hands the session an order, from any job, and waits until it is
+  taken. -/
+  order : Nat → Order → Editor.JobM (Except Refusal Unit)
+  /-- Answers a query about the session, sending no event and changing
+  nothing of it. -/
+  ask : Nat → (query : Query) → Editor.JobM (Except Refusal query.Reply)
+  deriving TypeName
+
+namespace Backend
+
+/-- The latest of `backends` named `name`, as a choice reads the point: so
+config's, registered after a package's, replaces it. -/
+def choose (backends : Array Backend) (name : String) : Option Backend :=
+  backends.findRev? (·.name == name)
+
+/-- `backends` in registration order, each name once, at the place of its
+first registration, with the latest value of that name: the listing's
+rule. -/
+def list (backends : Array Backend) : Array Backend :=
+  backends.foldl
+    (fun kept backend =>
+      match kept.findIdx? (·.name == backend.name) with
+      | some index => kept.set! index backend
+      | none => kept.push backend)
+    #[]
+
+/-- The backend registered under `name`, the latest of that name. -/
+def named (name : String) : Editor.EditorM (Option Backend) :=
+  Editor.Extension.named Backend (·.name) name
+
+/-- Every backend registered, as the listing's rule keeps them (`list`). -/
+def registered : Editor.EditorM (Array Backend) := do
+  return list (← Editor.Extension.values Backend)
+
+end Backend
+
+end ReplApi

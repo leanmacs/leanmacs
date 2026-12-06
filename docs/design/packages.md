@@ -1088,8 +1088,8 @@ by the same gate tasks as the core, through `tools/package-set.sh <step>
   package's commands, stops at the first that fails and passes its exit
   status through, and decides nothing of its own.
 - **The gate gives the steps the fixture set**, which requires the default
-  set. So the default packages, the twenty-seven default packages and the
-  eighteen interface packages, are tested, built, formatted and run
+  set. So the default packages, the thirty-three default packages and the
+  twenty-two interface packages, are tested, built, formatted and run
   through it. The default set's own
   `editor` and `fixture-test` are built beside it, for the standing
   fixtures under `tests/headless/`, and **`run` is also given the default
@@ -2379,7 +2379,7 @@ guide quotes.
 
 | Path | What |
 |---|---|
-| `tests/packages/lakefile.toml` | The fixture set, `fixture-set`: it requires `greeting-loud`, then `greeting-api`, then `echo`, then the default set, and through it the twenty-seven default packages and the eleven interface packages, then the opt-in packages `agents-api` and `acp` (below), after the default set so that `acp`'s ex names register after the default packages', as the default packages' fixtures, which this set's harness runs too, list them, then the opt-in interface package `lsp-api` (below), which registers nothing, then its implementation `lsp` (below), which brings its service and runs the language sessions, then `word-count` |
+| `tests/packages/lakefile.toml` | The fixture set, `fixture-set`: it requires `greeting-loud`, then `greeting-api`, then `echo`, then the default set, and through it the thirty-three default packages and the twenty-two interface packages, then the opt-in packages `agents-api` and `acp` (below), after the default set so that `acp`'s ex names register after the default packages', as the default packages' fixtures, which this set's harness runs too, list them, then the opt-in interface package `lsp-api` (below), which registers nothing, then its implementation `lsp` (below), which brings its service and runs the language sessions, then `word-count` |
 | `tests/packages/greeting-api/` | The interface package `greeting-api` (`keywords = ["editor-interface"]`): the name `greeting-reply` (`GreetingApi.replyName`) and every name it declares (`GreetingApi.names`); in its test library, the fake `GreetingApiTest.fake` and the contract check `GreetingApiTest.contractChecks`, and its test driver, which holds the fake to the contract and shows the contract refuse a package that lacks or misspells the name. It has no entry module and registers nothing |
 | `tests/packages/greeting/` | The Lake package `greeting`, an implementation of `greeting-api`: the commands `greeting-hello` and `greeting-reply` (`Greeting.lean`), the second under `GreetingApi.replyName`, its entry module, its test driver (`GreetingTest/Model.lean`, which runs `GreetingTest/Greeting.lean` and greeting-api's contract check), its linked test (`GreetingTest/Linked.lean`, with the config it loads in `tests/linked/config`) and the fixture `tests/headless/hello` |
 | `tests/packages/greeting-loud/` | The Lake package `greeting-loud`, which requires `greeting`, to register after it, and `greeting-api`, and registers `greeting-reply` again with another text, by the name `greeting-api` declares. It imports nothing of `greeting`; its tests use greeting-api's fake. Its test driver and the fixture `tests/headless/reply` |
@@ -2473,8 +2473,8 @@ formatter's host and lean-deny's host.
 `lean/lean-toolchain` is the one pin every task reads: every Lake command
 runs in `lean/`, naming another root with `--dir`. **Each Lake root outside
 `lean/` links its `lean-toolchain` to it**, a relative symbolic link (the
-default set and its forty-five packages, the twenty-seven default
-packages and the eighteen interface packages, the fixture set and its
+default set and its fifty-five packages, the thirty-three default
+packages and the twenty-two interface packages, the fixture set and its
 four packages, the writing guide's example package `word-count`, the
 empty set, the user-set fixture `tests/user-sets/hello-init`, the
 formatter's host and lean-deny's host): `lean-fmt` refuses a root with no
@@ -2946,7 +2946,7 @@ each imports the core and, but for `mode-line`, `shipped-themes`,
 two import the core's interface library `EnvironmentApi`), one or more
 interface packages,
 its own or another's ("The module map", below, lists each one's
-`require`s). The nineteen interface packages import the core alone, but
+`require`s). The twenty-two interface packages import the core alone, but
 for `ex-api`, whose contract names `shell-api`'s `shell-command`, and
 `project-api`, which names `compile-api`'s listing job.
 
@@ -5048,8 +5048,9 @@ points it registers at and reads, and the names it declares or reaches.
   `ProjectApi.Workspaces`, `VcApi.Backend`, `Compile.Contribution`
   and `Compile.ProjectCommands` (`compile-api`'s), `InputMethodsApi.Method`
   (`input-methods-api`'s, a hook merged by name), `TransientApi.Transient`
-  (`transient-api`'s), and `Editor.Links.Resolver` (the core's, a choice by
-  scheme, `lean/Editor/Links.lean`).
+  (`transient-api`'s), `ReplApi.Backend` (`repl-api`'s, a choice by name),
+  and `Editor.Links.Resolver` (the core's, a choice by scheme,
+  `lean/Editor/Links.lean`).
 - **A registration** is an `Extension.add` of a value of the point's type,
   or a call of a setup operation that is one: `compileContribution`
   (`Compile.Contribution`) and `projectCommands` (`Compile.ProjectCommands`),
@@ -5074,6 +5075,7 @@ points it registers at and reads, and the names it declares or reaches.
   | `Compile.hook` | `Compile.Contribution`, `Compile.ProjectCommands` | `packages/compile-api/CompileApi.lean` |
   | `Workspace.markerSettings`, `Compile.refreshListings`, `Compile.listWork`, each through `Compile.hook` | `Compile.Contribution`, `Compile.ProjectCommands` | `packages/compile-api/CompileApi/Listing.lean` |
   | `Extension.named TransientApi.Transient (·.name)`, called by the implementation's `transient-open` itself (`TransientMenu.openCommand`), the choice whose pure form is `TransientApi.Transient.choose` | `TransientApi.Transient` | `packages/transient-api/TransientApi.lean` |
+  | `ReplApi.Backend.named`, the choice whose pure form is `ReplApi.Backend.choose`, and `ReplApi.Backend.registered`, the listing whose pure form is `ReplApi.Backend.list` | `ReplApi.Backend` | `packages/repl-api/ReplApi/Backend.lean` |
 - **An interface package declares its points and registers at and reads
   none**: what uses a point in the package that declares it is the body of
   one of the functions above, and the package that calls the function is
@@ -5146,6 +5148,7 @@ points it registers at and reads, and the names it declares or reaches.
 | `lean-input` | implementation | `input-methods-api` | `InputMethodsApi.Method` (the method `lean`), `InputMethodsApi.Activation` (the language `lean` to `lean`) | none | declares no name; registers Lean's vendored abbreviation table as the method `lean`, with the leader `\`, and the table's entry that turns it on in Lean buffers |
 | `kill-ring-api` | interface | none | none | none | declares five names, `kill-line`, `kill-region`, `kill-ring-save`, `yank` and `yank-pop`, and which of them count as a kill for appending (`KillRingApi.kills`, the first three) |
 | `kill-ring` | implementation | `kill-ring-api` | none | none | registers `kill-ring-api`'s names; its kills push entries labelled `kill-ring.kill` on the core's kill ring, or append after a kill; `yank` and `yank-pop` read the ring back, keeping where the yanked text is as the buffer value `kill-ring-yanked`; a kill writes the newest entry to the clipboard and `yank` takes in a foreign clipboard text, keeping the core's clipboard note in step with the clipboard |
+| `repl-api` | interface | none | none | none | declares the point `ReplApi.Backend`, a choice by name (`ReplApi.Backend.named`, an `Extension.named`, and `ReplApi.Backend.registered`, which lists each name once, at its first place, with its latest value), a session's vocabulary (its start and resume, the orders `input`, `interrupt` and `stop`, the completion query, and items keyed by id of plain text, Markdown or rich text, added, appended to or replaced, in turns, with a status and an end), the protocol's model, the fake backend with its package service `repl-fake` and its backend value, and the contract every backend runs, on the fake's pure model and in jobs |
 
 Four first-party packages live under `packages/` and have no row, as they
 are not of the default set: the agents packages, opt-in (owner decision,

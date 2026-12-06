@@ -1,0 +1,100 @@
+import ReplApi.Backend
+
+/-!
+# repl-api: the REPL's backend port
+
+The interface package between the REPL buffer and the backends that
+evaluate its input (docs/design/repl.md). It registers no behaviour. The
+root imports `ReplApi.Backend`, which brings the session's vocabulary
+(`ReplApi/Session.lean`), its events (`ReplApi/Event.lean`) and its items
+(`ReplApi/Item.lean`).
+
+## The split
+
+The REPL looks and behaves the same for every backend, and each backend is
+connected by a package of its own: the package `repl` is the UI (the
+buffer, its keys, its history, the send queue and the rendering), this
+package is the port it is written against, and each backend package (the
+agent chat's `acp`, the editor's own Lean environment, a project's Lean
+environment) registers at its point. Neither side imports the other, as
+`shell-api` and `agents-api` sit between their UIs and their
+implementations (docs/design/extension-points.md, "Three layers").
+
+## The port
+
+A backend is a record of `JobM` operations at the extension point
+`ReplApi.Backend` (`ReplApi/Backend.lean`), keyed by the backend's number
+for each session, as an `agents-api` session is:
+
+- `start` starts a session in a context (the editor, a directory or a
+  workspace), fresh or resuming an earlier one by an opaque id the backend
+  gave it;
+- `next` is the long poll of the session's events, a batch of at least
+  one;
+- `order` hands the session an input, an interrupt of the turn in flight,
+  or a stop, from any job;
+- `ask` answers a query, sending no event and changing nothing of the
+  session.
+
+It is `JobM` because a session is a long-lived job: the REPL runs one job
+per session registered over the point (`Extension.workJob ReplApi.Backend
+…`), which starts it and loops on `next`, and other jobs send it orders.
+The port grows with data, never a method per question: a new action is an
+`Order` variant, a new question a `Query` variant, a new output an `Event`
+variant.
+
+## The item vocabulary
+
+A session's output is a sequence of items (`ReplApi/Item.lean`), each with
+an id its backend chooses, a kind (input, output, error, result, diagnostic
+at a line and column of the input, note) and content: plain text, Markdown
+source, or the core's rich-text description (`Editor.RichText`) with its
+face spans, folds with a placeholder and span targets, one that runs a
+named command with arguments among them. An event (`ReplApi/Event.lean`)
+adds an item, appends to one as a stream, or replaces one whole by its id.
+The items keep these rules, the protocol's (`ReplApiTest/Protocol.lean`):
+
+- an id is unique in its session;
+- an append or a replace is only to an added item, and an append only to
+  plain text or Markdown;
+- an item is outside a turn only before the first turn: a resumed session
+  replays its history that way;
+- the session's end is its last event.
+
+## Turns, status and end
+
+Each input is evaluated in a turn, between `turnStarted` and `turnEnded`
+(completed, interrupted, or failed), and the client sends one input a
+turn. A status (`Event.status`) is named fields for the buffer's header and
+mode line, each replacing the earlier field of its name. `ended` is the
+session's last event.
+
+## Resume, and the completion query
+
+A start may name an earlier session of the same backend to resume
+(`Start.resume`), by the id its start answered (`Started.resumeId`); a
+backend that cannot resume it refuses it (`Refusal.cannotResume`), and a
+resumed session replays its history as items before its first input. The
+one query now is the completion of the input region's text at a cursor
+offset (`Query.complete`): candidates with their ranges, labels and
+annotations, or none from a backend that does not complete.
+
+## The point
+
+`ReplApi.Backend` is a choice by name: `Backend.named` is the latest
+registered under a name, so config's backend of a package's name replaces
+the package's. `Backend.registered` lists the backends, each name once, at
+the place of its first registration, with the latest value of that name.
+
+## Where an addition goes
+
+| Addition | Where |
+|---|---|
+| A new kind of output | An `Event` variant (`ReplApi/Event.lean`), its rule in `Protocol.State.step`, and a check in `protocolChecks` |
+| A new item kind | A `Kind` variant (`ReplApi/Item.lean`) |
+| A new content form | A `Content` variant, with its arm of `appendable` and `append`, and a check in `itemChecks` |
+| A new action | An `Order` variant (`ReplApi/Session.lean`), its arm in the fake (`Fake.State.order`) and its request codec, and its action in the protocol |
+| A new question | A `Query` variant, its `Query.Reply`, its arm in the fake and its codec, and a property of the contract |
+| A new registration field | A field of `Registration` (`ReplApi/Backend.lean`), with a default, and a check in `backendChecks` |
+| A new rule of the protocol | `Protocol.State.step` and a `Protocol.Rule`, a refused trace in `protocolChecks`, and, where a property must see it, a flawed script the contract fails in `contractChecks` |
+-/
