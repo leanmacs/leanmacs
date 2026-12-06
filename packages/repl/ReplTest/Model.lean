@@ -8,6 +8,7 @@ import ReplTest.Repl.Input
 import ReplTest.Repl.Landing
 import ReplTest.Repl.Navigate
 import ReplTest.Repl.Record
+import ReplTest.Repl.Redraw
 import ReplTest.Repl.Render
 import ReplTest.Repl.Transcript
 
@@ -24,6 +25,8 @@ imports the test modules and runs their checks:
 - `transcriptChecks`: the transcript through the beats of repl-api's fake
   scripts (`Repl/Transcript.lean`);
 - `renderChecks`: how a transcript is drawn (`Repl/Render.lean`);
+- `redrawChecks`: a REPL buffer redrawn item by item, its writes, its
+  record of extents and its store's codec (`Repl/Redraw.lean`);
 - `navigateChecks`: moving between turns (`Repl/Navigate.lean`);
 - `followChecks`: where a REPL buffer's views go around a write
   (`Repl/Generated/Follow.lean`);
@@ -48,6 +51,7 @@ package's linked test (`ReplTest/Linked.lean`).
 def ReplTest.checks : List ReplTest.Check :=
   ReplTest.inputChecks ++ ReplTest.historyChecks ++ ReplTest.transcriptChecks ++
     ReplTest.renderChecks ++
+    ReplTest.redrawChecks ++
     ReplTest.navigateChecks ++
     ReplTest.followChecks ++
     ReplTest.landingChecks ++
