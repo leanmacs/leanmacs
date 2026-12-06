@@ -183,7 +183,9 @@ concurrency in tests"). It plays scripts verbatim and validates nothing:
 a flawed backend for the contract's own tests is just a flawed script.
 Its scripts echo, fail with a diagnostic, stream plain text and Markdown,
 replace an item by id, send a rich item with a fold and a command span,
-resume a session, and complete; three flawed ones break one rule each.
+resume a session, and complete; three flawed ones break one rule of the
+protocol each, and two break a property of the contract: an interrupt that
+ends its turn `completed`, and a resume of an id never given.
 `ReplApiTest.fakeChecks` pins it.
 
 `ReplApiTest/Fake/Service.lean` holds that model behind a reference as a
@@ -212,10 +214,19 @@ they observe and require `Protocol.replay` to pass on it:
    only items and statuses before its first turn, and a start naming an id
    never given is refused `cannotResume`.
 
+Every session a property starts has ended when the property is done, so a
+real backend's session never outlives its job: a property that has not
+seen the session's end stops it and reads until the end, recorded in its
+trace; one that fails part way through stops it all the same; and a start
+naming an unknown id that a backend wrongly accepts is stopped before the
+property fails.
+
 It runs two ways. On the fake's pure model, in `repl-api`'s `lake test`,
 where a `next` that would wait is an error, never a hang
-(`ReplApiTest.contractChecks`, which also shows each flawed script fails
-on its rule). And in jobs through any `Backend`
+(`ReplApiTest.contractChecks`, which also shows that each flawed script
+fails the property that sees its flaw, that a driver whose query sends an
+event fails the completion property, and that every session a property
+starts has ended). And in jobs through any `Backend`
 (`ReplApiTest/Linked/Contract.lean`, `Contract.Driver.ofBackend` and
 `Contract.inJob`): `repl-api`'s own linked test (`ReplApiTest/Linked.lean`)
 runs it over the fake's service, so the job path and the pure model cannot

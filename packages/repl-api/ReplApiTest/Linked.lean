@@ -26,8 +26,11 @@ job path a real backend's linked test runs is held to the fake's pure
 model, which the package's `lake test` runs the same properties on. It uses
 no real service of the library, so it is no module of the wiring set.
 
-- `contractInJobChecks`: the contract holds in jobs of the fake's `rich`
-  and `resumable` backends.
+- `contractInJobChecks`: the contract holds in jobs of the fake's `rich`,
+  `resumable` and `completing` backends.
+- `backendInJobChecks`: the fake's `completing` backend, asked in a job
+  through its backend value (`Fake.backend`), answers its script's
+  candidates.
 -/
 
 namespace ReplApiTest.Linked
@@ -51,12 +54,44 @@ def holdsInJob (name : String) (script : Fake.Script) : Check :=
 
 /-- The checks of the contract in jobs. -/
 def contractInJobChecks : List Check :=
-  [holdsInJob "rich" Fake.rich, holdsInJob "resumable" Fake.resumable]
+  [holdsInJob "rich" Fake.rich, holdsInJob "resumable" Fake.resumable,
+    holdsInJob "completing" Fake.completing]
+
+/-- The checks of the fake's backend value in a job. -/
+def backendInJobChecks : List Check :=
+  [{  name :=
+        "the fake's completing backend, asked in a job through its backend value, answers the script's candidates with their annotations"
+      run := do
+        let rig ← Editor.Test.Rig.new
+        let fake ← Fake.new #[("completing", Fake.completing)]
+        let services :=
+          { rig.services with
+            packages := Editor.Job.PackageServices.of #[fake.service rig.services.completions] }
+        let backend :=
+          Fake.backend { name := "completing", language := "lean", startsIn := .editor }
+        let outcome ←
+          Editor.Test.Linked.runSeenOnTimers services do
+              match ← backend.start { context := .editor } with
+              | .error refusal =>
+                return (false, s!"the start was refused: {refusal.describe}")
+              | .ok started =>
+                let answer ← backend.ask started.session (.complete "#ev" 3)
+                discard <| backend.order started.session .stop
+                discard <| backend.next started.session
+                let held :=
+                  match answer with
+                  | .ok (some completion) => completion == Fake.evCandidates
+                  | _ => false
+                return (held, Contract.answerText (.complete "#ev" 3) answer)
+        let failed :=
+          Editor.Test.Linked.seenFailure "the completing backend's answer"
+            (fun saw => s!"it answered {saw}") outcome
+        saw failed.isNone s!"{failed}" }]
 
 /-- The root's check set (`Editor.CheckGroup`): its checks, in a plain
 group, since it holds no module of the wiring set. They need no context. -/
 def checks : List (Editor.CheckGroup Unit Check) :=
-  [.plain fun () => contractInJobChecks]
+  [.plain fun () => contractInJobChecks ++ backendInJobChecks]
 
 /-- The usage, on stderr, and status 2. -/
 private def usage : IO UInt32 := do

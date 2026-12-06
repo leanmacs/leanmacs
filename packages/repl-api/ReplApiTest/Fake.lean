@@ -34,9 +34,11 @@ item of rich content, a fold with its placeholder, a face span and a span
 that runs `fake-run` with arguments, replaced by its id with its status
 changed; `resumable`, whose history replays an input item and an output
 item and whose opening sends a title; `completing`, which completes `#ev`;
-and three flawed ones, `appendsUnknown`, `afterEnd` and `outsideTurn`, each
-breaking one rule of the protocol. Each has its scenario
-(`Fake.scenario`).
+three flawed ones, `appendsUnknown`, `afterEnd` and `outsideTurn`, each
+breaking one rule of the protocol; and two flawed ones that keep the
+protocol but break a property of the contract, `interruptCompletes`, whose
+interrupt ends the turn `completed`, and `resumesAnything`, which resumes an
+id it never gave. Each has its scenario (`Fake.scenario`).
 -/
 
 namespace ReplApiTest.Fake
@@ -329,6 +331,17 @@ def outsideTurn : Script where
   onInput turn text :=
     [#[.turnStarted, .add (plainItem s!"out-{turn}" .output text)],
       #[.turnEnded .completed, .add (plainItem s!"late-{turn}" .note "outside")]]
+
+/-- Flawed, `interruptCompletes`: `echo`, whose interrupt of a turn in
+flight ends it `completed`, as a backend that ignores the interrupt and lets
+the turn run out would. -/
+def interruptCompletes : Script :=
+  { echo with onInterrupt := #[.turnEnded .completed] }
+
+/-- Flawed, `resumesAnything`: `resumable`, which resumes any id at all,
+with no history for one it never gave. -/
+def resumesAnything : Script :=
+  { resumable with history := fun id => some (if id == resumableId then resumedHistory else #[]) }
 
 /-- The contract's scenario for `script`: started in the editor, the inputs
 `1 + 1` and `2 + 2`, the interruptible input `slow`, the completion of `#ev`

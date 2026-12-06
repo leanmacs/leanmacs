@@ -8,8 +8,8 @@ import ReplApiTest.Fake.Service
 it through, over a table of waits whose completions it finishes at once:
 each request read back as written and a malformed one refused; a `next`
 completed at once when its session has events, and a pending one on a step
-or an order; a withdrawn `next` never completed; and two backends' sessions
-kept apart. The test driver's root, `ReplApiTest/Model.lean`, runs them.
+or an order; a withdrawn `next` never completed; two backends' sessions
+kept apart; and a query answered with the script's candidates. The test driver's root, `ReplApiTest/Model.lean`, runs them.
 -/
 
 namespace ReplApiTest
@@ -128,6 +128,23 @@ def serviceChecks : List Check :=
               eventsOf leanEvents ==
                 some #[.turnStarted, .add (Fake.plainItem "out-1" .output "x")] &&
               (unknown matches some (.started (.error (.refused _)))))
-            (repr (eventsOf leanEvents)).pretty }]
+            (repr (eventsOf leanEvents)).pretty },
+    { name :=
+        "a query of a session of the completing backend is answered at once with the script's candidates and their annotations"
+      run := do
+        let fake ← Fake.new #[("lean", Fake.completing)]
+        let completions ← Editor.Job.Completions.new
+        let service := fake.service completions
+        discard <| answeredAt service completions (.start "lean" { context := .editor })
+        let answer ← answeredAt service completions (.ask "lean" 1 (.complete "#ev" 3))
+        saw
+            ((match answer with
+              | some (.completed (.ok (some completion))) => completion == Fake.evCandidates
+              | _ => false) &&
+              (← fake.quiescent))
+            (repr
+                (answer.map fun
+                  | .completed reply => reply
+                  | _ => .error (.refused "not a completion"))).pretty }]
 
 end ReplApiTest

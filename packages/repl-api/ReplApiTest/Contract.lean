@@ -26,6 +26,16 @@ the backend to every rule of the protocol as well as its own. It reads a
 turn's events with `next` until the turn's end, calling `advance` between
 reads.
 
+Every session a property starts has ended when the property is done
+(`onSession`), so a real backend's session, a child process or an agent's
+connection, never outlives the job its property runs in (AGENTS.md,
+"Deterministic concurrency in tests"): a property that has not seen its
+session's end sends a stop and reads until the end, recorded in its trace,
+so the protocol's rule that a stop is followed by the end holds of it too;
+a property that fails part way through a session stops it all the same, as
+far as the backend lets it; and a start naming `unknownResumeId` that the
+backend wrongly accepts is stopped before the property fails.
+
 1. **Turns.** Each of two inputs is answered by one turn; every item after
    the first turn's start is in a turn.
 2. **Interrupt.** An interrupt sent after the interruptible input's first
@@ -72,6 +82,24 @@ structure Scenario where
   query : Query
   /-- The id of an earlier session the backend resumes, if it resumes. -/
   resumable : Option String := none
+
+-- What a property says when a check of its own, beyond the protocol's
+-- rules, does not hold: the words its failure starts with.
+namespace Failure
+
+/-- An interrupt did not end its turn `interrupted`. -/
+def interruptedEnding : String :=
+  "the interrupted turn ended"
+
+/-- A query sent events. -/
+def querySent : String :=
+  "a query sent events"
+
+/-- A start naming an id never given was accepted. -/
+def unknownResumed : String :=
+  "a start naming an id never given was not refused as one that cannot be resumed"
+
+end Failure
 
 /-- An id no backend gave a session. -/
 def unknownResumeId : String :=
@@ -169,12 +197,40 @@ def takeTurn (session : Nat) : Observe m (Array (Array Event)) :=
 def takeEnd (session : Nat) : Observe m (Array (Array Event)) :=
   takeUntil driver session "the session's end" endsSession
 
-/-- Runs `observe` on a session of its own, from an empty trace, and requires
-the protocol's checker to replay what it recorded: its value and the trace,
-or a failure saying the rule broken. -/
-def onSession {α : Type} (observe : Observe m α) : ExceptT String m (α × Array Protocol.Action) :=
-  do
-  let (value, trace) ← observe.run #[]
+/-- Sends `session` a stop and takes its batches until its end, recording
+both. -/
+def stopSession (session : Nat) : Observe m Unit := do
+  send driver session .stop
+  discard <| takeEnd driver session
+
+/-- Whether `trace` holds the session's end. -/
+def endedIn (trace : Array Protocol.Action) : Bool :=
+  trace.any fun
+    | .event (.ended _) => true
+    | _ => false
+
+/-- Runs `observe` on a session of its own, started with `start`, from an
+empty trace, and ends the session before it is done: when `observe` has not
+seen the end, it stops the session and takes its batches until its end,
+recording both, so no session outlives its property (AGENTS.md,
+"Deterministic concurrency in tests") and the protocol's rule that a stop is
+followed by the end applies; when `observe` fails, it stops the session all
+the same, as far as the backend lets it, and fails as `observe` did. Then it
+requires the protocol's checker to replay what it recorded: its value and
+the trace, or a failure saying the rule broken. -/
+def onSession {α : Type} (start : Start) (observe : Nat → Observe m α) :
+    ExceptT String m (α × Array Protocol.Action) := do
+  let (value, trace) ←
+    (do
+            let session := (← started driver start).session
+            let value ←
+              tryCatch (observe session) fun failure => do
+                  tryCatch (stopSession driver session) fun _ => pure ()
+                  throw failure
+            unless endedIn (← get) do
+              stopSession driver session
+            return value).run
+        #[]
   match Protocol.replay trace.toList with
   | .ok _ =>
     return (value, trace)
@@ -226,8 +282,7 @@ def turns : Property where
   holds := fun {m} [Monad m] driver scenario =>
     judged (m := m) do
       let ((first, second), trace) ←
-        onSession do
-            let session := (← started driver { context := scenario.context }).session
+        onSession driver { context := scenario.context } fun session => do
             send driver session (.input scenario.inputs.1)
             let first ← takeTurn driver session
             send driver session (.input scenario.inputs.2)
@@ -249,8 +304,7 @@ def interrupt : Property where
   holds := fun {m} [Monad m] driver scenario =>
     judged (m := m) do
       let ((first, interrupted, after), trace) ←
-        onSession do
-            let session := (← started driver { context := scenario.context }).session
+        onSession driver { context := scenario.context } fun session => do
             send driver session (.input scenario.interruptible)
             let first ← take driver session
             if first.any endsTurn then
@@ -262,7 +316,7 @@ def interrupt : Property where
       require (!first.any endsTurn)
           s!"the interruptible input's turn ended in its first batch, so nothing was in flight: {(repr first).pretty}"
       require (turnEnding interrupted == some .interrupted)
-          s!"the interrupted turn ended {(repr (turnEnding interrupted)).pretty}: {(repr interrupted).pretty}"
+          s!"{Failure.interruptedEnding} {(repr (turnEnding interrupted)).pretty}: {(repr interrupted).pretty}"
       oneTurn scenario.inputs.1 after
       return (repr trace).pretty
 
@@ -273,8 +327,7 @@ def stop : Property where
   holds := fun {m} [Monad m] driver scenario =>
     judged (m := m) do
       let ((ending, afterEnd), trace) ←
-        onSession do
-            let session := (← started driver { context := scenario.context }).session
+        onSession driver { context := scenario.context } fun session => do
             send driver session (.input scenario.inputs.1)
             discard <| takeTurn driver session
             send driver session .stop
@@ -294,8 +347,7 @@ events, flattened, and the answers. -/
 def completionRun {m : Type → Type} [Monad m] (driver : Driver m) (scenario : Scenario)
     (ask : Bool) : ExceptT String m (Array Event × List String) := do
   let ((events, answers), _) ←
-    onSession do
-        let session := (← started driver { context := scenario.context }).session
+    onSession driver { context := scenario.context } fun session => do
         let mut answers := []
         if ask then
           answers := answers ++ [answerText scenario.query (← asked driver session scenario.query)]
@@ -324,7 +376,7 @@ def completion : Property where
       let (plain, _) ← completionRun driver scenario false
       let (asked, answers) ← completionRun driver scenario true
       require (plain == asked)
-          s!"asked, it sent {(repr asked).pretty}; never asked, {(repr plain).pretty}"
+          s!"{Failure.querySent}: asked, it sent {(repr asked).pretty}; never asked, {(repr plain).pretty}"
       return s!"the answers {answers}"
 
 /-- Whether `event` is an item or a status, what a session may send before
@@ -345,11 +397,8 @@ def resume : Property where
           pure "no resumable session"
         | some resumeId =>
           let (replayed, _) ←
-            onSession do
-                let session :=
-                  (←
-                      started driver
-                          { context := scenario.context, resume := some resumeId }).session
+            onSession driver { context := scenario.context, resume := some resumeId } fun session =>
+                do
                 send driver session (.input scenario.inputs.1)
                 let turn ← takeTurn driver session
                 return (turn.flatMap id).takeWhile (!startsTurn ·)
@@ -358,8 +407,12 @@ def resume : Property where
           pure s!"the resumed session sent {(repr replayed).pretty}"
       let unknown ←
         (driver.start { context := scenario.context, resume := some unknownResumeId } : m _)
+      if let .ok accepted := unknown then
+        -- Accepted, wrongly: the session is stopped all the same, as far as
+        -- the backend lets it, so it does not outlive the property.
+        discard <| ((stopSession driver accepted.session).run #[]).run
       require (unknown matches .error (.cannotResume _))
-          s!"a start naming {unknownResumeId} was answered {(repr (unknown.map (·.session))).pretty}"
+          s!"{Failure.unknownResumed}: a start naming {unknownResumeId} was answered {(repr (unknown.map (·.session))).pretty}"
       return resumed
 
 /-- Every property, in order. -/
