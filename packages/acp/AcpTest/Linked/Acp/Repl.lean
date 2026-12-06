@@ -72,9 +72,10 @@ thread (`Contract.inJob`).
   (`driverPackage`): refused at the session for a request the configured
   policy answered first, and after the stop, each sending the agent
   nothing and auditing nothing; and, by a forced interleaving (both
-  commands run before any fake steps), an answer queued beside the stop,
-  sent, audited `answered`, and its report to the stopped session
-  refused.
+  commands run before any fake steps), a second answer queued beside the
+  first, refused by the agents session and audited `refused` after the
+  first's `answered`, and an answer queued beside the stop, sent, audited
+  `answered`, and its report to the stopped session refused.
 
 None is of the wiring set: the root runs them in a plain group.
 -/
@@ -375,7 +376,8 @@ def askedWork (done : ReplApi.Event → Bool) (stop : Bool := false) (backend : 
 with a message under `agent-answer`, as the chat's does), on a stage with a
 state directory, `agent-answer 1 allow-once 1` run as a REPL item's option
 span runs it (`driverPackage`): refused at the session, for a request the
-configured policy answered first and after the stop; and the session
+configured policy answered first and after the stop; refused by the agents
+session, for a second answer queued beside the first; and the session
 stopped between the answer's send and its report. -/
 def replAnswerRefusalChecks (context : HostContext) (packages : Array Package) : List Check :=
   [{  name :=
@@ -424,6 +426,36 @@ def replAnswerRefusalChecks (context : HostContext) (packages : Array Package) :
                       [replAskedLine 1 1 1,
                         "decided\trepl=1\tticket=1\tpolicy=default\tdecision=ask",
                         "closed\trepl=1\tticket=1\treason=session stopped"])
+                s!"{echo}; {answered}; held {repr held}; orders {repr orders}" },
+    { name :=
+        "a second answer from a REPL item's span, queued beside the first before either is sent, is refused by the agents session: audited refused by=user after the first's answered, and said under agent-answer"
+      run := do
+        onReplStageOf context packages (state := some stateDirectory) (extra := #[driverPackage])
+            (checkPackage (askedWork (adds "permission/1"))) fun session echo fake fakes => do
+            -- The forced interleaving: both commands run before any fake
+            -- steps, so both answer jobs wait in the fake scheduler, each
+            -- checked at the session while the request is still pending.
+            session.send (.run replAnswerName)
+            session.send (.run replAnswerName)
+            unless ← session.handled do
+              return false
+            session.step
+            let answered ← session.echo
+            session.ask [.run replStopName]
+            session.step
+            let held ← logHeld fakes
+            let orders ← ordersOf fake
+            saw
+                (says echo "session 1, completed false" &&
+                  says answered
+                    s!"{Acp.Conversation.answerName}: refused: the ticket 1 is not parked" &&
+                  orders == #[.prompt "ask", .answer 1 "allow-once", .answer 1 "allow-once"] &&
+                  held ==
+                    logText
+                      [replAskedLine 1 1 1,
+                        "decided\trepl=1\tticket=1\tpolicy=default\tdecision=ask",
+                        "answered\trepl=1\tticket=1\toption=allow-once\tby=user",
+                        "refused\trepl=1\tticket=1\toption=allow-once\tby=user\treason=refused: the ticket 1 is not parked"])
                 s!"{echo}; {answered}; held {repr held}; orders {repr orders}" },
     { name :=
         "an answer from a REPL item's span, queued beside the stop before either runs, is checked at the session before the stop and sent to the agent, audited answered after the stop's closed, and the refusal of its report to the stopped session said under agent-answer"

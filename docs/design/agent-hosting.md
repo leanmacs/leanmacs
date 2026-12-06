@@ -1602,8 +1602,13 @@ pinned by `acp`'s `lake test`; the jobs, commands and service are wiring.
   `acp-repl-answer`, which checks the ticket is pending at the service,
   sends the answer to the agents session, audits its reply `answered` or
   `refused` by its origin (`by=user` here), and hands back the answered
-  form; a refusal is said under `agent-answer`. The two-argument form is
-  the chat's, unchanged.
+  form; a refusal is said under `agent-answer`. The reply is audited as
+  soon as it comes, by the command `acp-repl-sent`, which the job posts
+  before it reports the answer at the service, so two answers of one
+  request, the policy's and the user's or two of the user's, are audited
+  in the order the agent took them, the one taken `answered` before the
+  other `refused`, as the chat's are. The two-argument form is the
+  chat's, unchanged.
 - **Resume in a REPL buffer** waits for repl's own route (phase 6); a
   backend whose `start` names the resume, registered by config, runs
   acp's load path end to end (the fixture `repl-resume`).
@@ -1619,10 +1624,10 @@ view renders, on a stage that parses the core's Markdown fixtures, the
 answer, the interrupt, a start cancelled while the session opens, the policy
 and the audit log: the records of a request answered from its item and of
 one closed by the stop, and a configured policy's answer, and the answer's
-refusals: at the session, and of its report after a stop) and the
-fixtures `packages/acp/tests/headless/repl-*`, whose fixture harness
-registers no Markdown grammar, so a Markdown item there is drawn as its
-source.
+refusals: at the session, by the agents session, and of its report after
+a stop) and the fixtures `packages/acp/tests/headless/repl-*`, whose
+fixture harness registers no Markdown grammar, so a Markdown item there is
+drawn as its source.
 
 ### Upgrading the SDK
 

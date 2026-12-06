@@ -7,7 +7,9 @@
 # view as one item whose option spans run `agent-answer <ticket>
 # <option-id> <session>`; the search puts the cursor on the `Yes` span and
 # `<Enter>` follows it, which answers the request: the agent gets the
-# answer, the item is replaced in its answered form, and the turn ends.
+# answer, whose reply the answer job posts to `acp-repl-sent` to be
+# audited (its first `job 7 acp-repl-answer: ok`), the item is replaced in
+# its answered form, and the turn ends.
 
 reload
 settle

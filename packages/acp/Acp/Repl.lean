@@ -57,7 +57,11 @@ REPL backend, as built"). Every decision is pure (`Acp/Repl/State.lean`,
   request of REPL session `n`: checked at the service, sent to the agents
   session, its reply audited `answered` or `refused` by its origin, the
   user's or the policy's, then the answered request drawn and handed back;
-  a refusal is said under `agent-answer`.
+  a refusal is said under `agent-answer`. The reply is audited as soon as
+  it comes, by **`acp-repl-sent <n> <ticket> <option-id> <origin>
+  [refusal]`**, posted before the job asks anything more, so two answers of
+  one request are audited in the order the agent took them, as the chat's
+  are: the one taken `answered`, then the other `refused`.
 
 Pinned by `AcpTest.claudeCodeChecks` (the registration and the agent's
 codec), `AcpTest.Linked.replChecks` (repl-api's contract, the orders, the
@@ -86,6 +90,10 @@ def eventsName : String :=
 /-- The name of the pump job. -/
 def pumpJob : String :=
   "acp-repl-session"
+
+/-- The name of the command that audits the reply to an answer. -/
+def sentName : String :=
+  "acp-repl-sent"
 
 /-- The name of the job that answers a REPL session's permission request. -/
 def answerJob : String :=
@@ -271,6 +279,36 @@ def refusalWords : ReplApi.Refusal → String
   | .refused words => words
   | refusal => refusal.describe
 
+/-- The arguments of `acp-repl-sent` for the reply `reply` to the answer
+`option` of the request `ticket` of REPL session `session`, given by
+`origin`: the refusal's words last when the agents session refused it. -/
+def sentArguments (session ticket : Nat) (option : String) (origin : Acp.Permissions.Origin)
+    (reply : Except AgentsApi.Refusal AgentsApi.Sent) : List Argument :=
+  [.nat session, .nat ticket, .str option, .str origin.word] ++
+    match reply with
+    | .ok _ => []
+    | .error refusal => [.str refusal.describe]
+
+/-- The records `acp-repl-sent` audits for `arguments` (`sentArguments`):
+`answered`, or `refused` with the refusal's words; none for arguments it
+did not write. -/
+def sentRecords? (arguments : List Argument) : Option (Array Acp.Permissions.Record) := do
+  let .nat session :: .nat ticket :: .str option :: .str word :: rest := arguments | none
+  let origin ← Acp.Permissions.Origin.ofWord? word
+  match rest with
+  | [] =>
+    some #[.answered session ticket option origin]
+  | [.str words] =>
+    some #[.refused session ticket option origin words]
+  | _ =>
+    none
+
+/-- `acp-repl-sent <n> <ticket> <option-id> <origin> [refusal]`: audits the
+reply to an answer of REPL session `n` (`sentRecords?`). -/
+def sentCommand (call : Call) : EditorM Unit := do
+  let some records := sentRecords? call.arguments | return
+  Acp.Permissions.audit records .repl
+
 /-- `acp-repl-answer`: answers the request `ticket` of REPL session `session`
 with `option` (the module docs). -/
 def answerWork (views : Array ConversationView) (arguments : List Argument) : Work := fun _ => do
@@ -284,22 +322,17 @@ def answerWork (views : Array ConversationView) (arguments : List Argument) : Wo
     return said (refusalWords refusal)
   | .ok agents =>
     let reply ← AgentsApi.Job.send agents (.answer ticket option)
-    let audited :=
-      Acp.Permissions.audit (Acp.Permissions.sentRecords session ticket option origin reply) .repl
+    post { command := sentName, arguments := sentArguments session ticket option origin reply }
     match reply with
     | .error refusal =>
-      return do
-        audited
-        said refusal.describe
+      return said refusal.describe
     | .ok _ =>
       match ← Job.owed (.answered session ticket option) with
       | .error refusal =>
-        return do
-          audited
-          said (refusalWords refusal)
+        return said (refusalWords refusal)
       | .ok owed =>
         handBack (chosen views) session none owed
-        return audited
+        return pure ()
 
 /-- Starts `acp-repl-answer` for the request `ticket` of REPL session
 `session`, answered `option` by `origin`: `agent-answer`'s form with a
@@ -426,6 +459,7 @@ def register : SetupM Unit := do
   commandWith openName openCommand
   commandWith stopName stopCommand
   commandWith eventsName eventsCommand
+  commandWith sentName sentCommand
   Extension.workJob ConversationView pumpJob pumpWork
   Extension.workJob ConversationView answerJob answerWork
 

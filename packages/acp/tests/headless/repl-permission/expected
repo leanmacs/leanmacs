@@ -34,6 +34,7 @@ key arrived: <Enter> Enter -
 key arrived: <Enter> Enter -
 job 7 acp-repl-answer: started
 job 7 acp-repl-answer: ok
+job 7 acp-repl-answer: ok
 job 4 repl-session: ok
 scene 0x0, focused 4, echo "", echo padding 8, preedit -, theme "default"
 view 0 0,0 0x0: "", scroll 0, selections 0..0, padding 8 8
