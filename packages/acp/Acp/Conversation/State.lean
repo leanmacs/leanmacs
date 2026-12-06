@@ -141,6 +141,10 @@ structure Conversation where
   request, or from the agent table's record (`AgentRecord.userName`) on a
   resume. -/
   name : Option String := none
+  /-- The REPL session of acp's backend it mirrors, if it is a REPL
+  session's mirror (`Acp/Repl/Chat.lean`): its buffer is then the REPL
+  buffer, which the REPL draws. -/
+  repl : Option Nat := none
   deriving DecidableEq, Repr
 
 namespace Conversation
@@ -483,7 +487,7 @@ def encode (conversation : Conversation) : Value :=
       ("turn", optional .nat conversation.turn), ("awaiting", .bool conversation.awaiting),
       ("ended", optional .str conversation.ended), ("replaying", .bool conversation.replaying),
       ("item", optional AgentRecord.encodeItem conversation.item),
-      ("name", optional .str conversation.name)]
+      ("name", optional .str conversation.name), ("repl", optional .nat conversation.repl)]
 
 /-- A natural number's tree. -/
 def nat? : Value → Option Nat
@@ -556,9 +560,11 @@ def decode : Value → Option Conversation
     let item ← optional? AgentRecord.decodeItem? (field fields "item")
     -- A tree written before the field was added holds none: no name.
     let name ← optional? str? (field fields "name")
+    -- A tree written before the field was added holds none: no REPL session.
+    let repl ← optional? nat? (field fields "repl")
     return {
         number, agent, location, buffer, session, sessionId, mode, modes, settings, title, usage,
-        items, whole, turn, awaiting, ended, replaying, item, name }
+        items, whole, turn, awaiting, ended, replaying, item, name, repl }
   | _ => none
 
 end Conversation

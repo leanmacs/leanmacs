@@ -28,6 +28,8 @@ store today's chat reads) is as `repl-api`'s items and events
   (`Drawn`, `Acp/Repl/Render.lean`); and a turn's end, with its ending
   (`turnEnding`). A prompt is shown by the REPL itself and a note is the
   chat's own line, so neither is a change.
+- **A call shown whole** (`shownAs`, `wholeChange?`): a tool call the user
+  asked to see whole is drawn whole, its output not cut, from then on.
 - **A turn's ending** (`turnEnding`): `end_turn` completed, `cancelled`
   interrupted, any other stop reason failed with it.
 - **The status** (`fields`, `statusChange`): the session's title, its
@@ -50,6 +52,9 @@ chosen view (`Acp/Repl/Render.lean`). -/
 inductive Drawn where
   /-- A tool call, as it stands. -/
   | toolCall (call : ToolCall)
+  /-- A tool call the user asked to see whole (`Conversation.whole`), as it
+  stands, its output not cut. -/
+  | wholeCall (call : ToolCall)
   /-- A permission request, its call, its options and where it stands. -/
   |
   permission (ticket : Nat) (call : ToolCall) (options : Array PermissionOption)
@@ -59,7 +64,7 @@ inductive Drawn where
 /-- A row of text a drawn item falls back to when nothing draws it: its
 summary, plain. -/
 def Drawn.summary : Drawn → String
-  | .toolCall call => s!"{call.kind}: {call.title} ({call.status})"
+  | .toolCall call | .wholeCall call => s!"{call.kind}: {call.title} ({call.status})"
   | .permission ticket call _ _ => s!"permission {ticket}: {call.title}"
 
 /-- One change of a conversation, as the REPL shows it. -/
@@ -122,15 +127,38 @@ def changeOf? (items : Array Item) (index : Nat) (item : Item) : Option Change :
   | .prompt .. | .note _ =>
     none
 
+/-- `change` as `conversation` shows it: a tool call it shows whole drawn
+whole (`Drawn.wholeCall`), every other change as it is. -/
+def shownAs (conversation : Conversation) : Change → Change
+  | .drawn id (.toolCall call) =>
+    if conversation.whole.contains call.id then .drawn id (.wholeCall call)
+    else .drawn id (.toolCall call)
+  | change => change
+
 /-- The changes from `before` to `after`, where `after` is `before` after a
 step that only adds items at its end and changes items in place (the module
-docs): each item added or changed, in item order. -/
+docs): each item added or changed, in item order, a call `after` shows
+whole drawn whole. -/
 def changes (before after : Conversation) : Array Change :=
   (List.range after.items.size).toArray.filterMap fun index =>
     match after.items[index]? with
     | none => none
     | some item =>
-      if before.items[index]? == some item then none else changeOf? after.items index item
+      if before.items[index]? == some item then none
+      else (changeOf? after.items index item).map (shownAs after)
+
+/-- The change that draws the tool call `id` of `conversation` again, whole,
+once it is shown whole: its item's last occurrence; none for an id that is
+no call's. -/
+def wholeChange? (conversation : Conversation) (id : String) : Option Change := do
+  let index ←
+    ((List.range conversation.items.size).reverse).find? fun index =>
+        match conversation.items[index]? with
+        | some (Item.toolCall call) => call.id == id
+        | _ => false
+  let some (Item.toolCall call) := conversation.items[index]? | none
+  let item ← itemId? conversation.items index
+  return .drawn item (.wholeCall call)
 
 /-- The status fields `conversation` holds (the module docs), each once
 known. -/

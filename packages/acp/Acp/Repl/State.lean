@@ -175,6 +175,8 @@ inductive Request where
   | answer (session ticket : Nat) (option : String)
   /-- The agent took the answer `option` of `ticket`: the renders owed. -/
   | answered (session ticket : Nat) (option : String)
+  /-- Show the tool call `id` whole: the render owed of its redrawn call. -/
+  | showWhole (session : Nat) (id : String)
   deriving Repr, Inhabited
 
 /-- What the service answers. -/
@@ -454,13 +456,13 @@ where
     | .opened session .. | .refused session _ | .awaitOpened session | .next session |
       .apply session _ | .rendered session _ | .prompted session _ | .sent session _ |
       .promptRefused session _ | .interrupt session | .stop session | .lost session _ |
-      .answer session .. | .answered session .. => session
+      .answer session .. | .answered session .. | .showWhole session _ => session
   /-- `request`'s reply when it is refused for `why`. -/
   refusal (request : Request) (why : Refusal) : Reply :=
     match request with
     | .apply .. => .applied (.error why)
     | .stop _ | .lost .. => .closed (.error why)
-    | .answered .. => .owed (.error why)
+    | .answered .. | .showWhole .. => .owed (.error why)
     | .prompted .. | .answer .. => .agents (.error why)
     | .interrupt _ => .interrupt (.error why)
     | .awaitOpened _ => .started (.error why)
@@ -542,6 +544,13 @@ where
       else
         let (session, owed) := session.changedTo (session.conversation.answered ticket option)
         (.owed (.ok owed), session)
+    | .showWhole _ id =>
+      let conversation := session.conversation.shownWhole id
+      match wholeChange? conversation id with
+      | none => (.owed (.error (.refused s!"no tool call {id}")), session)
+      | some change =>
+        let (session, owed) := { session with conversation }.change change
+        (.owed (.ok owed.toArray), session)
     | request => (refusal request (.refused "not a request of a session"), session)
 
 /-- Starts `request` as the wait `id`: the waits to complete, and `state`

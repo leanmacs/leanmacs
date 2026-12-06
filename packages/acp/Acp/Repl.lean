@@ -1,6 +1,8 @@
 import Acp.ClaudeCode
+import Acp.Conversation.References
 import Acp.Conversation.View
 import Acp.Permissions
+import Acp.Repl.Keys
 import Acp.Repl.Render
 import Acp.Repl.Service
 import AgentsApi.Job
@@ -17,8 +19,9 @@ REPL backend, as built"). Every decision is pure (`Acp/Repl/State.lean`,
 `Acp/Repl/Map.lean`, `Acp/Repl/Render.lean`); this module is the wiring:
 
 - **The backend** (`backend`): named after its agent, its input Markdown,
-  its sessions started in a workspace, with no minor mode and no
-  completion triggers. It carries only the agent's name, resolved at each
+  its sessions started in a workspace, its minor mode `agent-chat`
+  (`Acp/Repl/Keys.lean`), its URLs run by `agent-open-url`, which asks
+  before one is opened, and no completion triggers. It carries only the agent's name, resolved at each
   open, so config's agent of that name is the one run. `start` mints a
   session at the service `acp-repl` (`Acp/Repl/Service.lean`), posts
   `acp-repl-open`, and waits until the pump reports it open or refused;
@@ -431,6 +434,8 @@ def backend (agent : String) : ReplApi.Backend where
   name := agent
   language := "markdown"
   startsIn := .workspace
+  minorMode := some chatModeName
+  urlCommand := some Acp.Conversation.References.openUrlName
   start start := do
     match rootOf start.context with
     | .error refusal =>

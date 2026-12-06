@@ -174,7 +174,7 @@ def claudeCodeChecks : List Check :=
                   entry.mode.locals == [("a", Acp.Conversation.queueAnswerName)])
             s!"refused {refused}; transients {transients.map (·.name)}; providers {providers.map (·.name)}" },
     { name :=
-        "acp's setup registers a REPL backend named claude-code, its input Markdown, started in a workspace, with no minor mode and no completion triggers, and the commands acp-repl-open, acp-repl-stop and acp-repl-sent and the jobs acp-repl-session and acp-repl-answer, with nothing refused"
+        "acp's setup registers a REPL backend named claude-code, its input Markdown, started in a workspace, with the minor mode agent-chat, its URLs run by agent-open-url and no completion triggers, the mode agent-chat, and the commands acp-repl-open, acp-repl-stop and acp-repl-sent and the jobs acp-repl-session and acp-repl-answer, with nothing refused"
       run := do
         let (state, refused) : Config.State Unit Unit × Array String :=
           Config.State.ofPackages #[conversationPackage]
@@ -185,7 +185,9 @@ def claudeCodeChecks : List Check :=
             (refused.isEmpty &&
               registrations ==
                 #[{ name := "claude-code", language := "markdown", startsIn := .workspace
-                    minorMode := none, completionTriggers := #[] }] &&
+                    minorMode := some "agent-chat", completionTriggers := #[]
+                    urlCommand := some Acp.Conversation.References.openUrlName }] &&
+              registry.modes.any (·.mode.name == Acp.Repl.chatModeName) &&
               [Acp.Repl.openName, Acp.Repl.stopName, Acp.Repl.sentName].all
                 (fun name => (registry.find? name).isSome) &&
               [Acp.Repl.pumpJob, Acp.Repl.answerJob].all fun name =>

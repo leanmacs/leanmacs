@@ -75,6 +75,7 @@ def parts : Request → String × List Argument
   | .lost session words => ("lost", [.nat session, .str words])
   | .answer session ticket option => ("answer", [.nat session, .nat ticket, .str option])
   | .answered session ticket option => ("answered", [.nat session, .nat ticket, .str option])
+  | .showWhole session id => ("showWhole", [.nat session, .str id])
 
 /-- The request as the job port carries it. -/
 def toPackage (request : Request) : PackageRequest :=
@@ -107,6 +108,7 @@ def ofPackage? (request : PackageRequest) : Option Request :=
     | "lost", [.nat session, .str words] => some (.lost session words)
     | "answer", [.nat session, .nat ticket, .str option] => some (.answer session ticket option)
     | "answered", [.nat session, .nat ticket, .str option] => some (.answered session ticket option)
+    | "showWhole", [.nat session, .str id] => some (.showWhole session id)
     | _, _ => none
 
 end Request

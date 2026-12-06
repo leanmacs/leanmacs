@@ -43,7 +43,11 @@ plays the pump's part over the agents fake's scripts
   a refused load of a resume is `cannot resume`, a refused open of no
   resume the refusal's own words; an input the agent refuses starts no
   turn;
-- **a message's text** that does not extend the text sent is a replace.
+- **a message's text** that does not extend the text sent is a replace;
+- **a call shown whole** (`showWhole`, repl-mode phase 6): one render owed
+  of its item, drawn whole, which replaces it in a turn, so between turns
+  at the next turn's start, as any change between turns, and its later
+  changes drawn whole too; an id that is no call's is refused.
 -/
 
 namespace AcpTest
@@ -313,6 +317,45 @@ def replStateChecks : List Check :=
         let turns (events : Array ReplApi.Event) := (events.filter (· == .turnStarted)).size
         saw (turns first == 1 && turns second == 1 && second[1]? == some .turnStarted)
             s!"{repr first} {repr second}" },
+    { name :=
+        "a call shown whole is one render owed of its item, drawn whole, which replaces it in a turn, so between turns at the next turn's start, and later changes of it are drawn whole; an id that is no call's is refused"
+      run := do
+        let (client, session) := Client.opened
+        let (_, client) := client.take session
+        let (_, client, _) := turnOver Fake.table client session 1 1 "bg" true
+        let (reply, client) := client.ask (.showWhole session "call-bash-1")
+        let shown :=
+          match reply with
+          | some (.owed (.ok owed)) => owed.map (·.drawn)
+          | _ => #[]
+        let client :=
+          match reply with
+          | some (.owed (.ok owed)) => client.drawn session owed
+          | _ => client
+        let (between, client) := client.take session
+        let client := client.tell (.prompted session "y")
+        let client := client.tell (.sent session (some 2))
+        let (events, client) := client.take session
+        let done := { Fake.bashRunning with status := "completed" }
+        let later :=
+          match client.ask (.apply session #[.toolCall done]) with
+          | (some (.applied (.ok (owed, _))), _) => owed.map (·.drawn)
+          | _ => #[]
+        let unknown :=
+          match (client.ask (.showWhole session "call-none")).1 with
+          | some (.owed (.error (.refused words))) => words
+          | _ => ""
+        saw
+            (shown == #[.wholeCall Fake.bashRunning] && between.isEmpty &&
+              (events.map fun event =>
+                  match event with
+                  | .replace item => item.id
+                  | .turnStarted => "turn"
+                  | _ => "other") ==
+                #["turn", "call/call-bash-1"] &&
+              later == #[.wholeCall done] &&
+              unknown == "no tool call call-none")
+            s!"{repr shown} {repr later} {unknown}" },
     { name := "a call's update between turns waits for the next turn's start, then replaces it"
       run := do
         let (client, session) := Client.opened

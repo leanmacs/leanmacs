@@ -14,6 +14,7 @@ import Acp.Generated
 import Acp.Launcher
 import Acp.Permissions
 import Acp.Repl
+import Acp.Repl.Keys
 import Acp.Table
 import Acp.Table.Visit
 import BuffersApi
@@ -1825,6 +1826,7 @@ def setup : SetupM Unit := do
   workJob Acp.Table.clockJob Acp.Table.clockWork
   AgentsApi.Table.store.keptAcrossRestart (keep := AgentsApi.Table.keep)
   defineMode conversationMode
+  defineMode Acp.Repl.chatMode
   defineMode permissionsMode
   defineMode listMode
   defineSegment Settings.segment.name Settings.segment.fields

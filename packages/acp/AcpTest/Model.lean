@@ -19,6 +19,8 @@ import AcpTest.Acp.Permissions.Audit
 import AcpTest.Acp.Permissions.Outbox
 import AcpTest.Acp.Permissions.Policy
 import AcpTest.Acp.Permissions.Queue
+import AcpTest.Acp.Repl.Chat
+import AcpTest.Acp.Repl.Keys
 import AcpTest.Acp.Repl.Map
 import AcpTest.Acp.Repl.Permit
 import AcpTest.Acp.Repl.Render
@@ -151,6 +153,12 @@ test modules and runs their checks:
 - `replRenderChecks`: a tool call and a permission request drawn for a REPL
   item, the request's option spans naming the REPL session
   (`Acp/Repl/Render.lean`);
+- `replChatChecks`: the opener's tag and the mirror conversation of a
+  REPL session, the posts' steps and their table changes
+  (`Acp/Repl/Chat.lean`);
+- `replKeysChecks`: the minor mode `agent-chat`, the code blocks and the
+  tool call on a row read from a REPL buffer's folds
+  (`Acp/Repl/Keys.lean`);
 - `replServiceChecks`: the service `acp-repl` written in Lean, its
   requests' codec, its waits over a completer the check records, and the
   job port's package contract on the stepped runner
@@ -185,6 +193,8 @@ def AcpTest.checks : List AcpTest.Check :=
     AcpTest.liveRowChecks ++
     AcpTest.visitChecks ++
     AcpTest.replMapChecks ++
+    AcpTest.replChatChecks ++
+    AcpTest.replKeysChecks ++
     AcpTest.replStateChecks ++
     AcpTest.replPermitChecks ++
     AcpTest.replRenderChecks ++
