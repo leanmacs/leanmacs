@@ -19,8 +19,9 @@ import AcpTest.Support.View
   sessions, and `no sessions` with none shown.
 - **Criterion 5**: an archived session has no row, no count and no place
   in the map of rows.
-- **Criterion 6**: the workspace cell is the branch, or the root's last
-  segment, never the root.
+- **Criterion 6**: the workspace cell is the branch its workspace reports
+  in the workspace table (`branchOf`), or the root's last segment, never
+  the root.
 - **Supporting**: the cells of every row aligned in columns at one set of
   stops, a cell's face drawn over it, trailing empty cells dropped and a
   line feed in a cell read as a space; each group a fold over its rows;
@@ -130,6 +131,23 @@ def listChecks : List Check :=
             Acp.Conversation.ageWords
         saw (words == ["-", "now", "now", "1m", "14m", "59m", "1h", "3h", "23h", "1d", "2d"])
             s!"{words}" },
+    { name :=
+        "criterion 6: the branch a session's workspace cell names is the one the workspace table reports for its location (`branchOf`, which the list draws with); none where no workspace is"
+      run := do
+        let root : System.FilePath := "/work/editor-project__worktrees/usage-spike"
+        let record := { agentRecord 1 with location := .local root }
+        let found :=
+          Editor.Workspace.Found.ofGit
+            { toplevel := root, commonDir := "/work/editor-project/.git"
+              branch := .named "flake-root" } none
+        let workspaces := ({} : Editor.Workspace.Table).record root 0 (some found)
+        let cellOf (record : AgentRecord) :=
+          cellTexts record
+            { running := true, branch := Acp.Table.branchOf workspaces record.location }
+        let named := cellOf record
+        let elsewhere := cellOf (agentRecord 2)
+        saw (named[3]? == some "flake-root" && elsewhere[3]? == some "example")
+            s!"{named}; {elsewhere}" },
     { name :=
         "criterion 6: the workspace cell names the branch checked out, or the worktree's last path segment when there is none or HEAD is detached, never the absolute root"
       run := do

@@ -144,6 +144,13 @@ def render (project : String) (rows : Array ListedRow) (widths : Array (Array Na
       rich := { rich with folds := rich.folds.push fold }
     return (rich, map)
 
+/-- The branch checked out in the workspace of `workspaces` at `location`,
+which a session's workspace cell names (`ListedShown.branch`); none when
+there is no workspace there or it reports no branch. -/
+def branchOf (workspaces : Editor.Workspace.Table) (location : Editor.Location) :
+    Option Editor.Workspace.Branch :=
+  (workspaces.workspace? location).bind (·.branch)
+
 /-- The row of `map` that shows the agent `id`, if one does. -/
 def rowOf (map : Array (Option Nat)) (id : Nat) : Option Nat :=
   map.findIdx? (· == some id)

@@ -214,9 +214,7 @@ def drawn (project : Project) (records : Array AgentRecord) :
   let view ← Acp.Conversation.chosenView
   let conversations ← Acp.Conversation.conversations
   let state ← editorState
-  let branchOf (location : Location) : Option Workspace.Branch :=
-    (state.workspaces.workspace? location).bind (·.branch)
-  let listed := rows view records (shownOf conversations branchOf (← listTime))
+  let listed := rows view records (shownOf conversations (branchOf state.workspaces) (← listTime))
   let (widths, gap) ← measure listed
   return render project.name listed widths gap
 
