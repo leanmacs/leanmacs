@@ -43,7 +43,7 @@ REPL backend, as built"). Every decision is pure (`Acp/Repl/State.lean`,
   said under `agent-answer`.
 
 Pinned by `AcpTest.claudeCodeChecks` (the registration and the agent's
-codec), `AcpTest.replChecks` (repl-api's contract and the orders, on a
+codec), `AcpTest.Linked.replChecks` (repl-api's contract and the orders, on a
 stepped stage) and the fixtures `repl-*` of `packages/acp/tests/headless`.
 -/
 

@@ -6,6 +6,7 @@ import AcpTest.Linked.Acp.Real.Contract
 import AcpTest.Linked.Acp.Real.InstalledSet
 import AcpTest.Linked.Acp.Real.Load
 import AcpTest.Linked.Acp.Real.Session
+import AcpTest.Linked.Acp.Repl
 import AcpTest.Linked.Acp.Table
 import AgentsApiTest.Contract
 import Editor
@@ -59,6 +60,11 @@ pump, one pump a process, which only the wired groups use, and runs:
   `AcpTest/Linked/Acp/Table.lean`): AC2 to AC5 of the agent-table phase,
   likewise handed `Acp.packages`;
 
+- acp's REPL backend through jobs on the same stepped host
+  (`AcpTest.Linked.replChecks`, `AcpTest/Linked/Acp/Repl.lean`):
+  repl-api's contract properties through the backend, a REPL item's
+  permission answered and an interrupt (repl-mode phase 5's AC1, AC4 and
+  AC5), likewise handed `Acp.packages`;
 - the load of acp's library through its glue and the core's loader
   (`AcpTest.Linked.acpLoadChecks`, `AcpTest/Linked/Acp/Real/Load.lean`, a
   plain group);
@@ -102,7 +108,7 @@ abbrev AcpTest.Linked.Context :=
   Editor.Test.Linked.HostContext × Editor.Test.Linked.Services
 
 /-- Every check of the linked test: its check set, the conversation's, the
-permissions' and the table's checks over `Acp.packages` and the load's checks in a plain
+permissions', the table's and the REPL backend's checks over `Acp.packages` and the load's checks in a plain
 group each, the contract's one check in the group
 of `AcpTest/Linked/Acp/Real/Contract.lean`, and AC4 in the group of
 `AcpTest/Linked/Acp/Real/Session.lean`, over the package services the edge
@@ -113,6 +119,7 @@ def AcpTest.Linked.checks : List (Editor.CheckGroup AcpTest.Linked.Context AcpTe
   [.plain fun (context, _) => AcpTest.Linked.conversationChecks context Acp.packages,
     .plain fun (context, _) => AcpTest.Linked.permissionChecks context Acp.packages,
     .plain fun (context, _) => AcpTest.Linked.tableChecks context Acp.packages,
+    .plain fun (context, _) => AcpTest.Linked.replChecks context Acp.packages,
     .plain fun _ => AcpTest.Linked.acpLoadChecks,
     .wired "AcpTest.Linked.Acp.Real.Contract" wiringSet.AcpTest.Linked.Acp.Real.Contract
       fun (_, services) => AcpTest.Linked.contractChecks services,
