@@ -265,14 +265,25 @@ service alone: its setup (`Acp.setup`) registers what follows.
   take, never one event a post. A post cannot wait until the loop has
   handled it, so no take can include what arrives after it; that holds
   per take, and is all the docs promise. Each order goes out from a job of
-  its own (`agent-send`), whose reply its command applies.
+  its own (`agent-send`), whose reply its command applies. A REPL buffer
+  on acp's backend batches the same way, with no post a batch from acp:
+  acp's pump applies each agents batch at its service `acp-repl`, which
+  queues, and repl's session job takes everything queued in one `next`,
+  posts one `repl-events` and sleeps `Repl.batchPause`, so agents batches
+  arriving in the pause join one REPL batch ("acp as a REPL backend, as
+  built", below).
 - **The conversation's state is a store** (`Acp.Conversation.store`, in
   the unscoped store, so it survives a reload of config; a restart drops
   it on purpose, and a resumed session's items come back from the agent,
   "The agent table and resume, as built" below), and the buffer is written
   from it after each change (`Acp/Conversation/State.lean`, `Render.lean`,
   `Redraw.lean`; "The buffer, written item by item", below): a chunk joins the
-  message of its id, a tool call replaces the item of its id whole, so the
+  message of its id in its own turn, after the last prompt or replayed
+  user's message, so a new turn's message that reuses an earlier turn's
+  id is a message of its own (a resumed session's new reply was once
+  appended to the replayed one, `Done.Done.`; repl-mode phase 5), a tool
+  call replaces the item of its id whole, a live call never a replayed
+  one, so the
   pre-run diff of the edit's own strings is replaced by the whole file's,
   a permission request is pending until the service withdraws it or acp's
   answer to it is taken, both final, and a turn's end marks no ticket.
@@ -1462,6 +1473,107 @@ implementation draws it and takes its keys
   `transient-opt-out-of-remembered-values`, a task of the transient
   runtime; the checks of this menu run over `transient-api`'s fake, which
   remembers nothing.
+
+### acp as a REPL backend, as built (repl-mode phase 5)
+
+acp registers a REPL backend (`ReplApi.Backend`, [repl.md](repl.md)) for
+each agent it registers, so a REPL buffer runs an agent's session
+(`packages/acp/Acp/Repl.lean` and `Acp/Repl/`). Every decision is pure and
+pinned by `acp`'s `lake test`; the jobs, commands and service are wiring.
+
+- **The backend** (`Acp.Repl.backend <agent>`, public, so config can
+  register one for an agent of its own): named after its agent
+  (`claude-code`), its input Markdown, its sessions started in a workspace,
+  no minor mode (phase 6 adds the agent's), no completion triggers. It
+  carries only the agent's name, resolved at each open
+  (`AgentsApi.Agent.named`), so config's agent of that name is the one
+  run. Slash-command completion waits on agent-slash-commands phase 1,
+  since the agents port carries no command list: a query completes none.
+- **A package's Lean service holds the sessions.** The REPL's session job
+  (`next`), its order jobs and acp's pump share each session's state
+  through the service `acp-repl` (`Acp/Repl/Service.lean`), which acp
+  brings written in Lean (`Package.leanServices`;
+  [packages.md](packages.md), "Behind a port, so it stays replaceable").
+  Its state (`Acp/Repl/State.lean`) holds each session's conversation, the
+  same store the chat keeps (`Acp.Conversation`), the ids it has sent, the
+  turn, the queue of events not yet taken, the renders owed and the waits
+  parked on it; each request is one pure transition, made atomically
+  ([concurrency.md](concurrency.md), "A package's Lean service is shared
+  state behind one reference"). A cancel withdraws the wait it names and
+  keeps the session, the path repl's close takes when it orders a stop
+  and cancels its session job parked in `next`. It runs the job port's
+  package contract (`JobContract.PackageStepped.madeRig`).
+- **The operations.** `start` mints a session (`create`), posts
+  `acp-repl-open <n> <agent> <root> [resume]`, whose command resolves the
+  agent and starts the pump, and waits (`awaitOpened`) until the pump
+  reports it open, `Started` with the agent's session id, or refused, a
+  refused load of a resume `cannotResume`. `next` is the service's long
+  poll. An input is recorded at the service (`prompted`, the chat's
+  `Conversation.prompted`), sent to the agents session, and the reply told
+  back (`sent`, or `promptRefused`, which refuses the order). An
+  interrupt sends the agent's `cancel` only with a turn in flight, and the
+  turn ends `interrupted` from the agent's `cancelled`. A stop is told to
+  the service, which queues the end, `stopped`, after the turn in flight's
+  end, `interrupted`, wakes a parked `next` and refuses later requests
+  `ended`; then `acp-repl-stop <n>` cancels the pump, which ends the child
+  as `agent-stop` does.
+- **The pump** (`acp-repl-session`, keyed `acp-repl-session <n>`,
+  registered over `AgentsApi.ConversationView`), one job a session, owns
+  the agent's child ([concurrency.md](concurrency.md), "A long-lived job
+  owns a handed-over child"): it opens or loads the session through
+  `AgentsApi.Job`, tells the service, then applies each agents batch
+  (`apply`), whose reply is the renders it owes, draws them with the chosen
+  view and hands them back (`rendered`). It posts nothing to the editor.
+  The agent's end, or a refused `next`, ends the session `failed`.
+- **The items** (`Acp/Repl/Map.lean`). A conversation's turn ordinal at an
+  item is the number of prompts and replayed user's messages at or before
+  it. A message is `<t>/message/<agent message id>` (`#<index>` with no
+  id), a Markdown output item, added then appended, or replaced when its
+  text was not extended; a replayed user's message `<t>/user/<id>`, a
+  Markdown input item; a tool call `call/<call id>`, `replayed/call/<id>`
+  before the first prompt, so a live call never updates a replayed one
+  while a background call's late update still reaches it; a permission
+  request `permission/<ticket>`. A prompt is the REPL's own input and a
+  note the chat's own line, so neither is sent. Add, append or replace is
+  decided as an event is queued, from the ids sent.
+- **Renders owed, head of line.** A tool call or a permission request is a
+  note item of rich text the chosen view draws (`Acp/Repl/Render.lean`:
+  `toolCall` with its fold, location span and output cut at the view's
+  line count, against the session's root; `permission` with its state).
+  The service queues a render owed at its place, and holds every event
+  behind it until the job that made the change hands it back, so the
+  REPL's order is the conversation's. Each render owed carries its own
+  snapshot, so a late render is never stale. A stop sends a render still
+  owed as its plain summary.
+- **Turns.** A turn starts once per input, at whichever comes first: the
+  send's reply, or the first change after the input was handed over (the
+  pump may apply the turn's first batch before the order job hears its
+  reply). An item's change between turns, a late update of a call, waits
+  until the next turn starts, so no item event is outside a turn after the
+  first. A turn's end is `end_turn` completed, `cancelled` interrupted,
+  and any other stop reason failed with it.
+- **The status.** An apply that changes the session's title, usage
+  (`<used> of <size>[, <amount> <currency>]`, as the chat's header says
+  it), mode (its name), model or effort queues one status of the fields
+  that changed.
+- **The answer.** A permission item's option spans run
+  `agent-answer <ticket> <option-id> <n>`: the view's span, retargeted to
+  name REPL session `n` (`Render.retarget`), since the calling buffer is no
+  conversation's. With that third argument, `agent-answer` starts
+  `acp-repl-answer`, which checks the ticket is pending at the service,
+  sends the answer to the agents session, and hands back the answered
+  form; a refusal is said under `agent-answer`. The two-argument form is
+  the chat's, unchanged.
+- **Resume in a REPL buffer** waits for repl's own route (phase 6); a
+  backend whose `start` names the resume, registered by config, runs
+  acp's load path end to end (the fixture `repl-resume`).
+
+Pinned by `AcpTest.replMapChecks`, `replStateChecks` (every scripted
+sequence of the agents fake accepted by `repl-api`'s protocol model),
+`replRenderChecks`, `replServiceChecks` (the package contract),
+`claudeCodeChecks` (the registration), the linked `replChecks` (repl-api's
+contract through the backend on a stepped stage, the answer and the
+interrupt) and the fixtures `packages/acp/tests/headless/repl-*`.
 
 ### Upgrading the SDK
 

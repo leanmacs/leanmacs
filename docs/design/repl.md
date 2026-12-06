@@ -75,6 +75,11 @@ since features-as-packages phase 8 no `SetupRequest` constructor names
 one. The registry keeps values by owner, so a package that is loaded,
 replaced or dropped adds or removes its backends with no change to `repl`.
 
+`acp` registers a backend for each agent it registers, `claude-code` today,
+its input Markdown, started in a workspace; `Acp.Repl.backend <agent>`
+lets config register one for an agent of its own
+([agent-hosting.md](agent-hosting.md), "acp as a REPL backend, as built").
+
 ## A session
 
 A backend is a record of four `JobM` operations, keyed by its own number
@@ -108,7 +113,11 @@ a child process belongs to the job that opened it
 ([concurrency.md](concurrency.md), "A long-lived job owns a handed-over
 child", "A session's long poll"), so a backend whose session is a child
 held by one job needs a service to take orders from other jobs, as `acp`'s
-does. That is an open question for phases 8 and 9, below.
+does. A package brings such a service written in Lean
+(`Package.leanServices`, [packages.md](packages.md), "Behind a port, so it
+stays replaceable"): `acp`'s backend keeps its sessions in its service
+`acp-repl`, which its pump, the REPL's session job and its order jobs
+reach by request (repl-mode phase 5), and phases 8 and 9 can do the same.
 
 ## The item vocabulary
 
@@ -723,8 +732,13 @@ conventions; the owner may revise any of them.
   turn, and the at-point completion source over `Query.complete`, above.
 - **Phase 4** (built) renders Markdown and rich content and writes the
   buffer item by item, above.
-- **Phases 5 to 7** make `acp`'s agent chat a backend: its registration
-  with a minor mode, its items as rich content, and resume.
+- **Phase 5** (built) makes `acp` a backend: its sessions in a package's
+  Lean service, its items as rich content drawn by the chat's view, and
+  its permission requests answered from the REPL. A REPL buffer's own
+  resume route waits for phase 6; until then a config backend whose
+  start names the resume runs acp's load path.
+- **Phases 6 and 7** add its registration with a minor mode, resume and
+  the rest of the chat's move.
 - **Phases 8 and 9** are the Lean backends, the editor's environment and a
   project's.
 - **Phase 10** is send-to-REPL from a source buffer.
@@ -732,8 +746,10 @@ conventions; the owner may revise any of them.
 ## Open questions
 
 - A backend whose session is a child that one job holds needs a service to
-  take orders from other jobs, since the core gives a job no inbox. Phases
-  8 and 9 decide how theirs do; no core change is made for it here.
+  take orders from other jobs, since the core gives a job no inbox.
+  Answered in phase 5: a package brings a Lean service
+  (`Package.leanServices`), as `acp` does for its backend; phases 8 and 9
+  can do the same.
 - **Per-buffer at-point triggers in the core.** The at-point source `repl`
   declares every ASCII punctuation character and filters by the buffer's
   backend (rule 12), so a backend trigger outside ASCII punctuation is

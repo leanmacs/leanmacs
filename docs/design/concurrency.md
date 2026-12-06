@@ -1058,6 +1058,21 @@ and changes on disk:
   (`Handle.drop`), so the service keeps nothing of it and posts no
   completion for it. The fixture `echo`'s crate is the proof
   ([packages.md](packages.md), "Behind a port, so it stays replaceable").
+- **A package's Lean service is shared state behind one reference**
+  (repl-mode phase 5; `Package.leanServices`, `PackageService.Maker`).
+  Each host makes it once over its runner's completions (a stepped host
+  over its fake pump), and it holds its state in one `IO.Ref`: each
+  request is one atomic transition of a pure state (`modifyGet`), so the
+  runner's threads, which start, take and cancel concurrently, never see
+  half of one, and the waits a transition frees are completed after it,
+  outside the reference. A wait it parks, a long poll, is completed by
+  the request of another job that frees it: `acp-repl`'s `next` by the
+  pump's `apply` or the order job's `stop`, which wakes a parked long poll
+  so a REPL's close never waits on the agent. A cancel withdraws the wait
+  wherever the state holds it and nothing else, as a package service's
+  cancel must. It is quiescent when it holds no wait, which joins a
+  stepped stage's rest. Two jobs share a session this way, since the core
+  gives a job no inbox.
 - **No request carries a promise.** A request is plain data; how a wait is
   completed is the runner's business. A snapshot of editor state arrives as
   a further request of this port, each with a reply type, a
@@ -2604,7 +2619,11 @@ streaming child stays named for the job that opened it
 holds, however the job ends. A child handed to a package's crate
 (`editor_service::stream::take_over`, [rust-library.md](rust-library.md),
 "Handing a streaming child to a package's crate, as built") is no
-exception: moving it out of the job's set is not built. So a session is one
+exception: moving it out of the job's set is not built. acp's REPL backend
+keeps the rule: its pump (`acp-repl-session`) is the session's one
+long-lived job, which opens the child and owns it, and its other jobs
+reach the session through the service `acp-repl` (above, "A package's
+Lean service is shared state behind one reference"). So a session is one
 long-lived job: it opens the child, hands it to the crate through a
 request of the package's service, and waits on that service until the
 session ends; ending or cancelling the job ends the child. A cancel goes in
