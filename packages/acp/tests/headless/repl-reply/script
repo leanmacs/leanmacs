@@ -9,14 +9,19 @@
 # `:repl claude-code` opens the REPL in the workspace `/work/lean` of the
 # file opened. The input `Read notes.txt.` is answered by the conversation
 # script's turn: the reply `Done.`, sent in two chunks of one message, is one
-# rendered Markdown item (criterion 2); the edit's tool call, pending then
-# completed, is one item drawn by the chat's view (criterion 3); the scenes
-# below show its text whole, not folded, so they are no evidence of its
-# fold: the item's fold over the whole call, folded as its summary row, is
-# pinned by the linked check `repl-mode phase 5 AC3`
+# Markdown item (criterion 2), shown once. The scenes draw it as its
+# source, in `repl.output`: the fixture harness registers no Markdown
+# grammar, so its parse is refused, and they are no evidence that it is
+# rendered. That is pinned by the linked check `repl-mode phase 5 AC2`
+# (`AcpTest/Linked/Acp/Repl.lean`), on a stage that parses the core's
+# Markdown fixtures, and a REPL buffer's drawing of any backend's Markdown
+# item rendered by repl's linked `renderedChecks`. The edit's tool call,
+# pending then completed, is one item drawn by the chat's view (criterion
+# 3); the scenes below show its text whole, not folded, so they are no
+# evidence of its fold: the item's fold over the whole call, folded as its
+# summary row, is pinned by the linked check `repl-mode phase 5 AC3`
 # (`AcpTest/Linked/Acp/Repl.lean`); and the REPL's status holds the title,
-# the usage
-# and the mode the session reports (criterion 6), which config's
+# the usage and the mode the session reports (criterion 6), which config's
 # `repl-status` says, since the REPL draws no header yet. `advance 50`
 # passes the REPL session job's pause after a batch (`Repl.batchPause`).
 

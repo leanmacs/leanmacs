@@ -1613,11 +1613,15 @@ sequence of the agents fake accepted by `repl-api`'s protocol model),
 `replPermitChecks`, `replRenderChecks`, `replServiceChecks` (the package
 contract), `claudeCodeChecks` (the registration), the linked `replChecks`
 (repl-api's contract through the backend on a stepped stage, a tool call
-item's fold over the whole call, folded, as added and as replaced, the
+item's fold over the whole call, folded, as added and as replaced, a
+reply streamed in two chunks one Markdown item that the core's rendered
+view renders, on a stage that parses the core's Markdown fixtures, the
 answer, the interrupt, a start cancelled while the session opens, and the policy
 and the audit log: the records of a request answered from its item and of
 one closed by the stop, and a configured policy's answer) and the
-fixtures `packages/acp/tests/headless/repl-*`.
+fixtures `packages/acp/tests/headless/repl-*`, whose fixture harness
+registers no Markdown grammar, so a Markdown item there is drawn as its
+source.
 
 ### Upgrading the SDK
 

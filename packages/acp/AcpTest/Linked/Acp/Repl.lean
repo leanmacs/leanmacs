@@ -27,6 +27,18 @@ thread (`Contract.inJob`).
   (`Contract.Driver.ofBackend`), holds, one check a property: the inputs
   `Read notes.txt.` and `Again.`, the interruptible `work`, the query
   `.complete "/" 1`, the resumable `sess-0001`, in the workspace's root.
+- **AC2**, on a stage whose syntax tree answers the core's Markdown
+  fixtures (`withConversation`'s `markdown`), over `markdownReply`: the
+  fixtures' agent reply (`Editor.Test.Markdown.agentReply`), sent in two
+  chunks of one message, is one Markdown item, `1/message/msg-1`, added
+  then appended, its text the whole reply, and the core's rendered
+  Markdown view, the one a REPL buffer draws each Markdown item through
+  (`Repl/Rendered.lean`), renders that text, its prose in `text.prose`.
+  It is acp's half: that a REPL buffer draws a Markdown item rendered,
+  whatever its backend, is repl's (its linked `renderedChecks`). The
+  fixture `repl-reply` cannot show it: the fixture harness registers no
+  Markdown grammar, so there the item is drawn as its source, in
+  `repl.output`.
 - **AC3**: the edit's tool call item, as added pending by the input `ask`
   and as replaced completed by the answer, carries the chosen view's one
   fold over the whole call, `folded`, its placeholder the call's folded
@@ -69,8 +81,9 @@ def replCheckName : String :=
   "test-repl-check"
 
 /-- A package whose command `test-repl-check` starts its job, which runs
-`work` over the backend `claude-code` and says what it returns. -/
-def checkPackage (work : ReplApi.Backend → JobM String) : Package :=
+`work` over the backend `claude-code`, then what `work` hands back on the
+editor thread, and says what that returns. -/
+def checkPackageOnEditor (work : ReplApi.Backend → JobM (EditorM String)) : Package :=
   { name := "test-repl-check"
     setup := do
       Extension.workJob ReplApi.Backend replCheckName fun backends _ _ => do
@@ -78,9 +91,18 @@ def checkPackage (work : ReplApi.Backend → JobM String) : Package :=
           | none =>
             return message s!"{replCheckName}: no backend"
           | some backend =>
-            let saw ← work backend
-            return message s!"{replCheckName}: {saw}"
+            let onEditor ← work backend
+            return do
+              let saw ← onEditor
+              message s!"{replCheckName}: {saw}"
       commandWith replCheckName fun _ => discard <| startJob replCheckName }
+
+/-- A package whose command `test-repl-check` starts its job, which runs
+`work` over the backend `claude-code` and says what it returns. -/
+def checkPackage (work : ReplApi.Backend → JobM String) : Package :=
+  checkPackageOnEditor fun backend => do
+    let saw ← work backend
+    return pure saw
 
 /-- The name of the check's command that starts its start job, keyed by its
 name, and of that job, which starts a session of the backend `claude-code`
@@ -118,6 +140,25 @@ def replScenario : ReplApiTest.Contract.Scenario :=
   { context := .workspace root, inputs := ("Read notes.txt.", "Again."), interruptible := "work"
     query := .complete "/" 1, resumable := some "sess-0001" }
 
+/-- Runs `checking`'s command `test-repl-check` on a stage over `script`,
+by default `Fake.resumable`, with the state directory `state`, the packages
+`extra` before `checking`, and the Markdown fixtures' parses with
+`markdown` (`withConversation`), steps to rest, and hands `check` what the
+job said, the fake and the stage's fakes, with the session to go on
+driving. -/
+def onReplStageOf (context : HostContext) (packages : Array Package) (checking : Package)
+    (check : Session → String → Fake → Stage.Fakes → IO Bool)
+    (state : Option System.FilePath := none) (extra : Array Package := #[])
+    (script : Fake.Script := Fake.resumable) (markdown : Bool := false) : IO Bool :=
+  withConversation context packages script (state := state) (markdown := markdown) (extra :=
+    extra.push checking) fun session fake fakes => do
+    session.ask [.reload]
+    session.ask [.open opened]
+    session.step
+    session.ask [.run replCheckName]
+    session.step
+    check session (← session.echo) fake fakes
+
 /-- Runs `work` as the check's job on a stage over `Fake.resumable`, with the
 state directory `state` and the packages `extra` before the check's own,
 steps to rest, and hands `check` what the job said, the fake and the
@@ -125,14 +166,8 @@ stage's fakes. -/
 def onReplStageWith (context : HostContext) (packages : Array Package)
     (work : ReplApi.Backend → JobM String) (check : String → Fake → Stage.Fakes → IO Bool)
     (state : Option System.FilePath := none) (extra : Array Package := #[]) : IO Bool :=
-  withConversation context packages Fake.resumable (state := state) (extra :=
-    extra.push (checkPackage work)) fun session fake fakes => do
-    session.ask [.reload]
-    session.ask [.open opened]
-    session.step
-    session.ask [.run replCheckName]
-    session.step
-    check (← session.echo) fake fakes
+  onReplStageOf context packages (checkPackage work) (fun _ => check) (state := state) (extra :=
+    extra)
 
 /-- Runs `work` as the check's job on a stage over `Fake.resumable`, steps
 to rest, and hands `check` what the job said and the fake. -/
@@ -183,6 +218,42 @@ def adds (id : String) (event : ReplApi.Event) : Bool :=
   match event with
   | .add item => item.id == id
   | _ => false
+
+/-- Whether `event` appends to the item `id`. -/
+def appendsTo (id : String) (event : ReplApi.Event) : Bool :=
+  match event with
+  | .append appended _ => appended == id
+  | _ => false
+
+/-- The Markdown text of the item `id` among `events`: its add's source,
+then each append's text; none unless it was added as Markdown. -/
+def markdownText? (events : Array ReplApi.Event) (id : String) : Option String :=
+  events.foldl
+    (fun text event =>
+      match event with
+      | .add { id := added, content := .markdown source, .. } =>
+        if added == id then some source else text
+      | .append appended more => if appended == id then text.map (· ++ more) else text
+      | _ => text)
+    none
+
+/-- The Markdown fixtures' agent reply (`Editor.Test.Markdown.agentReply`)
+in two chunks: its first paragraph, then the rest. -/
+def replyChunks : String × String :=
+  let source := Editor.Test.Markdown.agentReply.source
+  match source.splitOn "\n\n" with
+  | first :: rest => (first ++ "\n\n", "\n\n".intercalate rest)
+  | [] => (source, "")
+
+/-- `Fake.resumable`, but the prompt `md` gives `replyChunks` as two chunks
+of the message `msg-1`, then the turn's end. -/
+def markdownReply : Fake.Script :=
+  { Fake.resumable with
+    onPrompt := fun turn text =>
+      if text == "md" then
+        [.event (.chunk (some "msg-1") replyChunks.1), .event (.chunk (some "msg-1") replyChunks.2),
+          .endTurn "end_turn"]
+      else Fake.resumable.onPrompt turn text }
 
 /-- The `asked` line of the request the table's `ask` parks as ticket
 `ticket` of turn `turn`, held by REPL session `session`. -/
@@ -262,6 +333,32 @@ def replChecks (context : HostContext) (packages : Array Package) : List Check :
                 return s!"held {held}: {saw}")
               fun echo _ => saw (says echo s!"{replCheckName}: held true") echo }) ++
     [{  name :=
+          "repl-mode phase 5 AC2: a reply streamed in two chunks of one message is one Markdown item, added then appended, its text the whole reply, which the core's rendered Markdown view, the one a REPL buffer draws a Markdown item through, renders with its prose in text.prose"
+        run := do
+          onReplStageOf context packages (script := markdownReply) (markdown := true)
+              (checkPackageOnEditor fun backend => do
+                let .ok started ←
+                  backend.start { context := .workspace root } | return pure "not started"
+                let n := started.session
+                discard <| backend.order n (.input "md")
+                let events ← takeUntil backend n fun event => event matches .turnEnded _
+                stopRepl backend n
+                let id := "1/message/msg-1"
+                let added := (events.filter (adds id)).size
+                let appended := (events.filter (appendsTo id)).size
+                let some text := markdownText? events id
+                  | return pure s!"no Markdown item {id}: {repr events}"
+                let whole := text == Editor.Test.Markdown.agentReply.source
+                return do
+                  match ← Editor.Markdown.renderDocument text with
+                  | .error _ =>
+                    return s!"added {added}, appended {appended}, whole {whole}, its parse refused"
+                  | .ok doc =>
+                    let faces := doc.richText.spans.map (·.face.name)
+                    return s!"added {added}, appended {appended}, whole {whole}, prose {faces.contains "text.prose"}")
+              fun _ echo _ _ =>
+              saw (says echo "added 1, appended 1, whole true, prose true") echo },
+      { name :=
           "repl-mode phase 5 AC4: agent-answer 1 allow-once <n>, as a REPL item's option span runs it, sends the agents session the answer, and the permission item is replaced in its answered form"
         run := do
           onReplStage context packages
