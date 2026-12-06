@@ -1,0 +1,49 @@
+# A REPL buffer on acp's backend for Claude Code (repl-mode phase 5), run
+# stepped by the fixture harness (`fixture-test`; docs/dev-practices/
+# headless-mode.md, "A package's fixtures"): its service `agents` is
+# agents-api's fake over the fixtures' script (`AgentsApiTest.FixtureSupport`),
+# its Lean service `acp-repl` made over the stepped completions, and its
+# agent's child the process fake's, paused for ever (`AcpTest.FixtureSupport`).
+# It is stepped only. What it prints must be exactly `expected`.
+#
+# `:repl claude-code` opens the REPL in the workspace `/work/lean` of the
+# file opened. The input `Read notes.txt.` is answered by the conversation
+# script's turn: the reply `Done.`, sent in two chunks of one message, is one
+# rendered Markdown item (criterion 2); the edit's tool call, pending then
+# completed, is one item drawn by the chat's view, shown folded as its
+# summary (criterion 3); and the REPL's status holds the title, the usage
+# and the mode the session reports (criterion 6), which config's
+# `repl-status` says, since the REPL draws no header yet. `advance 50`
+# passes the REPL session job's pause after a batch (`Repl.batchPause`).
+
+reload
+settle
+
+key : Semicolon shift
+commit e /work/lean/notes.txt
+key <Enter> Enter -
+settle
+
+key : Semicolon shift
+commit repl claude-code
+key <Enter> Enter -
+settle
+advance 50
+settle
+scene
+
+key i KeyI -
+commit Read notes.txt.
+key <Escape> Escape -
+key : Semicolon shift
+commit repl-send
+key <Enter> Enter -
+settle
+advance 50
+settle
+advance 50
+settle
+scene
+
+run repl-status
+scene

@@ -1,0 +1,40 @@
+# A REPL buffer on acp's backend resuming an agent's session (repl-mode
+# phase 5's criterion 8), run stepped by the fixture harness on the fakes of
+# `repl-reply` (its script says how). repl's own resume route is phase 6's,
+# so config registers `claude-code-resumed`, acp's backend for Claude Code
+# whose start names `sess-0001`, which the fake's store holds: its history,
+# the user's `Read notes.txt.`, the reply `Done.` and the edit, is replayed
+# before the first turn. The input `Again.` is answered by a reply that
+# reuses the replayed reply's message id, `Done.` again, which is an item of
+# its own after the input, the replayed one unchanged.
+
+reload
+settle
+
+key : Semicolon shift
+commit e /work/lean/notes.txt
+key <Enter> Enter -
+settle
+
+key : Semicolon shift
+commit repl claude-code-resumed
+key <Enter> Enter -
+settle
+advance 50
+settle
+advance 50
+settle
+scene
+
+key i KeyI -
+commit Again.
+key <Escape> Escape -
+key : Semicolon shift
+commit repl-send
+key <Enter> Enter -
+settle
+advance 50
+settle
+advance 50
+settle
+scene

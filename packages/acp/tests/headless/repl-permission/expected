@@ -1,0 +1,42 @@
+reload 1: installed, 1 files, 0 commands
+key arrived: : Semicolon shift
+key arrived: <Enter> Enter -
+job 1 load-file: started
+job 1 load-file: ok
+job 2 find-workspace: started
+job 2 find-workspace: ok
+job 3 find-mode-markers: started
+job 3 find-mode-markers: ok
+key arrived: : Semicolon shift
+key arrived: <Enter> Enter -
+job 4 repl-session: started
+job 4 repl-session: ok
+job 5 acp-repl-session: started
+job 4 repl-session: ok
+job 4 repl-session: ok
+key arrived: i KeyI -
+key arrived: <Escape> Escape -
+key arrived: : Semicolon shift
+key arrived: <Enter> Enter -
+job 6 repl-order: started
+job 6 repl-order: ok
+job 4 repl-session: ok
+job 4 repl-session: ok
+scene 0x0, focused 4, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "", scroll 0, selections 0..0, padding 8 8
+status 0 in mode-line.inactive: mode-line.inactive "notes.txt" +4, mode-line.inactive "/work/lean" +4 | mode-line.inactive "1:1" +4, mode-line.inactive "All" +4
+view 4 0,0 0x0: "> ask\n[-] edit: Edit notes.txt (pending) /work/example/notes.txt\n  /work/example/notes.txt\n    - beta\n    \\ no line feed at end\n    + gamma\n    \\ no line feed at end\n? permission 1: Edit notes.txt [Yes, Yes, for this session, No]\n> ", scroll 0, selections 6..6, padding 8 8
+decorations 4: text.link 41..64 repl.prompt 0..2 repl.input 2..5 agent.tool-output 65..166 diff.header 67..90 diff.removed 95..101 diff.added 132..139
+status 4 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "*repl: claude-code lean*" +4, mode-line.modified "●" +4 | mode-line.secondary "repl" +4, mode-line.secondary "2:1" +4, mode-line.secondary "22%" +4
+key arrived: / Slash -
+key arrived: <Enter> Enter -
+key arrived: <Enter> Enter -
+job 7 acp-repl-answer: started
+job 7 acp-repl-answer: ok
+job 4 repl-session: ok
+scene 0x0, focused 4, echo "", echo padding 8, preedit -, theme "default"
+view 0 0,0 0x0: "", scroll 0, selections 0..0, padding 8 8
+status 0 in mode-line.inactive: mode-line.inactive "notes.txt" +4, mode-line.inactive "/work/lean" +4 | mode-line.inactive "1:1" +4, mode-line.inactive "All" +4
+view 4 0,0 0x0: "> ask\n[-] edit: Edit notes.txt (completed) /work/example/notes.txt\n  /work/example/notes.txt\n      alpha\n    - beta\n    + gamma\n? permission 1: Edit notes.txt [Yes, Yes, for this session, No] (answered Yes)\n> ", scroll 0, selections 160..160, padding 8 8
+decorations 4: text.link 43..66 repl.prompt 0..2 repl.input 2..5 agent.tool-output 67..128 diff.header 69..92 diff.removed 109..115 diff.added 120..127
+status 4 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buffer "*repl: claude-code lean*" +4, mode-line.modified "●" +4 | mode-line.secondary "repl" +4, mode-line.secondary "7:33" +4, mode-line.secondary "87%" +4

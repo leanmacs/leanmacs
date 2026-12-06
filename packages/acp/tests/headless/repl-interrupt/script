@@ -1,0 +1,40 @@
+# A REPL buffer on acp's backend interrupted mid-turn (repl-mode phase 5's
+# criterion 5), run stepped by the fixture harness on the fakes of
+# `repl-reply` (its script says how). The input `work` gives a chunk and a
+# shell command in progress and leaves its turn open; `:repl-interrupt`
+# orders the interrupt, which sends the agent its cancel, and the turn ends
+# interrupted, which the fake gives only on a cancel.
+
+reload
+settle
+
+key : Semicolon shift
+commit e /work/lean/notes.txt
+key <Enter> Enter -
+settle
+
+key : Semicolon shift
+commit repl claude-code
+key <Enter> Enter -
+settle
+advance 50
+settle
+
+key i KeyI -
+commit work
+key <Escape> Escape -
+key : Semicolon shift
+commit repl-send
+key <Enter> Enter -
+settle
+advance 50
+settle
+scene
+
+key : Semicolon shift
+commit repl-interrupt
+key <Enter> Enter -
+settle
+advance 50
+settle
+scene

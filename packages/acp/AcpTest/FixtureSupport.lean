@@ -6,8 +6,9 @@ import Editor.Test.Fixture.Support
 
 What `acp` brings to the stepped fixture harness of a set that holds it
 (`Editor.Test.Fixture.Support`, `lean/Editor/Test/Fixture/Support.lean`):
-the setup of its conversation fixture (`tests/headless/conversation/`),
-whose git answers as outside a repository in the run's working directory,
+the setup of its conversation fixture (`tests/headless/conversation/`) and
+of its REPL fixtures (`tests/headless/repl-*/`, a REPL buffer on acp's
+backend), each of whose git answers as outside a repository in the run's working directory,
 `/work/lean`, which is a workspace by its marker `lakefile.lean` and holds
 `notes.txt`, the file the fixture opens, and whose
 agent's child is the process fake's, started with exactly the command the
@@ -32,12 +33,22 @@ def conversationScript : String :=
 def agentChild : Process.StreamScript :=
   { command := Acp.claudeCode.command defaultWorkingDirectory, steps := #[.pause 1000000000] }
 
-/-- The setup of the conversation fixture. -/
+/-- The REPL fixtures' scripts, from the repository's root: a REPL buffer
+on acp's backend for Claude Code, answering, asking permission, interrupted
+and resumed. -/
+def replScripts : Array String :=
+  #["repl-reply", "repl-permission", "repl-interrupt", "repl-resume"].map fun name =>
+    s!"packages/acp/tests/headless/{name}/script"
+
+/-- The setup each fixture of acp's shares: git outside a repository, the
+agent's child paused for ever, and the workspace's marker and `notes.txt`
+in the working directory. -/
+def setup : Setup :=
+  { processes := { gitOutside defaultWorkingDirectory with streams := #[agentChild] }
+    workingEntries := #["lakefile.lean", "notes.txt"] }
+
+/-- The setups of the conversation fixture and the REPL fixtures. -/
 def support : Support :=
-  { name := "acp"
-    setups :=
-      #[(conversationScript,
-          { processes := { gitOutside defaultWorkingDirectory with streams := #[agentChild] }
-            workingEntries := #["lakefile.lean", "notes.txt"] })] }
+  { name := "acp", setups := #[(conversationScript, setup)] ++ replScripts.map (·, setup) }
 
 end AcpTest.FixtureSupport

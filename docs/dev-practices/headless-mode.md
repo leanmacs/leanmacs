@@ -2488,6 +2488,16 @@ status 0 in mode-line.active: mode-line.state.normal "NORMAL" +8, mode-line.buff
   its agent's child the process fake's, paused for ever, from `acp`'s. It
   is stepped only: through the CLI it would start the user's real
   `claude-agent-acp`.
+- **The REPL fixtures on acp's backend are `acp`'s** (repl-mode phase 5):
+  `packages/acp/tests/headless/repl-reply`, `repl-permission`,
+  `repl-interrupt` and `repl-resume`, on the same fakes, each opening
+  `notes.txt` and running `:repl claude-code` in its workspace: a reply as
+  one rendered item and the tool call drawn by the chat's view, the status
+  said by config's `repl-status`; a permission request answered by
+  following its `Yes` span; a turn interrupted mid-flight; and, through
+  config's `claude-code-resumed`, whose start names `sess-0001`, a resumed
+  history and a new turn's reply of its own. The service `acp-repl` is
+  made by the harness over its stepped completions.
 - **The server-table fixture is `lsp`'s**:
   `packages/lsp/tests/headless/server-table`, whose config registers a
   TOML server, `taplo lsp stdio` rooted at `taplo.toml`, beside the Lean
