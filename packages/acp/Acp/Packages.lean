@@ -1,5 +1,6 @@
 import Acp.Conversation
 import Acp.Real
+import Acp.Repl.Service
 import Editor.Package
 
 /-!
@@ -7,7 +8,10 @@ import Editor.Package
 
 One, `acp`, which brings the service `agents` (`agents-api`'s, over the
 crate, `Acp.Real.service`), which the program's edge hands the job runner
-(`Package.services`, `Headless.shipped`), and registers the conversation
+(`Package.services`, `Headless.shipped`), and the service `acp-repl`
+written in Lean (`Package.leanServices`, `Acp/Repl/Service.lean`), which
+holds the sessions of its REPL backend and which each host makes over its
+runner's completions, and registers the conversation
 (`Acp.setup`, `Acp/Conversation.lean`): Claude Code's adapter at
 `AgentsApi.Agent`, the default view at `AgentsApi.ConversationView`, the
 default policy, which asks, at `AgentsApi.PermissionPolicy`, the session
@@ -25,7 +29,8 @@ namespace Acp
 
 /-- The package `acp`. -/
 def package : Editor.Package :=
-  { name := "acp", setup := Acp.setup, services := #[Real.service] }
+  { name := "acp", setup := Acp.setup, services := #[Real.service]
+    leanServices := #[Repl.Service.maker] }
 
 /-- The packages of the Lake package `acp`: `acp`. -/
 def packages : Array Editor.Package :=

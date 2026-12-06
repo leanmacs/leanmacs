@@ -20,6 +20,7 @@ import AcpTest.Acp.Permissions.Policy
 import AcpTest.Acp.Permissions.Queue
 import AcpTest.Acp.Repl.Map
 import AcpTest.Acp.Repl.Render
+import AcpTest.Acp.Repl.Service
 import AcpTest.Acp.Repl.State
 import AcpTest.Acp.Service
 import AcpTest.Acp.Table.List
@@ -136,7 +137,11 @@ test modules and runs their checks:
   renders owed, its waits, its turns and its end (`Acp/Repl/State.lean`);
 - `replRenderChecks`: a tool call and a permission request drawn for a REPL
   item, the request's option spans naming the REPL session
-  (`Acp/Repl/Render.lean`).
+  (`Acp/Repl/Render.lean`);
+- `replServiceChecks`: the service `acp-repl` written in Lean, its
+  requests' codec, its waits over a completer the check records, and the
+  job port's package contract on the stepped runner
+  (`Acp/Repl/Service.lean`).
 
 The service over the real crate, with `agents-api`'s contract, is the
 linked test's (`AcpTest/Linked.lean`).
@@ -166,7 +171,8 @@ def AcpTest.checks : List AcpTest.Check :=
     AcpTest.visitChecks ++
     AcpTest.replMapChecks ++
     AcpTest.replStateChecks ++
-    AcpTest.replRenderChecks
+    AcpTest.replRenderChecks ++
+    AcpTest.replServiceChecks
 
 /-- Runs the checks and prints each that failed; the exit status is 1 when
 one did. -/
