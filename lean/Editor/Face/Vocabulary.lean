@@ -45,9 +45,10 @@ check (`Themes.problems`, `Editor/Theme/Check.lean`) holds that it does.
   `agent.tool-output`; acp's default view,
   `packages/acp/Acp/Conversation/View.lean`) and a tool call's diff
   (`diff.header`, `diff.added`, `diff.removed`, drawn by the same view), a
-  REPL buffer's prompt, sent inputs and items by kind (`repl.prompt`,
-  `repl.input`, `repl.output`, `repl.error`, `repl.result`,
-  `repl.diagnostic`, `repl.note`; `packages/repl/Repl/Render.lean`), the
+  REPL buffer's prompt, sent inputs, items by kind and queued inputs
+  (`repl.prompt`, `repl.input`, `repl.output`, `repl.error`,
+  `repl.result`, `repl.diagnostic`, `repl.note`, `repl.queued`;
+  `packages/repl/Repl/Render.lean`), the
   matches of the last search (`Loop.searchMatchFace`), a session at point's
   region while it holds the chosen candidate's text (`completion-preview`,
   `Loop.atPointPreviewFace`), the tab bar's
@@ -377,7 +378,10 @@ def vocabulary : Array Entry :=
           "A diagnostic item, after its line and column, in a REPL buffer's transcript, a span the REPL's layout sets (`packages/repl/Repl/Render.lean`, `diagnosticFace`)." },
       { name := ⟨"repl.note"⟩
         meaning :=
-          "A note in a REPL buffer's transcript: a note item, a turn's ending that did not complete, the session's end and a restart, a span the REPL's layout sets (`packages/repl/Repl/Render.lean`, `noteFace`)." }] ++
+          "A note in a REPL buffer's transcript: a note item, a turn's ending that did not complete, the session's end and a restart, a span the REPL's layout sets (`packages/repl/Repl/Render.lean`, `noteFace`)." },
+      { name := ⟨"repl.queued"⟩
+        meaning :=
+          "An input sent while a turn was in flight and not yet sent, in a REPL buffer's queue after its transcript, a span the REPL's layout sets (`packages/repl/Repl/Render.lean`, `queuedFace`)." }] ++
     markupEntries ++ syntaxEntries ++
     #[{ name := ⟨"diff.added"⟩
         meaning :=

@@ -245,7 +245,7 @@ def faceVocabularyChecks : List Check :=
               (Theme.builtin.filter (·.name == ⟨name⟩)).map (·.face) == #[face] &&
               face.family.isNone) },
     { name :=
-        "the REPL buffer's faces are in the vocabulary, each with a meaning naming repl's layout, and the built-in theme defines each once: the prompt bold in cyan, the input in the strong ink, output in the ink, an error red, a result green, a diagnostic orange and a note faint and italic"
+        "the REPL buffer's faces are in the vocabulary, each with a meaning naming repl's layout, and the built-in theme defines each once: the prompt bold in cyan, the input in the strong ink, output in the ink, an error red, a result green, a diagnostic orange, a note faint and italic, and a queued input faint"
       run :=
         let palette := Palette.placeholder
         let faces : List (String × Face) :=
@@ -255,7 +255,8 @@ def faceVocabularyChecks : List Check :=
             ("repl.error", { foreground := some palette.red }),
             ("repl.result", { foreground := some palette.green }),
             ("repl.diagnostic", { foreground := some palette.orange }),
-            ("repl.note", { foreground := some palette.faint, slant := some .italic })]
+            ("repl.note", { foreground := some palette.faint, slant := some .italic }),
+            ("repl.queued", { foreground := some palette.faint })]
         pure
           (faces.all fun (name, face) =>
             (Face.vocabulary.find? (·.name == ⟨name⟩)).any
