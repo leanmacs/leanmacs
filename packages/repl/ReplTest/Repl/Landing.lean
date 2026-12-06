@@ -12,7 +12,8 @@ transcript's last row, and is dropped when it does not, a turn with no
 output alike, and a turn whose first output and end come in one write
 first places the cursor and then ends as the end says; and a landing whose
 head moved, or whose view's selection is not collapsed, is dropped, so that
-view is never moved. The test driver's root, `ReplTest/Model.lean`, runs
+view is never moved; and a landing whose placed byte a write moved, with its
+view's head, moves with it (`moved`), so it keeps. The test driver's root, `ReplTest/Model.lean`, runs
 them.
 -/
 
@@ -74,6 +75,17 @@ def landingChecks : List Check :=
             (awaiting.step 40 false (some 46) false false == .drop &&
               landed.step 46 false (some 46) true true == .drop &&
               awaiting.step 40 false none true true == .drop)
-            "selection" }]
+            "selection" },
+    { name :=
+        "a landing placed where a write moved its view's head moves with it, one placed elsewhere is left, and a moved landing then keeps on an unchanged output start"
+      run := do
+        let moved := awaiting.moved 40 52
+        let movedLanded := landed.moved 46 58
+        saw
+            (moved == { awaiting with placed := 52 } && awaiting.moved 41 52 == awaiting &&
+              movedLanded == { landed with placed := 58 } &&
+              moved.step 52 true none false false == .keep &&
+              movedLanded.step 58 true (some 58) false false == .keep)
+            s!"{repr moved} {repr movedLanded}" }]
 
 end ReplTest

@@ -14,6 +14,11 @@ next write whatever it was before. A following view's scroll aims for the
 later of its cursor and the transcript's last byte (`target`), and is kept
 when the last row's start is among the rows it shows (`shown`); a kept
 view's top row is put back at its row and column, clamped (`keptPoint`).
+Through item-by-item writes (`through`), a kept point before every write
+keeps its offset, one at or after a write's stop moves by the length change
+of the writes before it and so keeps its text, and one inside a write keeps
+its row and column relative to the write's first row, clamped to the
+piece's rows; a single write over everything gives `keptPoint`'s answer.
 The test driver's root, `ReplTest/Model.lean`, runs them.
 -/
 
@@ -69,6 +74,79 @@ def followChecks : List Check :=
             (keptPoint 2 3 5 10 == (2, 3) && keptPoint 7 3 5 10 == (4, 3) &&
               keptPoint 2 12 5 10 == (2, 10) &&
               keptPoint 0 0 0 0 == (0, 0))
-            s!"{keptPoint 7 3 5 10}" }]
+            s!"{keptPoint 7 3 5 10}" },
+    { name := "through keeps a point before every write's range at its offset"
+      run := do
+        let writes : Array Spliced :=
+          #[{ start := 20, stop := 30, startRow := 3, stopRow := 5, length := 4, rows := 1 }]
+        saw (through writes 10 1 2 == .at 10 && through writes 19 2 0 == .at 19)
+            s!"{repr (through writes 10 1 2)}" },
+    { name :=
+        "through moves a point at or after a write's stop by the length change of the writes before it: a point on after, below a write that grows one row into three, keeps the text after"
+      run := do
+        let before := "> go\nrunning\nafter\n"
+        let piece := "done\nwith\nthree rows\n"
+        let after := "> go\n" ++ piece ++ "after\n"
+        let writes : Array Spliced :=
+          #[{ start := 5, stop := 13, startRow := 1, stopRow := 2, length := piece.utf8ByteSize
+              rows := rowsOf piece }]
+        let kept := through writes 13 2 0
+        let at_ :=
+          match kept with
+          | .at offset => offset
+          | .point .. => 0
+        saw
+            ((before.drop 13).toString.startsWith "after" &&
+              (after.drop at_).toString.startsWith "after" &&
+              through writes 15 2 2 == .at (15 + piece.utf8ByteSize - 8))
+            s!"{repr kept}" },
+    { name :=
+        "through keeps a point inside a write at its row and column relative to the range's first row, its row clamped to the piece's rows, the rows of an earlier write counted"
+      run := do
+        let one : Array Spliced :=
+          #[{ start := 5, stop := 30, startRow := 1, stopRow := 5, length := 12, rows := 2 }]
+        let two : Array Spliced :=
+          #[{ start := 20, stop := 30, startRow := 4, stopRow := 6, length := 6, rows := 3 },
+            { start := 0, stop := 5, startRow := 0, stopRow := 1, length := 10, rows := 2 }]
+        let deleted : Array Spliced :=
+          #[{ start := 20, stop := 30, startRow := 4, stopRow := 6, length := 0, rows := 0 },
+            { start := 0, stop := 5, startRow := 0, stopRow := 1, length := 10, rows := 2 }]
+        saw
+            (through one 8 1 3 == .point 1 3 && through one 25 4 7 == .point 2 7 &&
+              through two 22 4 2 == .point 5 2 &&
+              through two 27 5 1 == .point 6 1 &&
+              through deleted 25 5 1 == .at 25)
+            s!"{repr (through two 22 4 2)} {repr (through deleted 25 5 1)}" },
+    { name := "a single write over everything gives exactly keptPoint's answer, phase 2's rule"
+      run := do
+        let cases : List (Nat × Nat × Nat × Nat) :=
+          [(2, 3, 5, 10), (7, 3, 5, 10), (2, 12, 5, 10), (0, 0, 1, 0)]
+        saw
+            (cases.all fun (row, column, count, rowLength) =>
+              let writes : Array Spliced :=
+                #[{ start := 0, stop := 100, startRow := 0, stopRow := 9, length := 80,
+                    rows := count }]
+              match through writes 50 row column with
+              | .point placed at_ =>
+                keptPoint placed at_ count rowLength == keptPoint row column count rowLength
+              | .at _ => false)
+            "single" },
+    { name := "writes given in descending start are each counted once, whatever their count"
+      run := do
+        let writes : Array Spliced :=
+          #[{ start := 40, stop := 40, startRow := 8, stopRow := 8, length := 6, rows := 1 },
+            { start := 20, stop := 25, startRow := 4, stopRow := 5, length := 15, rows := 3 },
+            { start := 5, stop := 10, startRow := 1, stopRow := 2, length := 0, rows := 0 }]
+        saw
+            (through writes 2 0 2 == .at 2 && through writes 12 2 2 == .at 7 &&
+              through writes 30 6 0 == .at 35 &&
+              through writes 40 8 0 == .at 51 &&
+              through writes 45 8 5 == .at 56 &&
+              through writes 22 4 2 == .point 3 2)
+            s!"{repr (through writes 40 8 0)} {repr (through writes 22 4 2)}" },
+    { name := "the rows of a written text are its line feeds, and one more for a last row with none"
+      run := do
+        saw (rowsOf "" == 0 && rowsOf "a\n" == 1 && rowsOf "a\nb\n" == 2 && rowsOf "a\n> " == 2)
+            s!"{rowsOf "a\n> "}" }]
 
 end ReplTest

@@ -28,10 +28,23 @@ wiring reads the cursors, the rows and the scroll anchors, and places them.
   the least movement; otherwise it is placed so that the row of `target`,
   the later of the cursor and that byte, is the view's last.
 - **A kept view's selection and scroll.** Both ends of its selection's
-  primary range, and its scroll anchor, are read as points before the
-  write and put back after it, each at its row, clamped to the last line,
-  and its column, clamped to the row's length (`keptPoint`). An end in the
-  input area is left where the core keeps it.
+  primary range, and its scroll anchor, are read before the writes, each
+  as its offset, row and column, and placed after them through every write
+  (`through`; the writes are a redraw's, `Repl/Redraw.lean`, disjoint and
+  in descending start, each described by its range, its rows and its
+  piece's length and rows, `Spliced`):
+  - before every write's range, at the same offset;
+  - at or after a write's stop, moved by the byte length change of every
+    write before it, so it stays on the same text: a replace of an item
+    above the cursor that changes its row count leaves the cursor, and the
+    top row, on the text they were on;
+  - inside a write's range, at the same row and column relative to the
+    range's first row, clamped to the written piece's rows, and then to
+    the last line and the row's length (`keptPoint`). A whole write is one
+    range over everything, so it keeps phase 2's rule exactly, and a
+    streamed item holding the cursor holds its row and column.
+
+  An end in the input area is left where the core keeps it.
 
 Pinned by `ReplTest.followChecks`.
 -/
@@ -87,5 +100,64 @@ back to: at `row`, clamped to the last of `count` lines, and at `column`,
 clamped to `rowLength`, the length of that clamped row (the module docs). -/
 def keptPoint (row column count rowLength : Nat) : Nat × Nat :=
   (min row (count - 1), min column rowLength)
+
+/-- A write as the kept rule reads it (the module docs, "A kept view's
+selection and scroll"): the bytes `start` to `stop` of the text before the
+writes, on the rows `startRow` to `stopRow`, rewritten with a piece of
+`length` bytes over `rows` rows (`rowsOf`). -/
+structure Spliced where
+  /-- The first byte written, of the text before the writes. -/
+  start : Nat
+  /-- The byte the written range stops at, of the text before the writes. -/
+  stop : Nat
+  /-- The row `start` is on, before the writes. -/
+  startRow : Nat
+  /-- The row `stop` is on, before the writes. -/
+  stopRow : Nat
+  /-- The written piece's byte length. -/
+  length : Nat
+  /-- The written piece's rows. -/
+  rows : Nat
+  deriving DecidableEq, Repr
+
+/-- Where a kept point goes after the writes (`through`). -/
+inductive Kept where
+  /-- At this byte of the text after the writes. -/
+  | at (offset : Nat)
+  /-- At this row and column of the text after the writes, clamped to the
+  text's lines and the row's length as `keptPoint` clamps. -/
+  | point (row column : Nat)
+  deriving DecidableEq, Repr
+
+/-- The rows a written text spans: its line feeds, and one more for a last row
+that has none. -/
+def rowsOf (text : String) : Nat :=
+  let feeds := (text.toList.filter (· == '\n')).length
+  if text.isEmpty || text.endsWith "\n" then feeds else feeds + 1
+
+/-- How far the writes among `writes` move a byte after them. -/
+private def bytesMoved (writes : Array Spliced) : Int :=
+  writes.foldl (fun moved write => moved + write.length - (write.stop - write.start : Nat)) 0
+
+/-- How far the writes among `writes` move a row after them. -/
+private def rowsMoved (writes : Array Spliced) : Int :=
+  writes.foldl (fun moved write => moved + write.rows - (write.stopRow - write.startRow : Nat)) 0
+
+/-- Where a kept point at `offset`, on `row` at `column` before the writes,
+goes after `writes`, disjoint and in descending start (the module docs):
+before every write's range, at the same offset; at or after a write's stop,
+moved by the length change of every write before it, so it stays on the same
+text; inside a write's range, at the same row and column relative to the
+range's first row, clamped to the piece's rows. -/
+def through (writes : Array Spliced) (offset row column : Nat) : Kept :=
+  match writes.find? fun write => write.start ≤ offset && offset < write.stop with
+  | none => .at (offset + bytesMoved (writes.filter (·.stop ≤ offset))).toNat
+  | some write =>
+    let earlier := writes.filter (·.stop ≤ write.start)
+    if write.rows == 0 then .at (write.start + bytesMoved earlier).toNat
+    else
+      .point
+        ((write.startRow + rowsMoved earlier).toNat + min (row - write.startRow) (write.rows - 1))
+        column
 
 end Repl.Generated.Follow

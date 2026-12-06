@@ -28,6 +28,10 @@ steps each landing of a buffer after each write (`Landing.step`).
 - **A landing is live** only while the view's selection is collapsed and
   its head is where the landing last placed it. A moved cursor, or a
   selection being made, drops it (`drop`), and nothing moves that view.
+- **A write that moves the view's head** (a replace of an item above it,
+  `Repl/Generated.lean`) moves a landing placed at the head before the
+  write to the head after it (`moved`), so the landing stays live: the
+  cursor is still where the landing put it, on the same text.
 - **Only the sending view** gets a landing: every other view of the buffer
   follows if its cursor is in the input area and is kept otherwise.
 
@@ -102,5 +106,11 @@ def Landing.step (landing : Landing) (head : Nat) (collapsed : Bool) (outputStar
               placed := offset, stage := .landed }
         else if lastShown then .toInput else .drop)
     | _, _ => if !ended then .keep else if lastShown then .toInput else .drop
+
+/-- `landing` after a write that moved its view's head from `before` to
+`after`: placed at `after` when it was placed at `before`, and as it was
+otherwise (the module docs). -/
+def Landing.moved (landing : Landing) (before after : Nat) : Landing :=
+  if landing.placed == before then { landing with placed := after } else landing
 
 end Repl
