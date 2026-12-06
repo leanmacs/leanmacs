@@ -235,7 +235,9 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
   not running; `r` asks `Rename 1: ` prefilled with the name
   (`test-probe-prompt-text`), the new name emptied in first with the kit's
   `minibuffer-delete-to-start`, the prefilled name accepted as it is pins
-  it, and an empty answer gives the derived name back (`test-facts`); `x`
+  it, and an empty answer gives the derived name back (`test-facts`); the
+  typed `agent-list-answer <option-id>` and `agent-list-rename <name>`
+  act on the row straight away with no prompt; `x`
   refuses a running session and hides an ended one, its count going
   (criterion 3); `/` narrows the list by name and, answered empty, shows
   every row again; `N` opens `agent-new` (`test-probe-transient`); `g`
@@ -2969,6 +2971,46 @@ def listKeyChecks (context : HostContext) (packages : Array Package) : List Chec
                 says derivedFacts "1|claude-code 1|-|" &&
                 says pinned "1|claude-code 1|claude-code 1|")
               s!"asked {asked}; renamed {renamed} {renamedFacts}; prefilled {prefilled}; derived {derived} {derivedFacts}; pinned {pinned}" },
+    { name :=
+        "phase 4's criterion 1, typed answer: agent-list-answer allow-once on a waiting row sends that option to its session's pending request with no prompt"
+      run :=
+        withConversation context packages Fake.table fun session fake _ => do
+          session.ask [.reload]
+          session.ask [.open opened]
+          session.step
+          unless ← startedWith session "ask" do
+            return false
+          settledAfter session
+          unless ← exStepped session Acp.Conversation.listName do
+            return false
+          unless ← onAgent session 1 do
+            return false
+          unless ← exStepped session s!"{Acp.Conversation.listAnswerName} allow-once" do
+            return false
+          let prompt ← promptTextOf session
+          settledAfter session
+          let orders ← ordersOf fake
+          saw
+              (says prompt "prompt-text: none" &&
+                orders == #[.prompt "ask", .answer 1 "allow-once"])
+              s!"prompt {prompt}; orders {repr orders}" },
+    { name :=
+        "phase 4's criterion 1, typed rename: agent-list-rename with a name renames the row and its record with no prompt"
+      run :=
+        withConversation context packages Fake.table fun session _ _ => do
+          unless ← workingAndIdle session do
+            return false
+          unless ← onAgent session 1 do
+            return false
+          unless ← exStepped session s!"{Acp.Conversation.listRenameName} Fix flake" do
+            return false
+          let prompt ← promptTextOf session
+          let renamed ← listLines session
+          let renamedFacts ← factsText session
+          saw
+              (says prompt "prompt-text: none" && renamed[4]? == some (workingRow "Fix flake") &&
+                says renamedFacts "1|Fix flake|Fix flake|")
+              s!"prompt {prompt}; renamed {renamed} {renamedFacts}" },
     { name :=
         "phase 4's criterion 3: x on a running session is refused with a message, the row and the record unchanged; once k stopped it, x hides its row and its count goes"
       run :=
