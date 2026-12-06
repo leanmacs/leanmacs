@@ -35,7 +35,8 @@ they were.
   buffer not counting; `q` refused for unsaved changes and for a save in
   flight; `q!` closing discarding; `wq` closing once the save is written,
   refused for an edit made while it ran, closing nothing for a refused
-  save; and `q` with no buffers implementation; the prompt's candidates,
+  save, quitting when the buffer has become the last by then, and doing
+  nothing more when the buffer is gone by then; and `q` with no buffers implementation; the prompt's candidates,
   the `:!` history then the bound names; a bang line, on `shell-api`'s
   fake: what it hands `shell-command` and `shell-filter`, a range that
   resolves to no lines, and `:!` with nothing after it; that the package

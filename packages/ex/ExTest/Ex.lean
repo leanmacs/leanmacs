@@ -768,6 +768,43 @@ def exChecks : List Check :=
                   (showing settled).map (·.buffer.isModified) == some true &&
                   !settled.stopped },
         { name :=
+            "the ex name wq on a buffer that is not the last, which has become the last when the save is finished, quits: wq on crlf.txt, then b note.txt and q close note.txt while the save is in flight; once it is finished the file holds the buffer's text and the driver has stopped"
+          run :=
+            pure <|
+              match exTwoOpen with
+              | none => false
+              | some two =>
+                let path := inFiles "crlf.txt"
+                let (asked, _) := fedTo two ([.commit "x"] ++ exLine "wq")
+                let (alone, _) := fedTo asked (exLine "b note.txt" ++ exLine "q")
+                let settled := hostedSettled alone
+                asked.pending.size == 1 && !hasBuffer alone "note.txt" &&
+                  hasBuffer alone "crlf.txt" &&
+                  !alone.stopped &&
+                  !alone.loop.state.quitting &&
+                  (bytesOf settled path).map (·.size) == some (mostlyCrlf.size + 1) &&
+                  settled.stopped },
+        { name :=
+            "the ex name wq on a buffer that is not the last, which is gone when the save is finished, does nothing more: wq on crlf.txt, then q! closes it while the save is in flight and bd closes note.txt, leaving no file's buffer; once the save is finished the file holds the buffer's text and the driver has not stopped"
+          run :=
+            pure <|
+              match exTwoOpen with
+              | none => false
+              | some two =>
+                let path := inFiles "crlf.txt"
+                let (asked, _) := fedTo two ([.commit "x"] ++ exLine "wq")
+                let (discarded, _) := fedTo asked (exLine "q!")
+                let (emptied, _) := fedTo discarded (exLine "bd")
+                let settled := hostedSettled emptied
+                asked.pending.size == 1 && !hasBuffer discarded "crlf.txt" &&
+                  shownName discarded == some "note.txt" &&
+                  !discarded.stopped &&
+                  !hasBuffer emptied "note.txt" &&
+                  !emptied.stopped &&
+                  (bytesOf settled path).map (·.size) == some (mostlyCrlf.size + 1) &&
+                  !settled.stopped &&
+                  !settled.loop.state.quitting },
+        { name :=
             "the ex name wq on a buffer that is not the last, with its file changed behind the editor: the save is refused, the echo area says so by the save command's message, and nothing closes"
           run :=
             pure <|
