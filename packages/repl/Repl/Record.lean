@@ -30,9 +30,10 @@ The records are kept in the unscoped store `repl-sessions` (`store`), so
 they survive a reload of config, and are not kept across a restart, where
 their buffers are gone too. A record is written as command arguments with
 repl-api's codec (`ReplApi/Arguments.lean`), its transcript's items among
-them, and kept in the store as those arguments mapped one to one to a
-`Value` (`Record.encode`), so no second codec of an item, or of rich
-content, is written.
+them, their rich content through the core's (`Editor.RichText.toArguments`),
+and kept in the store as those arguments mapped one to one to a `Value`
+(`Record.encode`), so no second codec of an item, or of rich content, is
+written.
 
 Pinned by `ReplTest.recordChecks`.
 -/

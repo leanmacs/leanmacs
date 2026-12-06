@@ -55,6 +55,31 @@ def richOther : RichText :=
         richFold "third" 8 12 "[other third]"]
     indents := #[richIndent 0 4 3, richIndent 8 12 5] }
 
+/-- A description with every part: a face span, an align-to stop, a link of
+each target, a command's arguments of every kind among them, a fold with a
+faced placeholder and one with none, and a wrap indent of each
+continuation. -/
+def richEveryPart : RichText :=
+  { text := "héllo wörld\nsecond row\nthird\n"
+    spans := #[richSpan 0 6 "output"]
+    stops := #[{ offset := 7, x := 120 }]
+    links :=
+      #[{ start := 0, stop := 5, target := .location "/work/a.lean" 3 4 },
+        { start := 6, stop := 12, target := .url "https://example.com/x?y=1" },
+        { start := 13, stop := 19, target := .reference "rdm" "task/x" },
+        { start := 20, stop := 25
+          target :=
+            .command
+              { command := "run"
+                arguments := [.int (-3), .bool true, .bool false, .str "ü", .nat 0] } }]
+    folds :=
+      #[{ start := 13, stop := 24, key := "k", text := "folded row"
+          decorations := #[richSpan 0 6 "note"], folded := true },
+        { start := 24, stop := 30, key := "j", text := "", folded := false }]
+    indents :=
+      #[{ start := 0, stop := 12, first := 2, rest := .points 4 },
+        { start := 13, stop := 24, rest := .lead 3 }] }
+
 /-- The checks of the rich-text description (`Editor/RichText.lean`). -/
 def richTextChecks : List Check :=
   [{  name :=
@@ -250,6 +275,34 @@ def richTextChecks : List Check :=
             { text := "DEF\nGHI\n", spans := #[richSpan 0 3 "B", richSpan 4 7 "C"]
               stops := #[{ offset := 5, x := 21 }], links := #[richLink 4 7 "other:c"]
               folds := #[richFold "third" 4 8 "[other third]"], indents := #[richIndent 4 8 5] }
-          RichText.splice richHeld 4 12 tail == RichText.replaceFrom richHeld 4 rich }]
+          RichText.splice richHeld 4 12 tail == RichText.replaceFrom richHeld 4 rich },
+    { name :=
+        "a description reads back as itself through its arguments: every part, a link of each target, a command's arguments of every kind, a fold with and without a faced placeholder and a wrap indent of each continuation, and the empty description"
+      run :=
+        pure <|
+          RichText.ofArguments? richEveryPart.toArguments == some richEveryPart &&
+            RichText.ofArguments? richHeld.toArguments == some richHeld &&
+            RichText.ofArguments? ({} : RichText).toArguments == some {} },
+    { name :=
+        "a description's arguments are read off the front of a longer list, the rest left; a truncated list, an unknown target or continuation and an argument left over read as none"
+      run :=
+        pure <|
+          let arguments := richEveryPart.toArguments
+          let truncated :=
+            (List.range arguments.length).all fun keep =>
+              RichText.ofArguments? (arguments.take keep) == none
+          let unknownTarget :=
+            RichText.ofArguments?
+              [.str "x", .nat 0, .nat 0, .nat 1, .nat 0, .nat 1, .str "moon", .nat 0, .nat 0,
+                .nat 0]
+          let unknownIndent :=
+            RichText.ofArguments?
+              [.str "x", .nat 0, .nat 0, .nat 0, .nat 0, .nat 1, .nat 0, .nat 1, .nat 0, .str "em",
+                .nat 2]
+          RichText.take? (arguments ++ [.str "after"]) == some (richEveryPart, [.str "after"]) &&
+            truncated &&
+            unknownTarget == none &&
+            unknownIndent == none &&
+            RichText.ofArguments? (arguments ++ [.nat 0]) == none }]
 
 end ModelTest

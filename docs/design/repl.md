@@ -354,8 +354,10 @@ the first strictly after the cursor and `T` to the last strictly before it
 ### The arguments codec and the record
 
 A batch crosses from the session job to the editor thread as command
-arguments through `repl-api`'s codec (`ReplApi/Arguments.lean`), rich text
-included. Each REPL's record (`Repl/Record.lean`: its number, buffer,
+arguments through `repl-api`'s codec (`ReplApi/Arguments.lean`), whose rich
+content is written by the core's codec of the rich-text description
+(`Editor.RichText.toArguments`, `Editor/RichText.lean`), which owns every
+part's layout. Each REPL's record (`Repl/Record.lean`: its number, buffer,
 backend and context, its session, where its session and turn are, its
 transcript, status and landings) is kept in the unscoped store
 `repl-sessions`, not across a restart, as those arguments mapped one to

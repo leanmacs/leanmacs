@@ -1855,7 +1855,13 @@ here until phase 8: `BuffersApiTest.buffersApiChecks` and
   shorter one, each overlapping the range dropped, the piece's parts moved
   to the start, the spans' draw order kept, a held fold whose key the piece
   declares dropped and the folds ordered by start, a splice at the end over
-  no bytes an append, and one from a start to the end `replaceFrom`;
+  no bytes an append, and one from a start to the end `replaceFrom`; and
+  the description's command-argument codec (`toArguments`, `take?`,
+  `ofArguments?`): every part read back as itself, a link of each target, a
+  command's arguments of every kind and a wrap indent of each continuation
+  among them, a description read off the front of a longer list, and a
+  truncated list, an unknown target or continuation and an argument left
+  over read as none;
 - `gutterCarryChecks`: carrying a buffer's gutter marks through its edits
   (`Editor/Gutter.lean`), and the gutter column in a view's padding;
 - `layerChecks`: a buffer's layers (`Editor/Layer.lean`): a span's carry

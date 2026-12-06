@@ -1,4 +1,5 @@
 import Editor.Invocation
+import Editor.RichText
 import ReplApi.Session
 
 /-!
@@ -13,11 +14,10 @@ front of a longer list). A job's post carries `Argument`s only, so the
 REPL's session job writes each batch with this and its command reads it
 back (docs/design/repl.md, "The REPL buffer").
 
-Rich content (`Content.rich`) is written whole, every part of the core's
-rich-text description (`RichText.toArguments`): its face spans, its align-to
-stops, its links with each kind of target, a command's arguments as
-themselves, its folds with their placeholders and their faces, and its wrap
-indents. It is the description's one serialisation.
+Rich content (`Content.rich`) is written whole by the core's codec of the
+rich-text description (`Editor.RichText.toArguments`, `Editor/RichText.lean`,
+"As command arguments"), which owns every part's layout; this module writes
+only the content form's word before it.
 
 The layout is agents-api's (`AgentsApi/Arguments.lean`), written again here
 since this package imports no other interface: each value is its kind's
@@ -31,7 +31,7 @@ Pinned by `ReplApiTest.argumentsChecks`.
 
 namespace ReplApi
 
-open Editor (Argument RichText)
+open Editor (Argument)
 
 namespace Arguments
 
@@ -76,127 +76,9 @@ def whole {α : Type} (read? : List Argument → Option (α × List Argument))
   else
     none
 
-/-- A face span as arguments: its range and its face's name. -/
-def decoration (span : Editor.Decoration) : List Argument :=
-  [.nat span.start, .nat span.stop, .str span.face.name]
-
-/-- A face span off the front of `arguments`, and the rest. -/
-def decoration? : List Argument → Option (Editor.Decoration × List Argument)
-  | .nat start :: .nat stop :: .str face :: rest => some ({ start, stop, face := ⟨face⟩ }, rest)
-  | _ => none
-
-/-- An align-to stop as arguments: its offset and its x. -/
-def alignStop (stop : Editor.AlignStop) : List Argument :=
-  [.nat stop.offset, .nat stop.x]
-
-/-- An align-to stop off the front of `arguments`, and the rest. -/
-def alignStop? : List Argument → Option (Editor.AlignStop × List Argument)
-  | .nat offset :: .nat x :: rest => some ({ offset, x }, rest)
-  | _ => none
-
-/-- A link's target as arguments: its kind's word, then its fields; a
-command's arguments counted, each as itself. -/
-def linkTarget : Editor.LinkTarget → List Argument
-  | .location path row column => [.str "location", .str path.toString, .nat row, .nat column]
-  | .url url => [.str "url", .str url]
-  | .reference scheme rest => [.str "reference", .str scheme, .str rest]
-  | .command invocation =>
-    [.str "command", .str invocation.command, .nat invocation.arguments.length] ++
-      invocation.arguments
-
-/-- One argument as itself, off the front of `arguments`, and the rest. -/
-def argument? : List Argument → Option (Argument × List Argument)
-  | first :: rest => some (first, rest)
-  | [] => none
-
-/-- A link's target off the front of `arguments`, and the rest. -/
-def linkTarget? : List Argument → Option (Editor.LinkTarget × List Argument)
-  | .str "location" :: .str path :: .nat row :: .nat column :: rest =>
-    some (.location ⟨path⟩ row column, rest)
-  | .str "url" :: .str url :: rest => some (.url url, rest)
-  | .str "reference" :: .str scheme :: .str more :: rest => some (.reference scheme more, rest)
-  | .str "command" :: .str command :: .nat count :: rest => do
-    let (arguments, rest) ← many argument? count rest #[]
-    return (.command { command, arguments := arguments.toList }, rest)
-  | _ => none
-
-/-- A link as arguments: its range, then its target. -/
-def link (link : Editor.Link) : List Argument :=
-  [.nat link.start, .nat link.stop] ++ linkTarget link.target
-
-/-- A link off the front of `arguments`, and the rest. -/
-def link? : List Argument → Option (Editor.Link × List Argument)
-  | .nat start :: .nat stop :: rest => do
-    let (target, rest) ← linkTarget? rest
-    return ({ start, stop, target }, rest)
-  | _ => none
-
-/-- A fold as arguments: its range, its key, its placeholder's text, its
-placeholder's face spans, counted, and whether it is folded. -/
-def foldable (fold : Editor.Foldable) : List Argument :=
-  [.nat fold.start, .nat fold.stop, .str fold.key, .str fold.text] ++
-    array decoration fold.decorations ++
-    [.bool fold.folded]
-
-/-- A fold off the front of `arguments`, and the rest. -/
-def foldable? : List Argument → Option (Editor.Foldable × List Argument)
-  | .nat start :: .nat stop :: .str key :: .str text :: rest => do
-    let (decorations, rest) ← array? decoration? rest
-    let .bool folded :: rest := rest | none
-    return ({ start, stop, key, text, decorations, folded }, rest)
-  | _ => none
-
-/-- A wrap indent's continuation as arguments: its kind's word, then its
-number. -/
-def continuation : Editor.ContinuationIndent → List Argument
-  | .points x => [.str "points", .nat x]
-  | .lead bytes => [.str "lead", .nat bytes]
-
-/-- A wrap indent's continuation off the front of `arguments`, and the
-rest. -/
-def continuation? : List Argument → Option (Editor.ContinuationIndent × List Argument)
-  | .str "points" :: .nat x :: rest => some (.points x, rest)
-  | .str "lead" :: .nat bytes :: rest => some (.lead bytes, rest)
-  | _ => none
-
-/-- A wrap indent as arguments: its range, its first-line indent, then its
-continuation. -/
-def wrapIndent (indent : Editor.WrapIndent) : List Argument :=
-  [.nat indent.start, .nat indent.stop, .nat indent.first] ++ continuation indent.rest
-
-/-- A wrap indent off the front of `arguments`, and the rest. -/
-def wrapIndent? : List Argument → Option (Editor.WrapIndent × List Argument)
-  | .nat start :: .nat stop :: .nat first :: rest => do
-    let (continued, rest) ← continuation? rest
-    return ({ start, stop, first, rest := continued }, rest)
-  | _ => none
-
 end Arguments
 
 open Arguments
-
-/-- A rich-text description as arguments: its text, then each kind of part,
-counted, in the order the description declares them. -/
-def RichText.toArguments (rich : RichText) : List Argument :=
-  .str rich.text :: array decoration rich.spans ++ array alignStop rich.stops ++
-    array link rich.links ++
-    array foldable rich.folds ++
-    array wrapIndent rich.indents
-
-/-- A rich-text description off the front of `arguments`, and the rest. -/
-def RichText.take? : List Argument → Option (RichText × List Argument)
-  | .str text :: rest => do
-    let (spans, rest) ← array? decoration? rest
-    let (stops, rest) ← array? alignStop? rest
-    let (links, rest) ← array? link? rest
-    let (folds, rest) ← array? foldable? rest
-    let (indents, rest) ← array? wrapIndent? rest
-    return ({ text, spans, stops, links, folds, indents }, rest)
-  | _ => none
-
-/-- The description `arguments` are, wholly. -/
-def RichText.ofArguments? (arguments : List Argument) : Option RichText :=
-  whole RichText.take? arguments
 
 /-- A kind as arguments: its word, and a diagnostic's line and column. -/
 def Kind.toArguments : Kind → List Argument
@@ -222,14 +104,14 @@ description. -/
 def Content.toArguments : Content → List Argument
   | .plain text => [.str "plain", .str text]
   | .markdown source => [.str "markdown", .str source]
-  | .rich description => .str "rich" :: RichText.toArguments description
+  | .rich description => .str "rich" :: description.toArguments
 
 /-- Content off the front of `arguments`, and the rest. -/
 def Content.take? : List Argument → Option (Content × List Argument)
   | .str "plain" :: .str text :: rest => some (.plain text, rest)
   | .str "markdown" :: .str source :: rest => some (.markdown source, rest)
   | .str "rich" :: rest => do
-    let (description, rest) ← RichText.take? rest
+    let (description, rest) ← Editor.RichText.take? rest
     return (.rich description, rest)
   | _ => none
 

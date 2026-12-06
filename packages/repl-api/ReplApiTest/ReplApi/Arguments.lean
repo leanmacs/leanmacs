@@ -11,10 +11,9 @@ themselves. Every event a batch can hold round-trips through
 line and column among them, every content form, every turn ending and every
 session ending, a negative exit code among them. The `rich` script's item
 round-trips with its span, its folded fold and its placeholder, and its
-link that runs a command with a string and a number; a description built
-by hand round-trips with an align-to stop, a wrap indent of each
-continuation and a link of each target, a command's integer and truth value
-arguments among them. A start's answer, each context, each order and a
+link that runs a command with a string and a number; how each part of a
+rich description is written is the core's codec's, pinned by
+`ModelTest.richTextChecks`. A start's answer, each context, each order and a
 status's fields round-trip. A truncated list, an unknown kind's word and an
 argument left over are each read as none. The test driver's root,
 `ReplApiTest/Model.lean`, runs them.
@@ -104,11 +103,6 @@ def argumentsChecks : List Check :=
                     content := .rich (Fake.richCall 1 "completed") }] }
         saw (roundTrips batch && !rich.folds.isEmpty && !rich.links.isEmpty && !rich.spans.isEmpty)
             (repr batch.toArguments).pretty },
-    { name :=
-        "a description built by hand round-trips: an align-to stop, a wrap indent of each continuation, and a link of each target, a command's integer and truth values among its arguments"
-      run := do
-        let read := RichText.ofArguments? (RichText.toArguments everyPart)
-        saw (read == some everyPart) (repr (RichText.toArguments everyPart)).pretty },
     { name := "an empty batch round-trips"
       run := do
         saw (roundTrips { events := #[] }) "empty" },
