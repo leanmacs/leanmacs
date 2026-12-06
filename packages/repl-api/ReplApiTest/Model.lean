@@ -1,4 +1,5 @@
 import ReplApiTest.Check
+import ReplApiTest.ReplApi.Arguments
 import ReplApiTest.ReplApi.Backend
 import ReplApiTest.ReplApi.Item
 import ReplApiTest.ReplApi.Session
@@ -22,6 +23,11 @@ imports the test modules and runs their checks:
   content equal only to itself;
 - `sessionChecks`: a session's vocabulary (`ReplApi/Session.lean`), the
   kind of each context and the words of each refusal;
+- `argumentsChecks`: a session's values as command arguments
+  (`ReplApi/Arguments.lean`), every event of a batch, rich content with
+  every part, a start's answer, each context, each order and a status's
+  fields read back as themselves, and a truncated list, an unknown kind and
+  an argument left over read as none;
 - `backendChecks`: the backend point (`ReplApi/Backend.lean`), a test
   package's two fake backends registered from its `setup` and listed with
   their names, languages and minor modes, the choice by name, config's
@@ -43,6 +49,7 @@ linked test (`ReplApiTest/Linked.lean`).
 /-- Every check of the test driver, in the order they run. -/
 def ReplApiTest.checks : List ReplApiTest.Check :=
   ReplApiTest.protocolChecks ++ ReplApiTest.itemChecks ++ ReplApiTest.sessionChecks ++
+    ReplApiTest.argumentsChecks ++
     ReplApiTest.backendChecks ++
     ReplApiTest.fakeChecks ++
     ReplApiTest.serviceChecks ++

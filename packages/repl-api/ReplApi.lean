@@ -1,3 +1,4 @@
+import ReplApi.Arguments
 import ReplApi.Backend
 
 /-!
@@ -7,7 +8,8 @@ The interface package between the REPL buffer and the backends that
 evaluate its input (docs/design/repl.md). It registers no behaviour. The
 root imports `ReplApi.Backend`, which brings the session's vocabulary
 (`ReplApi/Session.lean`), its events (`ReplApi/Event.lean`) and its items
-(`ReplApi/Item.lean`).
+(`ReplApi/Item.lean`), and `ReplApi.Arguments`, which writes a session's
+values as command arguments and reads them back (`ReplApi/Arguments.lean`).
 
 ## The split
 

@@ -30,7 +30,9 @@ in place of a call per part. Pure.
 
 It is plain in-process data for generated buffers: it is not the content
 vocabulary a remote client would be sent (`docs/design/remote-clients.md`,
-"The vocabulary"), and nothing serialises it.
+"The vocabulary"). repl-api's arguments codec (`ReplApi/Arguments.lean`,
+`ReplApi.RichText.toArguments`) is its one serialisation: a REPL backend's
+rich item crosses from a job to the editor thread through it.
 
 - **`shift`** moves every offset of every part, and leaves the text and a
   placeholder's own spans, which are offsets of the placeholder, alone.
