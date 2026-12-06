@@ -64,6 +64,17 @@ thread (`Contract.inJob`).
   request still pending at the stop `closed`; and a configured policy that
   answers `allow_once` (`allowOncePolicy`) sends its answer, audited
   `by=policy`, and the turn ends.
+- **The answer's refusals** (`replAnswerRefusalChecks`; plan D8: a refusal
+  finishes with a message under `agent-answer`, as the chat's does), on a
+  stage with a state directory, the check's job leaving session 1 open on
+  the input `ask` (`askedWork`) and `agent-answer 1 allow-once 1` run
+  from the check's thread with the arguments an option span holds
+  (`driverPackage`): refused at the session for a request the configured
+  policy answered first, and after the stop, each sending the agent
+  nothing and auditing nothing; and, by a forced interleaving (both
+  commands run before any fake steps), an answer queued beside the stop,
+  sent, audited `answered`, and its report to the stopped session
+  refused.
 
 None is of the wiring set: the root runs them in a plain group.
 -/
@@ -255,6 +266,34 @@ def markdownReply : Fake.Script :=
           .endTurn "end_turn"]
       else Fake.resumable.onPrompt turn text }
 
+/-- The name of the check's command that runs `agent-answer 1 allow-once 1`,
+as a REPL item's option span runs it: the request 1 of REPL session 1
+answered `allow-once`. -/
+def replAnswerName : String :=
+  "test-repl-answer"
+
+/-- The name of the check's command and job that stops REPL session 1 and
+reads to its end. -/
+def replStopName : String :=
+  "test-repl-stop"
+
+/-- A package whose command `test-repl-answer` runs `agent-answer 1
+allow-once 1` with the arguments an option span holds, and whose command
+`test-repl-stop` starts its job, which stops REPL session 1, reads to its
+end and says nothing. -/
+def driverPackage : Package :=
+  { name := "test-repl-driver"
+    setup := do
+      Extension.workJob ReplApi.Backend replStopName fun backends _ _ => do
+          if let some backend := ReplApi.Backend.choose backends Acp.claudeCode.name then
+            stopRepl backend 1
+          return pure ()
+      commandWith replStopName fun _ => discard <| startJob replStopName
+      commandWith replAnswerName fun _ =>
+          invoke
+            { command := Acp.Conversation.answerName
+              arguments := [.nat 1, .str "allow-once", .nat 1] } }
+
 /-- The `asked` line of the request the table's `ask` parks as ticket
 `ticket` of turn `turn`, held by REPL session `session`. -/
 def replAskedLine (session ticket turn : Nat) : String :=
@@ -318,6 +357,103 @@ def replPermissionChecks (context : HostContext) (packages : Array Package) : Li
                 (says echo "ended true" && held == expected &&
                   orders == #[.prompt "ask", .answer 1 "allow-once"])
                 s!"{echo}; held {repr held}; orders {repr orders}" }]
+
+/-- The check's job for the answer's refusals: starts session 1, sends it
+`ask`, reads until an event `done` accepts, stops the session when `stop`,
+and says the session and whether the turn completed. -/
+def askedWork (done : ReplApi.Event → Bool) (stop : Bool := false) (backend : ReplApi.Backend) :
+    JobM String := do
+  let .ok started ← backend.start { context := .workspace root } | return "not started"
+  let n := started.session
+  discard <| backend.order n (.input "ask")
+  let events ← takeUntil backend n done
+  if stop then
+    stopRepl backend n
+  return s!"session {n}, completed {events.contains (.turnEnded .completed)}"
+
+/-- The checks of `acp-repl-answer`'s refusals (plan D8: a refusal finishes
+with a message under `agent-answer`, as the chat's does), on a stage with a
+state directory, `agent-answer 1 allow-once 1` run as a REPL item's option
+span runs it (`driverPackage`): refused at the session, for a request the
+configured policy answered first and after the stop; and the session
+stopped between the answer's send and its report. -/
+def replAnswerRefusalChecks (context : HostContext) (packages : Array Package) : List Check :=
+  [{  name :=
+        "a user's answer from a REPL item's span to a request the configured policy answered first is refused at the session, said under agent-answer, sends the agent no second answer and is not audited"
+      run := do
+        onReplStageOf context packages (state := some stateDirectory) (extra :=
+            #[allowOncePolicy, driverPackage])
+            (checkPackage (askedWork fun event => event matches .turnEnded _))
+            fun session echo fake fakes => do
+            session.ask [.run replAnswerName]
+            session.step
+            let answered ← session.echo
+            session.ask [.run replStopName]
+            session.step
+            let held ← logHeld fakes
+            let orders ← ordersOf fake
+            saw
+                (says echo "session 1, completed true" &&
+                  says answered
+                    s!"{Acp.Conversation.answerName}: no permission request 1 is pending" &&
+                  orders == #[.prompt "ask", .answer 1 "allow-once"] &&
+                  held ==
+                    logText
+                      [replAskedLine 1 1 1,
+                        "decided\trepl=1\tticket=1\tpolicy=default\tdecision=allow-once",
+                        "answered\trepl=1\tticket=1\toption=allow-once\tby=policy"])
+                s!"{echo}; {answered}; held {repr held}; orders {repr orders}" },
+    { name :=
+        "a user's answer from a REPL item's span after the session was stopped is refused at the session, said under agent-answer, sends the agent nothing and is not audited"
+      run := do
+        onReplStageOf context packages (state := some stateDirectory) (extra := #[driverPackage])
+            (checkPackage (askedWork (adds "permission/1") (stop := true)))
+            fun session echo fake fakes => do
+            session.ask [.run replAnswerName]
+            session.step
+            let answered ← session.echo
+            let held ← logHeld fakes
+            let orders ← ordersOf fake
+            saw
+                (says echo "session 1, completed false" &&
+                  says answered
+                    s!"{Acp.Conversation.answerName}: {ReplApi.Refusal.ended.describe}" &&
+                  orders == #[.prompt "ask"] &&
+                  held ==
+                    logText
+                      [replAskedLine 1 1 1,
+                        "decided\trepl=1\tticket=1\tpolicy=default\tdecision=ask",
+                        "closed\trepl=1\tticket=1\treason=session stopped"])
+                s!"{echo}; {answered}; held {repr held}; orders {repr orders}" },
+    { name :=
+        "an answer from a REPL item's span, queued beside the stop before either runs, is checked at the session before the stop and sent to the agent, audited answered after the stop's closed, and the refusal of its report to the stopped session said under agent-answer"
+      run := do
+        onReplStageOf context packages (state := some stateDirectory) (extra := #[driverPackage])
+            (checkPackage (askedWork (adds "permission/1"))) fun session echo fake fakes => do
+            -- The forced interleaving: the answer and the stop run before
+            -- any fake steps, so the answer job is checked at the session
+            -- first, then the stop ends the session before the answer's
+            -- report.
+            session.send (.run replAnswerName)
+            session.send (.run replStopName)
+            unless ← session.handled do
+              return false
+            session.step
+            let answered ← session.echo
+            let held ← logHeld fakes
+            let orders ← ordersOf fake
+            saw
+                (says echo "session 1, completed false" &&
+                  says answered
+                    s!"{Acp.Conversation.answerName}: {ReplApi.Refusal.ended.describe}" &&
+                  orders == #[.prompt "ask", .answer 1 "allow-once"] &&
+                  held ==
+                    logText
+                      [replAskedLine 1 1 1,
+                        "decided\trepl=1\tticket=1\tpolicy=default\tdecision=ask",
+                        "closed\trepl=1\tticket=1\treason=session stopped",
+                        "answered\trepl=1\tticket=1\toption=allow-once\tby=user"])
+                s!"{echo}; {answered}; held {repr held}; orders {repr orders}" }]
 
 /-- The checks of acp's REPL backend. -/
 def replChecks (context : HostContext) (packages : Array Package) : List Check :=
@@ -511,6 +647,7 @@ def replChecks (context : HostContext) (packages : Array Package) : List Check :
                   quiescent &&
                   unquiet.isEmpty)
                 s!"killed before {repr killedBefore}; opened before {openedBefore}; killed {repr killed}; quiescent {quiescent}; unquiet {unquiet}" }] ++
-    replPermissionChecks context packages
+    replPermissionChecks context packages ++
+    replAnswerRefusalChecks context packages
 
 end AcpTest.Linked

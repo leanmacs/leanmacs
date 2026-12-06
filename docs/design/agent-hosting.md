@@ -1616,9 +1616,10 @@ contract), `claudeCodeChecks` (the registration), the linked `replChecks`
 item's fold over the whole call, folded, as added and as replaced, a
 reply streamed in two chunks one Markdown item that the core's rendered
 view renders, on a stage that parses the core's Markdown fixtures, the
-answer, the interrupt, a start cancelled while the session opens, and the policy
+answer, the interrupt, a start cancelled while the session opens, the policy
 and the audit log: the records of a request answered from its item and of
-one closed by the stop, and a configured policy's answer) and the
+one closed by the stop, and a configured policy's answer, and the answer's
+refusals: at the session, and of its report after a stop) and the
 fixtures `packages/acp/tests/headless/repl-*`, whose fixture harness
 registers no Markdown grammar, so a Markdown item there is drawn as its
 source.
