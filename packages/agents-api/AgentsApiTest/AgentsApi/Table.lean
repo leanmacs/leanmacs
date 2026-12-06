@@ -21,8 +21,9 @@ change but a rename, `quiet`, `fresh` and a restart and through the codec.
 The agents list's facts (agent-launcher-and-list phase 2): a batch's time
 as the last activity, kept by a stop and cleared by a restart; the first
 line of the agent's last message, built from its chunks and cut at
-`lineLimit`, begun again by a new message, never set by the user's and
-kept by a stop and a restart; a rename that sets or clears the user's
+`lineLimit`, begun again by a new message, ended or not by each kind of
+event as the module docs say (one sample per `Event` constructor), never
+set by the user's and kept by a stop and a restart; a rename that sets or clears the user's
 name; an archive refused while the session runs and taken once it ended,
 kept by a restart and cleared when the session runs again; none of them
 changing attention; and a hand-written tree of the store's version 2 read
@@ -199,6 +200,37 @@ def chunk (messageId? : Option String) (text : String) : Change :=
 /-- `count` characters `x`. -/
 def xs (count : Nat) : String :=
   String.ofList (List.replicate count 'x')
+
+/-- Whether an event of each kind must end the agent's message being heard
+(the module docs of `AgentsApi/Table.lean`), written here, apart from
+`AgentRecord.endsMessage`, as a match over every constructor: a new
+`Event` constructor fails to compile here until it is given its verdict,
+and its sample in `endingSamples`. -/
+def endsExpected : Event → Bool
+  | .toolCall _ => true
+  | .permission .. => true
+  | .turnEnded .. => true
+  | .ended _ => true
+  | .userChunk .. => true
+  | .chunk .. => false
+  | .usage .. => false
+  | .mode _ => false
+  | .settings _ => false
+  | .title _ => false
+  | .withdrawn _ => false
+
+/-- One sample of each `Event` constructor, in `endsExpected`'s order: a
+chunk of the message `m` being heard is the one of `.chunk`. -/
+def endingSamples : List Event :=
+  [.toolCall (bash "in_progress"), .permission 1 (some 1) (bash "pending") #[],
+    .turnEnded 1 "end_turn", .ended (.exited 0), .userChunk (some "u") "Mine", .chunk (some "m") "",
+    .usage 10 100 none, .mode "plan", .settings #[{ id := "model", name := "Model", value := "x" }],
+    .title "T", .withdrawn 1]
+
+/-- The last line after `A` of the message `m`, then `between`, then `B` of
+the message `m`: `B` when `between` ended the message, `AB` when not. -/
+def lineAcross (between : Change) : Option String :=
+  (after r0 [chunk (some "m") "A", between, chunk (some "m") "B"]).lastLine
 
 /-- `rowG`'s record stopped: its session ended, so it may be archived. -/
 def stoppedRecord : AgentRecord :=
@@ -513,6 +545,18 @@ def tableChecks : List Check :=
                   some "Half whole"] &&
               (first.apply (.event (.userChunk (some "msg-u1") "Mine"))).lastLine == some "First")
             s!"{lines}" },
+    { name :=
+        "AC1 (agent-launcher-and-list phase 2): every kind of event between two chunks of one message ends it or not as the module docs say, a prompt ending it too"
+      run := do
+        let seen := endingSamples.map fun event => (repr event |>.pretty, lineAcross (.event event))
+        let wrong :=
+          (endingSamples.zip seen).filter fun (event, _, line) =>
+            line != some (if endsExpected event then "B" else "AB")
+        let ctors := endingSamples.map Event.ctorIdx
+        saw
+            (wrong.isEmpty && lineAcross .prompted == some "B" &&
+              ctors.eraseDups.length == endingSamples.length)
+            s!"{repr (wrong.map (·.2))}; prompted: {lineAcross .prompted}" },
     { name :=
         "AC1 (agent-launcher-and-list phase 2): the last line is kept by a stop, quiet, fresh and a restart, and none of them leaves a message open"
       run := do
