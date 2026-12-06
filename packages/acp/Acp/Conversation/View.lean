@@ -189,16 +189,21 @@ def modeText (header : Header) : String :=
     | some mode => s!"{mode.name} ({id})"
     | none => id
 
-/-- The header's usage line's value, or `-` before the agent reports any. -/
+/-- A session's usage in words: `<used> of <size>`, then `, <amount>
+<currency>` when the agent gives a cost. The one wording of usage: the
+header's usage line (`usageText`) and a REPL session's status field
+`usage` (`Acp.Repl.fields`) both say it. -/
+def usageWords (usage : Usage) : String :=
+  let cost :=
+    match usage.cost with
+    | some (amount, currency) => s!", {amount} {currency}"
+    | none => ""
+  s!"{usage.used} of {usage.size}{cost}"
+
+/-- The header's usage line's value (`usageWords`), or `-` before the agent
+reports any. -/
 def usageText (header : Header) : String :=
-  match header.usage with
-  | none => "-"
-  | some usage =>
-    let cost :=
-      match usage.cost with
-      | some (amount, currency) => s!", {amount} {currency}"
-      | none => ""
-    s!"{usage.used} of {usage.size}{cost}"
+  (header.usage.map usageWords).getD "-"
 
 /-- A location as the folded row shows it: its path, and its line when the
 agent gave one. -/

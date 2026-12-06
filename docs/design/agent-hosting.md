@@ -1553,9 +1553,10 @@ pinned by `acp`'s `lake test`; the jobs, commands and service are wiring.
   first. A turn's end is `end_turn` completed, `cancelled` interrupted,
   and any other stop reason failed with it.
 - **The status.** An apply that changes the session's title, usage
-  (`<used> of <size>[, <amount> <currency>]`, as the chat's header says
-  it), mode (its name), model or effort queues one status of the fields
-  that changed.
+  (`<used> of <size>[, <amount> <currency>]`, the wording of the chat's
+  header, one function both call: `Acp.Conversation.usageWords`), mode
+  (its name), model or effort queues one status of the fields that
+  changed.
 - **The answer.** A permission item's option spans run
   `agent-answer <ticket> <option-id> <n>`: the view's span, retargeted to
   name REPL session `n` (`Render.retarget`), since the calling buffer is no

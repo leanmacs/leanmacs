@@ -120,6 +120,17 @@ def replMapChecks : List Check :=
               #[#[{ name := "title", value := "Example title" },
                   { name := "usage", value := "1200 of 200000, 0.01 USD" },
                   { name := "mode", value := modeName }]])
-            s!"{repr statuses}" }]
+            s!"{repr statuses}" },
+    { name :=
+        "the status field usage says what the chat header's usage line says, with a cost and without"
+      run := do
+        let withCost := replPrompted.apply (.usage 1200 200000 (some ("0.01", "USD")))
+        let without := replPrompted.apply (.usage 5 10 none)
+        let usageOf (conversation : Acp.Conversation) :=
+          (fields conversation).find? (·.name == "usage") |>.map (·.value)
+        saw
+            ([withCost, without].all fun conversation =>
+              usageOf conversation == some (Acp.Conversation.usageText conversation.header))
+            s!"{usageOf withCost} {usageOf without}" }]
 
 end AcpTest

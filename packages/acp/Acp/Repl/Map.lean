@@ -1,5 +1,6 @@
 import Acp.Conversation.Settings
 import Acp.Conversation.State
+import Acp.Conversation.View
 import ReplApi.Event
 
 /-!
@@ -30,8 +31,8 @@ store today's chat reads) is as `repl-api`'s items and events
 - **A turn's ending** (`turnEnding`): `end_turn` completed, `cancelled`
   interrupted, any other stop reason failed with it.
 - **The status** (`fields`, `statusChange`): the session's title, its
-  usage (`<used> of <size>`, then `, <amount> <currency>` when the agent
-  gives a cost, as the chat's header says it), its mode (the mode's name
+  usage in the chat header's one wording (`Acp.Conversation.usageWords`,
+  `Acp/Conversation/View.lean`), its mode (the mode's name
   from the modes the agent offers, else its id), and the names of its
   current model and effort, each a field once known; a change is the
   fields that differ from before.
@@ -131,14 +132,6 @@ def changes (before after : Conversation) : Array Change :=
     | some item =>
       if before.items[index]? == some item then none else changeOf? after.items index item
 
-/-- The session's usage in words, as the chat's header says it. -/
-def usageText (usage : Usage) : String :=
-  let cost :=
-    match usage.cost with
-    | some (amount, currency) => s!", {amount} {currency}"
-    | none => ""
-  s!"{usage.used} of {usage.size}{cost}"
-
 /-- The status fields `conversation` holds (the module docs), each once
 known. -/
 def fields (conversation : Conversation) : Array ReplApi.Field :=
@@ -146,7 +139,8 @@ def fields (conversation : Conversation) : Array ReplApi.Field :=
     conversation.mode.map fun id => ((conversation.modes.find? (·.id == id)).map (·.name)).getD id
   let settings := conversation.settings
   let named : List (String × Option String) :=
-    [("title", conversation.title), ("usage", conversation.usage.map usageText), ("mode", mode),
+    [("title", conversation.title), ("usage", conversation.usage.map Acp.Conversation.usageWords),
+      ("mode", mode),
       ("model",
         (Acp.Conversation.Settings.ofKind? settings .model).map
           Acp.Conversation.Settings.currentName),
