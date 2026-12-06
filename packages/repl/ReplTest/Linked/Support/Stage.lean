@@ -36,9 +36,9 @@ check's own package. It is modelled on acp's stage
 (`packages/acp/AcpTest/Linked/Support/Stage.lean`), which this package may
 not import.
 
-Beside repl-api's scripts, two of the checks' own: `lines`, whose turn
-streams one row a step, and `long`, whose turn's output is more rows than
-a sized view shows.
+Beside repl-api's scripts, three of the checks' own: `lines`, whose turn
+streams one row a step, `long`, whose turn's output is more rows than a
+sized view shows, and `exits`, whose session ends with its first turn.
 
 A turn is stepped from the check's thread (`stepTurn`): the fake releases
 the session's next held beat, the stage's fake clock is moved past the
@@ -268,6 +268,14 @@ def long : Fake.Script where
     [#[.turnStarted, .add (Fake.plainItem s!"out-{turn}" .output longOutput)],
       #[.turnEnded .completed]]
 
+/-- `exits`: an input's turn adds the output item `out-<turn>` of its text,
+and on the next step ends completed and ends its session, as a backend
+whose process exits after one evaluation would. -/
+def exits : Fake.Script where
+  onInput turn text :=
+    [#[.turnStarted, .add (Fake.plainItem s!"out-{turn}" .output text)],
+      #[.turnEnded .completed, .ended (.exited 1)]]
+
 /-- The packages a stage's host is handed (the module docs), with `extra`
 before the check's own; with `withBackends` false, no backend is
 registered. -/
@@ -361,6 +369,17 @@ def pressLocal (session : Session) (suffix : String) : IO Unit := do
     session.press key
   discard <| session.handled
   session.step
+
+/-- Presses the test scheme's localleader and then the keys `suffix` names,
+and waits until the host has handled them, running no job: what a key
+pressed before a job has run does. -/
+def pressLocalUnstepped (session : Session) (suffix : String) : IO Bool := do
+  let keys :=
+    Key.expand { leader := TestScheme.leader } TestScheme.localLeader ++
+      (Key.parse suffix).toOption.getD []
+  for key in keys do
+    session.press key
+  session.handled
 
 /-- Opens the REPL of `backend` through `repl <backend>` and steps to rest:
 its session started, its job parked on `next`. The workspace backend's is

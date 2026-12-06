@@ -35,6 +35,12 @@ criterion it confirms.
 - **A selection across writes** (criterion 8): a selection across two
   transcript rows, its head on the transcript's last line, keeps its ends
   and text through each write and the turn's end.
+- **The return key and the refusals**: `C-c i` and `RET` from the
+  transcript put the cursor at the region's end, after the draft, sending
+  nothing; `RET` in the input area sends; `repl-send` refuses an empty or
+  blank region, a session not yet started and one that has ended, keeping
+  the region; `repl-interrupt` refuses with no turn in flight; and
+  `repl-restart` after the session has ended starts a fresh one at once.
 - **Two backends** (criterion 9): `fake-lean` and `fake-agent` each have a
   buffer, in the mode `repl`, with the same keys and layout; a second
   `repl fake-lean` shows the first's buffer again; a send in one leaves the
@@ -403,6 +409,135 @@ def landingChecks (context : HostContext) : List Check :=
                 transcript == "transcript: > first | line 1 | line 2 | line 3 | > ")
               s!"{before}; {transcript}" }]
 
+/-- The checks of the return key, `RET`, and the refusals of `repl-send`,
+`repl-interrupt` and `repl-restart`. -/
+def keyChecks (context : HostContext) : List Check :=
+  [{  name :=
+        "C-c i and RET with the cursor on a transcript row put it at the region's end, after the draft, sending nothing and recording nothing"
+      run :=
+        withRepl context Fake.echo fun session fake => do
+          unless ← openedRepl session "fake-lean" do
+            return false
+          unless ← sent session "a" do
+            return false
+          stepTurn session fake
+          unless ← typed session "draft" do
+            return false
+          unless ← exStepped session s!"{cursorToRow} 1" do
+            return false
+          let away ← inputOf session
+          pressLocal session "i"
+          let back ← inputOf session
+          unless ← exStepped session s!"{cursorToRow} 0" do
+            return false
+          pressRole session .activate
+          let activated ← inputOf session
+          let history ← echoAfter session s!"{historyProbe} fake-lean"
+          saw
+              (says away "head before " && regionHolds back "draft" && says back "head 5" &&
+                regionHolds activated "draft" &&
+                says activated "head 5" &&
+                (← inputsOf fake) == #["a"] &&
+                history == "history: a")
+              s!"{away}; {back}; {activated}; {history}" },
+    { name := "RET in the input area sends the region as C-c s does"
+      run :=
+        withRepl context Fake.echo fun session fake => do
+          unless ← openedRepl session "fake-lean" do
+            return false
+          unless ← typed session "1 + 1" do
+            return false
+          pressRole session .activate
+          stepTurn session fake
+          let transcript ← transcriptOf session
+          let input ← inputOf session
+          let history ← echoAfter session s!"{historyProbe} fake-lean"
+          saw
+              (transcript == "transcript: > 1 + 1 | 1 + 1 | > " && regionHolds input "" &&
+                (← inputsOf fake) == #["1 + 1"] &&
+                history == "history: 1 + 1")
+              s!"{transcript}; {input}; {history}" },
+    { name :=
+        "repl-send refuses an empty and a blank region with no input, keeping the region, and repl-interrupt with no turn in flight"
+      run :=
+        withRepl context Fake.echo fun session fake => do
+          unless ← openedRepl session "fake-lean" do
+            return false
+          pressLocal session "s"
+          let empty ← echoed session
+          unless ← typed session "   " do
+            return false
+          pressLocal session "s"
+          let blank ← echoed session
+          let input ← inputOf session
+          pressLocal session "c"
+          let idle ← echoed session
+          saw
+              (empty == "repl-send: no input" && blank == "repl-send: no input" &&
+                regionHolds input "   " &&
+                idle == "repl-interrupt: no turn in flight" &&
+                (← ordersOf fake).isEmpty)
+              s!"{empty}; {blank}; {input}; {idle}" },
+    { name :=
+        "repl-send and repl-restart before the session has started are refused, the region kept, and the send is taken once it has"
+      run :=
+        withRepl context Fake.echo fun session fake => do
+          sendEx session s!"{Repl.replName} fake-lean"
+          unless ← session.handled do
+            return false
+          session.commit "early"
+          unless ← pressLocalUnstepped session "s" do
+            return false
+          let send ← echoed session
+          unless ← pressLocalUnstepped session "r" do
+            return false
+          let restart ← echoed session
+          session.step
+          let input ← inputOf session
+          let ordered ← ordersOf fake
+          pressLocal session "s"
+          stepTurn session fake
+          let transcript ← transcriptOf session
+          saw
+              (send == "repl-send: the session is not started yet" &&
+                restart == "repl-restart: the session is not started yet" &&
+                regionHolds input "early" &&
+                ordered.isEmpty &&
+                transcript == "transcript: > early | early | > ")
+              s!"{send}; {restart}; {input}; {transcript}" },
+    { name :=
+        "a send after the session has ended is refused, the region kept; repl-restart then starts a fresh session at once, which takes it"
+      run :=
+        withRepl context exits fun session fake => do
+          unless ← openedRepl session "fake-lean" do
+            return false
+          unless ← sent session "a" do
+            return false
+          stepTurn session fake
+          let ended ← transcriptOf session
+          unless ← typed session "b" do
+            return false
+          pressLocal session "s"
+          let refused ← echoed session
+          let input ← inputOf session
+          pressLocal session "r"
+          let restarted ← transcriptOf session
+          let starts := (← fake.log).filter (· matches .start ..)
+          pressLocal session "s"
+          stepTurn session fake (number := 2)
+          let after ← transcriptOf session
+          saw
+              (ended == "transcript: > a | a | -- session ended: exited 1 | > " &&
+                refused == "repl-send: the session has ended" &&
+                regionHolds input "b" &&
+                restarted ==
+                  "transcript: > a | a | -- session ended: exited 1 | -- session restarted | > " &&
+                starts.size == 2 &&
+                after ==
+                  "transcript: > a | a | -- session ended: exited 1 | -- session restarted | > b | b | -- session ended: exited 1 | > " &&
+                (← inputsOf fake) == #["a", "b"])
+              s!"{ended}; {refused}; {input}; {restarted}; {starts.size}; {after}" }]
+
 /-- The checks of two backends at once, the refusals, clear, restart and
 closing. -/
 def bufferChecks (context : HostContext) : List Check :=
@@ -542,6 +677,7 @@ def bufferChecks (context : HostContext) : List Check :=
 
 /-- Every check of the REPL buffer, over `context`. -/
 def replChecks (context : HostContext) : List Check :=
-  pathChecks context ++ turnChecks context ++ landingChecks context ++ bufferChecks context
+  pathChecks context ++ turnChecks context ++ landingChecks context ++ keyChecks context ++
+    bufferChecks context
 
 end ReplTest.Linked
