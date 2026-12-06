@@ -27,6 +27,11 @@ thread (`Contract.inJob`).
   (`Contract.Driver.ofBackend`), holds, one check a property: the inputs
   `Read notes.txt.` and `Again.`, the interruptible `work`, the query
   `.complete "/" 1`, the resumable `sess-0001`, in the workspace's root.
+- **AC3**: the edit's tool call item, as added pending by the input `ask`
+  and as replaced completed by the answer, carries the chosen view's one
+  fold over the whole call, `folded`, its placeholder the call's folded
+  summary row (`Acp.Conversation.callRow call true`), keyed
+  `Acp.Conversation.toolCallKey`.
 - **AC4**: a REPL session's permission item's answer, `agent-answer 1
   allow-once <n>` as its option span runs it, sends the agents session
   the answer, and the item is replaced in its answered form.
@@ -310,6 +315,44 @@ def replChecks (context : HostContext) (packages : Array Package) : List Check :
                   (says echo "span true, replaced true, ended true" &&
                     orders == #[.prompt "ask", .answer 1 "allow-once"])
                   s!"{echo}; orders {repr orders}" },
+      { name :=
+          "repl-mode phase 5 AC3: the edit's tool call item, added pending and replaced completed, carries the chosen view's one fold over the whole call, folded, its placeholder the call's folded summary row"
+        run := do
+          onReplStage context packages
+              (fun backend => do
+                let .ok started ←
+                  backend.start { context := .workspace root } | return "not started"
+                let n := started.session
+                discard <| backend.order n (.input "ask")
+                let asked ← takeUntil backend n (adds "permission/1")
+                let some invocation :=
+                  answerSpan? asked 1 "allow-once" | return s!"no answer link: {repr asked}"
+                post invocation
+                let answered ←
+                  takeUntil backend n fun event =>
+                      match event with
+                      | .turnEnded _ => true
+                      | _ => false
+                stopRepl backend n
+                let foldedWhole (call : ToolCall) (rich : RichText) : Bool :=
+                  rich.folds ==
+                    #[{ start := 0, stop := rich.text.utf8ByteSize
+                        key := Acp.Conversation.toolCallKey
+                        text := Acp.Conversation.callRow call true, folded := true }]
+                let added :=
+                  asked.any fun event =>
+                    match event with
+                    | .add { id := "call/call-edit-1", content := .rich rich, .. } =>
+                      foldedWhole Fake.editPending rich
+                    | _ => false
+                let replaced :=
+                  answered.any fun event =>
+                    match event with
+                    | .replace { id := "call/call-edit-1", content := .rich rich, .. } =>
+                      foldedWhole Fake.editCompleted rich
+                    | _ => false
+                return s!"added folded {added}, replaced folded {replaced}")
+              fun echo _ => saw (says echo "added folded true, replaced folded true") echo },
       { name :=
           "repl-mode phase 5 AC5: an interrupt of the in-flight work turn sends the agents session cancel, and the turn ends interrupted"
         run := do

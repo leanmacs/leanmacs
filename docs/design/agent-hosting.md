@@ -1612,8 +1612,9 @@ Pinned by `AcpTest.replMapChecks`, `replStateChecks` (every scripted
 sequence of the agents fake accepted by `repl-api`'s protocol model),
 `replPermitChecks`, `replRenderChecks`, `replServiceChecks` (the package
 contract), `claudeCodeChecks` (the registration), the linked `replChecks`
-(repl-api's contract through the backend on a stepped stage, the answer,
-the interrupt, a start cancelled while the session opens, and the policy
+(repl-api's contract through the backend on a stepped stage, a tool call
+item's fold over the whole call, folded, as added and as replaced, the
+answer, the interrupt, a start cancelled while the session opens, and the policy
 and the audit log: the records of a request answered from its item and of
 one closed by the stop, and a configured policy's answer) and the
 fixtures `packages/acp/tests/headless/repl-*`.
