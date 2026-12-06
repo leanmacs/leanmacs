@@ -69,7 +69,8 @@ filter.
 What each row is handed (`shownOf`, `ListedShown`) is read here: whether a
 session of its id runs, the branch of its workspace from the workspace
 table, the title of the first pending request of its live conversation
-(`Permissions.pendingRequests`), and its age, the list's time less its
+(`rowRequest`, the request the list's `a` answers too, of the conversation
+`liveOf` finds), and its age, the list's time less its
 last activity (`AgentRecord.lastActivity`), saturating, so a batch heard
 after the last tick reads `now`. Each cell is measured in its face
 (`Display.measure`, `Display.widthIn`), and the columns are `gap` points
@@ -173,10 +174,25 @@ def mint : EditorM Nat := do
   let live := (← Acp.Conversation.conversations).map (·.number)
   return AgentsApi.Table.mint (kept ++ live)
 
-/-- Whether a session of the agent `id` runs in this process: a
-conversation of its id that has not ended. -/
+/-- The live conversation of the agent `id` among `conversations`: one of
+its number that has not ended. The one rule of which conversation is the
+agent's that `running`, `rowRequest` and the agents list's keys read. -/
+def liveOf (conversations : Array Conversation) (id : Nat) : Option Conversation :=
+  conversations.find? fun conversation => conversation.number == id && conversation.ended.isNone
+
+/-- Whether a session of the agent `id` runs in this process: it has a live
+conversation (`liveOf`). -/
 def running (conversations : Array Conversation) (id : Nat) : Bool :=
-  conversations.any fun conversation => conversation.number == id && conversation.ended.isNone
+  (liveOf conversations id).isSome
+
+/-- The request the row of the agent `id` shows and its `a` answers, with
+the conversation it is of: the first pending request of the agent's live
+conversation (`liveOf`); none when it has none. -/
+def rowRequest (conversations : Array Conversation) (id : Nat) :
+    Option (Conversation × PermissionRequest) := do
+  let conversation ← liveOf conversations id
+  let request ← (Permissions.pendingRequests conversation)[0]?
+  pure (conversation, request)
 
 /-- The numbers of the agents lists. -/
 def listBuffers : EditorM (Array Nat) := do
@@ -219,22 +235,17 @@ def listTime : EditorM (Option Nat) := do
 
 /-- What a listed `record` is handed (the module docs): whether it runs
 among `conversations`, its age at `time`, the branch `branchOf` says its
-workspace has, and the title of its live conversation's first pending
-request. -/
+workspace has, and the title of the request its row shows
+(`rowRequest`). -/
 def shownOf (conversations : Array Conversation) (branchOf : Location → Option Workspace.Branch)
     (time : Option Nat) (record : AgentRecord) : ListedShown :=
-  let live :=
-    conversations.find? fun conversation =>
-      conversation.number == record.id && conversation.ended.isNone
   { running := running conversations record.id
     age := do
       let time ← time
       let last ← record.lastActivity
       pure (time - last)
     branch := branchOf record.location
-    permission :=
-      live.bind fun conversation =>
-        (Permissions.pendingRequests conversation)[0]?.map (·.call.title) }
+    permission := (rowRequest conversations record.id).map (·.2.call.title) }
 
 /-- Each cell of `rows` measured in its face, row by row, and the gap
 between columns: `gap`, or a space's width when that is wider. -/

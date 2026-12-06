@@ -20,6 +20,7 @@ import AcpTest.Acp.Permissions.Outbox
 import AcpTest.Acp.Permissions.Policy
 import AcpTest.Acp.Permissions.Queue
 import AcpTest.Acp.Service
+import AcpTest.Acp.Table
 import AcpTest.Acp.Table.List
 import AcpTest.Acp.Table.Visit
 
@@ -130,6 +131,9 @@ test modules and runs their checks:
   attention, its groups by attention, its header's counts, its archived
   sessions hidden, its columns at stops, its groups' folds and its map of
   rows (`Acp/Table/List.lean`, the default view's `listed`);
+- `liveRowChecks`: an agent's live conversation and the request its row
+  of the agents list shows and `a` answers, the first pending one of that
+  conversation (`Acp/Table.lean`);
 - `visitChecks`: what a visit of an agent does (`Acp/Table/Visit.lean`).
 
 The service over the real crate, with `agents-api`'s contract, is the
@@ -158,6 +162,7 @@ def AcpTest.checks : List AcpTest.Check :=
     AcpTest.auditChecks ++
     AcpTest.outboxChecks ++
     AcpTest.listChecks ++
+    AcpTest.liveRowChecks ++
     AcpTest.visitChecks
 
 /-- Runs the checks and prints each that failed; the exit status is 1 when

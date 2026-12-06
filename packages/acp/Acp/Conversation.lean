@@ -1386,11 +1386,6 @@ def listCall? (name : String) (call : Call) :
     message s!"{name}: not in an agents list"
   return found
 
-/-- The live conversation of the agent `id`: one of its number that has not
-ended. -/
-def liveConversation? (id : Nat) : EditorM (Option Conversation) := do
-  return (← conversation? id).filter (·.ended.isNone)
-
 /-- Moves the cursor, under `name`, to the session row `step` finds from its
 row in the agents list's map of rows, a row inside a folded group hidden;
 or says there is no `which` session and leaves it. -/
@@ -1424,8 +1419,8 @@ def listAnswerCommand (call : Call) : EditorM Unit := do
   | arguments =>
     let some record ← agentOnRow listAnswerName call | return
     let none_ := s!"{listAnswerName}: {record.name} has no pending permission"
-    let some conversation ← liveConversation? record.id | message none_
-    let some request := (Permissions.pendingRequests conversation)[0]? | message none_
+    let some (conversation, request) :=
+      Acp.Table.rowRequest (← conversations) record.id | message none_
     let text :=
       match arguments with
       | .str text :: _ => text.trimAscii.toString
@@ -1438,8 +1433,8 @@ def listAnswerCommand (call : Call) : EditorM Unit := do
 /-- `agent-list-stop` (the module docs). -/
 def listStopCommand (call : Call) : EditorM Unit := do
   let some record ← agentOnRow listStopName call | return
-  let some conversation ←
-    liveConversation? record.id | message s!"{listStopName}: {record.name} is not running"
+  let some conversation := Acp.Table.liveOf (← conversations) record.id
+    | message s!"{listStopName}: {record.name} is not running"
   stopConversation conversation
 
 /-- `agent-list-rename [name]` (the module docs): the name is its first
