@@ -1,5 +1,6 @@
 import Repl.Render
 import ReplTest.Repl.Transcript
+import ReplTest.Support.Beats
 
 /-!
 # Model tests: `Repl/Render.lean`
@@ -14,8 +15,15 @@ backend, so a transcript is drawn alike whatever sent it. The queue is
 drawn after the transcript and before the marker, a `-- queued` note (or
 `-- queued (paused)`) then each queued input in `repl.queued`, its rows no
 turn's start and before the transcript's end; an empty queue draws
-nothing. The test
-driver's root, `ReplTest/Model.lean`, runs them.
+nothing. The pieces are keyed in order, an item's key counting the earlier
+items of its id, and an empty transcript is the one blank queue piece; rich
+content is drawn with its spans, links and folds at the item's offset, and
+every fold's key is scoped by its item's, so two items' folds never share
+one; Markdown is drawn as its rendered description, scoped and ended by a
+line feed, and with none as its source in its kind's face; and the positions
+read from the pieces' byte lengths are the whole render's for every
+transcript of the walk through the scripts (`ReplTest/Support/Beats.lean`).
+The test driver's root, `ReplTest/Model.lean`, runs them.
 -/
 
 namespace ReplTest
@@ -52,22 +60,17 @@ def renderChecks : List Check :=
                   ("repl.error", "bad"), ("repl.result", "2"), ("repl.diagnostic", "3:4: unused"),
                   ("repl.note", "hint"), ("repl.prompt", "> ")])
             s!"{shown.rich.text} {spansText shown.rich}" },
-    { name :=
-        "an empty item writes no row, an item ending in a line feed gets no second one, and Markdown and rich content are drawn as their text"
+    { name := "an empty item writes no row, and an item ending in a line feed gets no second one"
       run := do
         let turn : Turn :=
           { input := "x", started := true
             items :=
               #[Fake.plainItem "a" .output "", Fake.plainItem "b" .output "two\n",
-                { id := "m", kind := .result, content := .markdown "# R" },
-                { id := "r", kind := .note, content := .rich (Fake.richCall 1 "done") }]
+                { id := "m", kind := .result, content := .markdown "" },
+                { id := "r", kind := .note, content := .rich {} }]
             ending := some .completed }
         let shown := layout { blocks := #[.turn turn] }
-        saw
-            (shown.rich.text == "> x\ntwo\n# R\nfake-run done\noutput\n> " &&
-              shown.rich.folds.isEmpty &&
-              shown.rich.links.isEmpty)
-            (toString (repr shown.rich.text)) },
+        saw (shown.rich.text == "> x\ntwo\n> ") (toString (repr shown.rich.text)) },
     { name :=
         "an interrupted turn ends with -- interrupted, a failed one with its words, and a note is -- and its text"
       run := do
@@ -138,6 +141,100 @@ def renderChecks : List Check :=
         saw
             ((layout transcript).rich == (layout transcript.pauseQueue).rich &&
               (layout transcript).rich.text == "> 1\n1\n> ")
-            "empty" }]
+            "empty" },
+    { name :=
+        "the pieces are keyed in order: each opening item, each turn's input row, items and ending, each note, and the queue last"
+      run := do
+        let opened := ({} : Transcript).apply (.add (Fake.plainItem "o" .output "hello"))
+        let echoed := playedTurn Fake.echo 2 "2" (playedTurn Fake.echo 1 "1" opened)
+        let interrupted :=
+          ((echoed.send "slow").applyBatch
+                { events := (Fake.echo.onInput 3 "slow").headD #[] }).applyBatch
+            { events := Fake.echo.onInterrupt }
+        let transcript := (interrupted.note "n").enqueue "q"
+        let keys := (pieces transcript).map (·.key)
+        saw
+            (keys ==
+              #[.item "o#0", .input 0, .item "out-1#0", .ending 0, .input 1, .item "out-2#0",
+                .ending 1, .input 2, .item "out-3#0", .ending 2, .note 0, .queue])
+            (repr keys).pretty },
+    { name :=
+        "an item's key counts the earlier items of its id: a later session's reuse of an id after its end gets #1, and an empty transcript is the queue piece alone"
+      run := do
+        let ended := ((played Fake.streams ["go"]).apply (.ended .stopped)).note "session restarted"
+        let keys := (pieces (playedTurn Fake.streams 1 "go" ended)).map (·.key)
+        saw
+            (keys.filter (· matches .item _) == #[.item "out-1#0", .item "out-1#1"] &&
+              (pieces {}).map (·.key) == #[.queue] &&
+              (pieces {}).all (·.blank))
+            (repr keys).pretty },
+    { name :=
+        "rich content is drawn with its span, its link and its fold, moved to the item's offset, the fold's key scoped by the item's key"
+      run := do
+        let turn : Turn :=
+          { input := "x", started := true
+            items :=
+              #[{ id := "call-1", kind := .note, content := .rich (Fake.richCall 1 "pending") }] }
+        let shown := (layout { blocks := #[.turn turn] }).rich
+        let title := "fake-run pending"
+        saw
+            (shown.text == s!"> x\n{title}\noutput\n> " &&
+              spansText shown ==
+                [("repl.prompt", "> "), ("repl.input", "x"), ("repl.title", title),
+                  ("repl.prompt", "> ")] &&
+              shown.links ==
+                #[{ start := 4, stop := 4 + title.utf8ByteSize
+                    target :=
+                      .command { command := "fake-run", arguments := [.str "call-1", .nat 2] } }] &&
+              shown.folds ==
+                #[{ start := 5 + title.utf8ByteSize, stop := 12 + title.utf8ByteSize
+                    key := "call-1#0: call-1", text := "fake-run (folded)", folded := true }])
+            (repr shown).pretty },
+    { name :=
+        "two rich items that each declare the fold key output get the keys a#0: output and b#0: output"
+      run := do
+        let folded (id : String) : Item :=
+          { id, kind := .output
+            content :=
+              .rich
+                { text := "head\nbody\n"
+                  folds :=
+                    #[{ start := 5, stop := 10, key := "output", text := "(folded)",
+                        folded := true }] } }
+        let shown := (layout { blocks := #[.opening #[folded "a", folded "b"]] }).rich
+        saw
+            (shown.folds.map (·.key) == #["a#0: output", "b#0: output"] &&
+              shown.folds.map (·.start) == #[5, 15])
+            (repr shown.folds).pretty },
+    { name :=
+        "a Markdown item is drawn as its rendered description, its folds scoped and a line feed added, and with none as its source in its kind's face"
+      run := do
+        let item : Item := { id := "m", kind := .result, content := .markdown "# R" }
+        let described : Editor.RichText :=
+          { text := "R", spans := #[{ start := 0, stop := 1, face := ⟨"text.heading"⟩ }]
+            folds :=
+              #[{ start := 0, stop := 1, key := "heading 0", text := "R ...", folded := false }] }
+        let rendered : Rendered := fun key => if key == "m#0" then some described else none
+        let blocks := #[Block.opening #[item]]
+        let drawn := (layout { blocks } rendered).rich
+        let source := (layout { blocks }).rich
+        saw
+            (drawn.text == "R\n> " &&
+              spansText drawn == [("text.heading", "R"), ("repl.prompt", "> ")] &&
+              drawn.folds.map (·.key) == #["m#0: heading 0"] &&
+              source.text == "# R\n> " &&
+              spansText source == [("repl.result", "# R"), ("repl.prompt", "> ")])
+            s!"{repr drawn} {repr source}" },
+    { name :=
+        "the positions read from the pieces' byte lengths are the whole render's, for every transcript of the walk through the scripts, the queue, a restart and a clear"
+      run := do
+        let differing :=
+          walkthrough.filter fun transcript =>
+            let held := pieces transcript
+            let lengths := held.map fun piece => (pieceRows (fun _ => none) piece).text.utf8ByteSize
+            let whole := layout transcript
+            layoutOf held lengths != whole.toPositions ||
+              whole.rich.text.utf8ByteSize != whole.transcriptEnd + Input.markerBytes
+        saw (differing.isEmpty && 30 < walkthrough.size) s!"{walkthrough.size} {repr differing}" }]
 
 end ReplTest
