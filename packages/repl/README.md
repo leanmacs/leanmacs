@@ -1,0 +1,63 @@
+# repl
+
+A default package: the REPL. One REPL buffer for every backend registered
+at [`repl-api`](../repl-api/)'s point `ReplApi.Backend`, so every language
+or agent the editor talks to is read and typed to the same way.
+
+- `repl [backend]` opens the REPL of a backend, asking for one with no
+  name. A backend's sessions start in the editor, in a directory or in the
+  focused buffer's workspace, as the backend says; its buffer is named
+  `*repl: <backend>*`, or `*repl: <backend> <directory's name>*`, and opening it
+  again shows the same buffer.
+- The buffer shows the transcript, each sent input as a `> ` row and its
+  output under it, then the input region after the marker `> `, which is
+  edited as any text is. `RET` in the region, or `repl-send` (localleader
+  `s`), sends it; `RET` elsewhere goes back to it.
+- The localleader's `c` interrupts the turn in flight, `r` restarts the
+  session, `l` clears the transcript, `P` and `N` walk the backend's
+  history of sent inputs, kept across a restart of the editor, `t` and `T`
+  move to the next and previous turn (also `C-n` and `C-p` under the Vim
+  scheme), and `i` goes to the input region.
+- After a send from the input region the cursor lands on the first line of
+  the turn's output and holds there while more output streams, so the reply
+  is read from the top; a view whose cursor is in the input region follows
+  the newest output instead.
+
+Its design record, with the rules settled for it, is in
+[repl.md](../../docs/design/repl.md). It registers no backend: a backend
+package does, at `ReplApi.Backend`.
+
+## Its source, in reading order
+
+1. [`lakefile.toml`](lakefile.toml): the Lake package `repl`. It requires
+   the core, `editor-core`, by path (`../../lean`), and the interface
+   packages `repl-api`, `buffers-api` and `evil-api`, declares the library
+   `Repl`, the test library `ReplTest` and the test driver `repl-test`,
+   and turns every Lean linter on with warnings as errors.
+2. [`Repl/EditorPackage.lean`](Repl/EditorPackage.lean): the entry module.
+3. [`Repl/Compiled.lean`](Repl/Compiled.lean): the `Package` value,
+   `Repl.package`, named `repl`, and its `setup`.
+4. [`Repl.lean`](Repl.lean): the commands, the jobs and the mode, over the
+   core's API and the backend point.
+5. The pure modules the commands are decided by:
+   [`Repl/Input.lean`](Repl/Input.lean) (the input region),
+   [`Repl/History.lean`](Repl/History.lean) (the history and its walk),
+   [`Repl/Transcript.lean`](Repl/Transcript.lean) (what the buffer shows),
+   [`Repl/Render.lean`](Repl/Render.lean) (how it is drawn),
+   [`Repl/Navigate.lean`](Repl/Navigate.lean) (the turn keys),
+   [`Repl/Generated/Follow.lean`](Repl/Generated/Follow.lean) (where the
+   views go around a write), [`Repl/Landing.lean`](Repl/Landing.lean)
+   (where a send lands the cursor) and [`Repl/Record.lean`](Repl/Record.lean)
+   (a REPL's record and its store); and
+   [`Repl/Generated.lean`](Repl/Generated.lean), which places the views.
+
+## Its tests
+
+`lake test` runs `ReplTest/Model.lean`: the pure modules' checks, each in
+the module that mirrors it under `ReplTest/`, and the mode's keys under the
+Vim scheme's name and the test scheme (`modeChecks`). The linked test,
+`ReplTest/Linked.lean`, runs the buffer on a stepped stage over
+`repl-api`'s fake backend: opening, sending and streaming, interrupt and
+the refusals, the history across a restart, the turn keys, the landing and
+follow rules on a sized frame, a selection across writes, two backends at
+once, clear, restart and closing the buffer (`replChecks`).

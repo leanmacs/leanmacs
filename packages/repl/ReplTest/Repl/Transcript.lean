@@ -1,0 +1,149 @@
+import Repl.Transcript
+import ReplApiTest.Fake
+import ReplTest.Check
+
+/-!
+# Model tests: `Repl/Transcript.lean`
+
+`transcriptChecks`: a REPL's transcript through the beats of `repl-api`'s
+fake scripts (`ReplApiTest/Fake.lean`). A sent input is a turn at once,
+and its items land in it, after its input and before any note; appends
+extend an item; a replace keeps the item's place; an interrupted or failed
+turn keeps its ending; items a session sent before its first input are
+opening items before the first turn, one that crosses an input not yet
+taken among them; the session's end is a note; and a clear empties it. The
+test driver's root, `ReplTest/Model.lean`, runs them.
+-/
+
+namespace ReplTest
+
+open ReplApi
+open ReplApiTest
+open Repl
+
+/-- `transcript` with `text` sent and every beat of `script`'s turn for it,
+the `turn`-th, applied in order. -/
+def playedTurn (script : Fake.Script) (turn : Nat) (text : String) (transcript : Transcript) :
+    Transcript :=
+  (script.onInput turn text).foldl (fun held beat => held.applyBatch { events := beat })
+    (transcript.send text)
+
+/-- The transcript of `script` sent `inputs` in order, each turn run to its
+end. -/
+def played (script : Fake.Script) (inputs : List String) : Transcript :=
+  inputs.zipIdx.foldl (fun held (text, index) => playedTurn script (index + 1) text held) {}
+
+/-- The checks of the transcript. -/
+def transcriptChecks : List Check :=
+  [{  name :=
+        "a sent input is a turn not yet started, and echo's turns each hold their input and its output item, completed"
+      run := do
+        let sent := ({} : Transcript).send "1 + 1"
+        let shown := played Fake.echo ["1 + 1", "2"]
+        saw
+            (sent.turns == #[{ input := "1 + 1" }] &&
+              shown.turns ==
+                #[{ input := "1 + 1", started := true
+                    items := #[Fake.plainItem "out-1" .output "1 + 1"], ending := some .completed },
+                  { input := "2", started := true, items := #[Fake.plainItem "out-2" .output "2"]
+                    ending := some .completed }] &&
+              shown.blocks.size == 2)
+            (repr shown).pretty },
+    { name := "streamed appends extend the item, in its turn"
+      run := do
+        let shown := played Fake.streams ["go"]
+        let firstBeat :=
+          ({} : Transcript).send "go" |>.applyBatch
+            { events := (Fake.streams.onInput 1 "go").headD #[] }
+        saw
+            (shown.turns.map (·.items) == #[#[Fake.plainItem "out-1" .output "one two three"]] &&
+              firstBeat.turns.map (·.items) == #[#[Fake.plainItem "out-1" .output ""]] &&
+              firstBeat.turns.map (·.inFlight) == #[true])
+            (repr shown).pretty },
+    { name := "streamed Markdown extends its source"
+      run := do
+        let shown := played Fake.markdown ["go"]
+        saw
+            (shown.turns.map (·.items) ==
+              #[#[{ id := "md-1", kind := .result,
+                    content := .markdown "# Result\n\n- **one**\n" }]])
+            (repr shown).pretty },
+    { name := "a replace keeps the item's place, and a rich item is replaced whole"
+      run := do
+        let notes := played Fake.replaces ["go"]
+        let rich := played Fake.rich ["go"]
+        let streamed :=
+          (({} : Transcript).send "go").applyBatch
+            {
+              events :=
+                #[.turnStarted, .add (Fake.plainItem "a" .output "first"),
+                  .add (Fake.plainItem "b" .note "running"),
+                  .add (Fake.plainItem "c" .output "last"),
+                  .replace (Fake.plainItem "b" .note "done")] }
+        saw
+            (notes.turns.map (·.items) == #[#[Fake.plainItem "note-1" .note "done"]] &&
+              rich.turns.map (·.items) ==
+                #[#[{ id := "call-1", kind := .note,
+                      content := .rich (Fake.richCall 1 "completed") }]] &&
+              streamed.turns.map (fun turn => turn.items.map (·.id)) == #[#["a", "b", "c"]] &&
+              streamed.turns.map (fun turn => turn.items[1]?) ==
+                #[some (Fake.plainItem "b" .note "done")])
+            (repr streamed).pretty },
+    { name := "a failed turn keeps its items in order and its ending, and an interrupted one its"
+      run := do
+        let failed := played Fake.fails ["x"]
+        let interrupted :=
+          ((({} : Transcript).send "slow").applyBatch
+                { events := (Fake.echo.onInput 1 "slow").headD #[] }).applyBatch
+            { events := Fake.echo.onInterrupt }
+        saw
+            (failed.turns ==
+                #[{ input := "x", started := true
+                    items :=
+                      #[Fake.plainItem "err-1" .error "unknown identifier 'x'",
+                        Fake.plainItem "diag-1" (.diagnostic 1 0) "unknown identifier"]
+                    ending := some (.failed "the evaluation failed") }] &&
+              interrupted.turns.map (·.ending) == #[some .interrupted])
+            (repr failed).pretty },
+    { name :=
+        "items sent before the first input are opening items before the first turn, an item that crosses an input not yet taken among them, and later items land in the turn"
+      run := do
+        let opened := ({} : Transcript).applyBatch { events := Fake.resumedHistory }
+        let crossed :=
+          (opened.send "1 + 1").applyBatch
+            {
+              events :=
+                #[.add (Fake.plainItem "late" .note "replayed late"), .turnStarted,
+                  .add (Fake.plainItem "out-1" .output "2")] }
+        saw
+            (opened.blocks ==
+                #[.opening
+                    #[Fake.plainItem "in-0" .input "1 + 1", Fake.plainItem "out-0" .output "2"]] &&
+              crossed.blocks ==
+                #[.opening
+                    #[Fake.plainItem "in-0" .input "1 + 1", Fake.plainItem "out-0" .output "2",
+                      Fake.plainItem "late" .note "replayed late"],
+                  .turn
+                    { input := "1 + 1", started := true
+                      items := #[Fake.plainItem "out-1" .output "2"] }])
+            (repr crossed).pretty },
+    { name := "a status changes nothing, and the session's end is a note after the turns"
+      run := do
+        let shown := played Fake.echo ["1"]
+        let ended :=
+          (shown.apply (.status #[{ name := "title", value := "t" }])).apply (.ended (.exited (-1)))
+        saw
+            (shown.apply (.status #[{ name := "title", value := "t" }]) == shown &&
+              ended.blocks.back? == some (.note "session ended: exited -1") &&
+              Ending.words .stopped == "stopped" &&
+              Ending.words (.failed "gone") == "failed: gone")
+            (repr ended).pretty },
+    { name := "a clear empties the transcript, and a note is added after what is there"
+      run := do
+        let shown := (played Fake.echo ["1", "2"]).note "session restarted"
+        saw
+            (shown.clear == {} && shown.blocks.back? == some (.note "session restarted") &&
+              shown.turns.size == 2)
+            (repr shown).pretty }]
+
+end ReplTest

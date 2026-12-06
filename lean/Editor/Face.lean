@@ -365,7 +365,10 @@ default monospace: the agent's name is bold in the strong ink, the root and
 the usage faint, the title bold, the mode cyan, and a turn's end faint and
 italic; its tool output (`agent.tool-output`) sets the monospace family and
 nothing else, so a tool's output stays monospace whatever it is drawn
-over. A diff's added lines are green, its removed lines red, its changed
+over. A REPL buffer's faces (`repl.`): its prompt `> ` bold in cyan, a
+sent input in the strong ink, output in the ink, an error red, a result
+green, a diagnostic orange, and a note faint and italic, as a turn's end
+in an agent conversation is. A diff's added lines are green, its removed lines red, its changed
 text yellow, and its header (`diff.header`, the path) bold in the strong
 ink. The status buffer's row faces (`vc-status.`), as magit's: the branch
 bold in blue, a remote upstream green, a commit hash faint, a file's change
@@ -450,6 +453,10 @@ def Palette.theme (palette : Palette) : Theme :=
       ink "agent.header.usage" palette.faint,
       defined "agent.turn-marker" { foreground := some palette.faint, slant := some .italic },
       defined "agent.tool-output" { family := some Face.monospaceFamily },
+      bold "repl.prompt" palette.cyan, ink "repl.input" palette.strong,
+      ink "repl.output" palette.ink, ink "repl.error" palette.red, ink "repl.result" palette.green,
+      ink "repl.diagnostic" palette.orange,
+      defined "repl.note" { foreground := some palette.faint, slant := some .italic },
       ink "syntax.attribute" palette.yellow,
       defined "syntax.comment" { foreground := some palette.faint, slant := some .italic },
       ink "syntax.constant" palette.violet, ink "syntax.constructor" palette.yellow,

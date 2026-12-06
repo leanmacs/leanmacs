@@ -245,6 +245,23 @@ def faceVocabularyChecks : List Check :=
               (Theme.builtin.filter (·.name == ⟨name⟩)).map (·.face) == #[face] &&
               face.family.isNone) },
     { name :=
+        "the REPL buffer's faces are in the vocabulary, each with a meaning naming repl's layout, and the built-in theme defines each once: the prompt bold in cyan, the input in the strong ink, output in the ink, an error red, a result green, a diagnostic orange and a note faint and italic"
+      run :=
+        let palette := Palette.placeholder
+        let faces : List (String × Face) :=
+          [("repl.prompt", { foreground := some palette.cyan, weight := some 700 }),
+            ("repl.input", { foreground := some palette.strong }),
+            ("repl.output", { foreground := some palette.ink }),
+            ("repl.error", { foreground := some palette.red }),
+            ("repl.result", { foreground := some palette.green }),
+            ("repl.diagnostic", { foreground := some palette.orange }),
+            ("repl.note", { foreground := some palette.faint, slant := some .italic })]
+        pure
+          (faces.all fun (name, face) =>
+            (Face.vocabulary.find? (·.name == ⟨name⟩)).any
+                (fun entry => (entry.meaning.splitOn "packages/repl/Repl/").length > 1) &&
+              (Theme.builtin.filter (·.name == ⟨name⟩)).map (·.face) == #[face]) },
+    { name :=
         "the agent conversation's tool-output face is in the vocabulary with a meaning naming acp's default view, and the built-in theme defines it once, setting the monospace family and nothing else"
       run :=
         let name : FaceName := ⟨"agent.tool-output"⟩

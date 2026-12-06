@@ -5002,6 +5002,10 @@ in insert state it is typed text.
   "Bare keys under the Vim scheme"), beside the mode, and pins them in its
   own checks (`statusVimKeyChecks`). The other vc buffers, the agent's and
   rdm's can add a `Mode.Tuning` the same way.
+- **The second is `repl`** under `vim`: `C-n` and `C-p` move to the next
+  and previous turn in a REPL buffer, where normal and visual state bind
+  neither, pinned in its own checks (`ReplTest.modeChecks`; "The REPL
+  mode, as built", below).
 - **A scheme's name** is `InputScheme.name`, empty by default. The Vim
   scheme's is `EvilApi.schemeName` (`vim`), declared in the interface
   package `evil-api`, so a package that tunes keys for Vim requires that
@@ -6477,6 +6481,17 @@ Doom Emacs's corfu module (owner decisions, 2026-11-17).
   and `documentationChecks`; `ConfigTest.atPointChecks`;
   `AtPointTest.atPointPackageChecks`; and the fixture
   `tests/headless/at-point`.
+
+### The REPL mode, as built
+
+Status: built by repl-mode phase 2, in the default package `repl`
+(`packages/repl/Repl.lean`). The major mode `repl` of a REPL buffer fills
+the role `activate` (`repl-activate`: send in the input area, back to it
+elsewhere) and the localleader's `s`, `c`, `r`, `l`, `P`, `N`, `t`, `T`
+and `i`, and tunes `C-n` and `C-p` for the Vim scheme ("Hand-tuned keys",
+above). It fills neither item role, so the Vim scheme's `j` and `k` stay
+line motions there. Its commands, keys and rules are in
+[repl.md](repl.md), "The REPL buffer (phase 2)".
 
 ### The compile mode, as built
 

@@ -48,7 +48,7 @@ host registers one are in [lean-runtime.md](lean-runtime.md), "Packages".
 **No feature is in the core's Lake package** (`lean/lakefile.lean`, the
 package `editor-core`): it registers no `Package` and has no entry module
 ("A package's entry module", below). The default package set
-(`packages/lakefile.toml`) requires the core and thirty-three default
+(`packages/lakefile.toml`) requires the core and thirty-four default
 packages, in this order, each with the interface packages it requires:
 
 1. `ex` (`ex-api`, `buffers-api`, `shell-api`), `frame-commands`
@@ -96,7 +96,11 @@ packages, in this order, each with the interface packages it requires:
     `kill-region` and `kill-ring-save`, over the core's kill ring, the
     kill-ring roadmap's phase 4, and `yank` and `yank-pop`, which read it
     back, its phase 5; its kills write the clipboard and `yank` takes in a
-    foreign clipboard text, over the core's clipboard note, its phase 6.
+    foreign clipboard text, over the core's clipboard note, its phase 6;
+12. `repl` (`repl-api`, `buffers-api`, `evil-api`), the REPL: one REPL
+    buffer for every backend registered at `ReplApi.Backend`, with its
+    input region, history, turn keys and follow rule, the repl-mode
+    roadmap's phase 2 ([repl.md](repl.md)).
 
 Each has a directory under `packages/`, as each of the twenty-one interface
 packages has. "The module map", below, lists them with what each
@@ -1088,7 +1092,7 @@ by the same gate tasks as the core, through `tools/package-set.sh <step>
   package's commands, stops at the first that fails and passes its exit
   status through, and decides nothing of its own.
 - **The gate gives the steps the fixture set**, which requires the default
-  set. So the default packages, the thirty-three default packages and the
+  set. So the default packages, the thirty-four default packages and the
   twenty-two interface packages, are tested, built, formatted and run
   through it. The default set's own
   `editor` and `fixture-test` are built beside it, for the standing
@@ -2379,7 +2383,7 @@ guide quotes.
 
 | Path | What |
 |---|---|
-| `tests/packages/lakefile.toml` | The fixture set, `fixture-set`: it requires `greeting-loud`, then `greeting-api`, then `echo`, then the default set, and through it the thirty-three default packages and the twenty-two interface packages, then the opt-in packages `agents-api` and `acp` (below), after the default set so that `acp`'s ex names register after the default packages', as the default packages' fixtures, which this set's harness runs too, list them, then the opt-in interface package `lsp-api` (below), which registers nothing, then its implementation `lsp` (below), which brings its service and runs the language sessions, then `word-count` |
+| `tests/packages/lakefile.toml` | The fixture set, `fixture-set`: it requires `greeting-loud`, then `greeting-api`, then `echo`, then the default set, and through it the thirty-four default packages and the twenty-two interface packages, then the opt-in packages `agents-api` and `acp` (below), after the default set so that `acp`'s ex names register after the default packages', as the default packages' fixtures, which this set's harness runs too, list them, then the opt-in interface package `lsp-api` (below), which registers nothing, then its implementation `lsp` (below), which brings its service and runs the language sessions, then `word-count` |
 | `tests/packages/greeting-api/` | The interface package `greeting-api` (`keywords = ["editor-interface"]`): the name `greeting-reply` (`GreetingApi.replyName`) and every name it declares (`GreetingApi.names`); in its test library, the fake `GreetingApiTest.fake` and the contract check `GreetingApiTest.contractChecks`, and its test driver, which holds the fake to the contract and shows the contract refuse a package that lacks or misspells the name. It has no entry module and registers nothing |
 | `tests/packages/greeting/` | The Lake package `greeting`, an implementation of `greeting-api`: the commands `greeting-hello` and `greeting-reply` (`Greeting.lean`), the second under `GreetingApi.replyName`, its entry module, its test driver (`GreetingTest/Model.lean`, which runs `GreetingTest/Greeting.lean` and greeting-api's contract check), its linked test (`GreetingTest/Linked.lean`, with the config it loads in `tests/linked/config`) and the fixture `tests/headless/hello` |
 | `tests/packages/greeting-loud/` | The Lake package `greeting-loud`, which requires `greeting`, to register after it, and `greeting-api`, and registers `greeting-reply` again with another text, by the name `greeting-api` declares. It imports nothing of `greeting`; its tests use greeting-api's fake. Its test driver and the fixture `tests/headless/reply` |
@@ -2473,7 +2477,7 @@ formatter's host and lean-deny's host.
 `lean/lean-toolchain` is the one pin every task reads: every Lake command
 runs in `lean/`, naming another root with `--dir`. **Each Lake root outside
 `lean/` links its `lean-toolchain` to it**, a relative symbolic link (the
-default set and its fifty-five packages, the thirty-three default
+default set and its fifty-six packages, the thirty-four default
 packages and the twenty-two interface packages, the fixture set and its
 four packages, the writing guide's example package `word-count`, the
 empty set, the user-set fixture `tests/user-sets/hello-init`, the
@@ -5148,7 +5152,8 @@ points it registers at and reads, and the names it declares or reaches.
 | `lean-input` | implementation | `input-methods-api` | `InputMethodsApi.Method` (the method `lean`), `InputMethodsApi.Activation` (the language `lean` to `lean`) | none | declares no name; registers Lean's vendored abbreviation table as the method `lean`, with the leader `\`, and the table's entry that turns it on in Lean buffers |
 | `kill-ring-api` | interface | none | none | none | declares five names, `kill-line`, `kill-region`, `kill-ring-save`, `yank` and `yank-pop`, and which of them count as a kill for appending (`KillRingApi.kills`, the first three) |
 | `kill-ring` | implementation | `kill-ring-api` | none | none | registers `kill-ring-api`'s names; its kills push entries labelled `kill-ring.kill` on the core's kill ring, or append after a kill; `yank` and `yank-pop` read the ring back, keeping where the yanked text is as the buffer value `kill-ring-yanked`; a kill writes the newest entry to the clipboard and `yank` takes in a foreign clipboard text, keeping the core's clipboard note in step with the clipboard |
-| `repl-api` | interface | none | none | none | declares the point `ReplApi.Backend`, a choice by name (`ReplApi.Backend.named`, an `Extension.named`, and `ReplApi.Backend.registered`, which lists each name once, at its first place, with its latest value), a session's vocabulary (its start and resume, the orders `input`, `interrupt` and `stop`, the completion query, and items keyed by id of plain text, Markdown or rich text, added, appended to or replaced, in turns, with a status and an end), the protocol's model, the fake backend with its package service `repl-fake` and its backend value, and the contract every backend runs, on the fake's pure model and in jobs |
+| `repl-api` | interface | none | none | none | declares the point `ReplApi.Backend`, a choice by name (`ReplApi.Backend.named`, an `Extension.named`, and `ReplApi.Backend.registered`, which lists each name once, at its first place, with its latest value), a session's vocabulary (its start and resume, the orders `input`, `interrupt` and `stop`, the completion query, and items keyed by id of plain text, Markdown or rich text, added, appended to or replaced, in turns, with a status and an end), the protocol's model, the fake backend with its package service `repl-fake` and its backend value, and the contract every backend runs, on the fake's pure model and in jobs, and the arguments codec a session's values cross to the editor thread through (`ReplApi/Arguments.lean`) |
+| `repl` | implementation | `repl-api`, `buffers-api`, `evil-api` | `BuffersApi.Closing` | `ReplApi.Backend` | registers the commands `repl`, `repl-send`, `repl-interrupt`, `repl-restart`, `repl-clear`, `repl-activate`, the history walk, the turn keys and `repl-goto-input`, the jobs `repl-session` and `repl-order`, and the mode `repl`, whose `C-n` and `C-p` are tuned for `EvilApi.schemeName`; keeps each REPL's record in the unscoped store `repl-sessions` through `repl-api`'s arguments codec, and each backend's history in `repl-history`, kept across a restart; draws the faces `repl.` |
 
 Four first-party packages live under `packages/` and have no row, as they
 are not of the default set: the agents packages, opt-in (owner decision,

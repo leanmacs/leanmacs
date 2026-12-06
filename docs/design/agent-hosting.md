@@ -534,6 +534,10 @@ service alone: its setup (`Acp.setup`) registers what follows.
   | `RET` / `RET` on the transcript | `activate` | `agent-activate` → `agent-follow-call` | as before; on a link the links mode's `link-follow` goes first |
   | `C-c s` / `SPC m s` | localleader `s` | `agent-send-input` | the same send, wherever the cursor is |
 
+  - **Now the REPL's.** The input region's rule lives in the default
+    package `repl` ([repl.md](repl.md), "The input region"), and the chat
+    moves onto it when it becomes a REPL backend (repl-mode phase 6); this
+    copy stays until phase 7 deletes it.
   - **The layout.** The generated part is the transcript (the header, its
     empty row and the items, each ended by a line feed) followed by the
     marker `-- prompt: `, with no line feed, under `agent.turn-marker`
@@ -623,6 +627,9 @@ service alone: its setup (`Acp.setup`) registers what follows.
   | `C-c P` / `SPC m P` | localleader `P` | `agent-previous-prompt` | replaces the input region's text with the prompt sent before the one shown (the newest first), and puts the cursor at the region's end |
   | `C-c N` / `SPC m N` | localleader `N` | `agent-next-prompt` | replaces it with the next newer sent prompt, and past the newest with the text the region held before the walk began |
 
+  - **Now the REPL's.** The history's rule lives in `repl`, kept per
+    backend across restarts ([repl.md](repl.md), "The history"), on the
+    same `P` and `N`; the chat moves onto it in repl-mode phase 6.
   - **What the history is.** It is derived from the conversation's
     `.prompt` items, oldest first, never stored again, so it is per
     session by construction. Both send paths, the region's
@@ -673,6 +680,10 @@ service alone: its setup (`Acp.setup`) registers what follows.
   transcript's last line, stops following when the cursor moves elsewhere,
   and resumes when it returns, as claude-repl's autoscroll followed until
   the cursor left the end.
+  - **Now the REPL's.** The follow rule lives in `repl`, where only the
+    input area follows and a send lands the sending view on its reply
+    ([repl.md](repl.md), "The follow and landing rules"); the chat moves
+    onto it in repl-mode phase 6.
   - **What "shows the newest output" means.** After a write, and after the
     loop's follow before the next scene: the transcript's last row is the
     visual row that holds `transcriptEnd - 1`, the transcript's final line

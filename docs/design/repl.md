@@ -2,8 +2,10 @@
 
 Status: the backend port is built (repl-mode phase 1): the interface
 package `repl-api` (`packages/repl-api/`), its fake backend and its
-contract check. The REPL buffer and every backend are later phases of
-rdm:roadmap/repl-mode; nothing evaluates scratch input yet.
+contract check. The REPL buffer is built (phase 2): the default package
+`repl` (`packages/repl/`), over the point, tested on the fake alone. Every
+real backend is a later phase of rdm:roadmap/repl-mode; nothing evaluates
+scratch input yet.
 
 A REPL buffer evaluates what is typed into its input region and shows the
 result above it, as Emacs's `comint` and `ielm` do. It must look and behave
@@ -232,12 +234,189 @@ starts has ended). And in jobs through any `Backend`
 runs it over the fake's service, so the job path and the pure model cannot
 drift, and every real backend runs it from its own linked test.
 
+## The REPL buffer (phase 2)
+
+The package `repl` (`packages/repl/`, `Repl.lean`) gives every backend
+registered at `ReplApi.Backend` one REPL buffer, the same for each: what
+it shows and every rule it follows is decided by pure modules under
+`Repl/`, which take no backend, and wired over the editor's API in
+`Repl.lean`.
+
+### What it shows
+
+- **The buffer** is named `*repl: <backend>*`, or `*repl: <backend>
+  <name>*` for a directory or a workspace context, the directory's last
+  component its name. It is read-only, with an editable tail, and in the major mode
+  `repl`. `repl <backend>` (ex `repl`; with no name, the prompt
+  `REPL backend: ` over the registered backends, each annotated with its
+  language) shows the buffer of that backend and context when one is open,
+  and otherwise makes it and starts its session. The context is the
+  backend's `StartsIn`: the editor, the focused buffer's workspace's root,
+  or, for a directory, that root or else the directory of the buffer's
+  file; with none it is refused, `repl: <buffer> is in no workspace`.
+- **The generated part** is the transcript, then the marker `> ` with no
+  line feed (`Repl/Render.lean`): the opening items, sent before the first
+  input; each turn as its input row, `> ` and the input, then its items,
+  each ended by a line feed (an empty item writes no row), then its ending's
+  note when it did not complete, `-- interrupted` or `-- failed: <words>`;
+  and the notes `-- session ended: <how>` and `-- session restarted`. A
+  diagnostic reads `<line>:<column>: <text>`. Each kind has its face:
+  `repl.prompt`, `repl.input`, `repl.output`, `repl.error`, `repl.result`,
+  `repl.diagnostic` and `repl.note`. Markdown is drawn as its source and
+  rich content as its description's text, its parts dropped, until phase 4
+  renders both. The status fields are kept and not drawn.
+- **The transcript** (`Repl/Transcript.lean`) takes the session's events:
+  a send adds a turn at once, so the input is shown before the backend
+  takes it; `add` puts an item in the turn in flight, or, with none, among
+  the opening items before a turn not yet started; `append` and `replace`
+  find their item by id wherever it is.
+- **Each change rewrites the generated part whole**, one splice, around
+  which each view keeps its place or follows (below). Phase 4 replaces this
+  with acp's item-by-item redraw.
+
+### The commands and their keys
+
+| Command | Test scheme | Vim | What it does |
+|---|---|---|---|
+| `repl [backend]` (ex) | none | none | Opens the REPL of a backend (above). Refused with `repl: no REPL backend is registered` and `repl: no backend named <x>`. |
+| `repl-activate` (role `activate`) | `RET` | `RET` | In the input area, `repl-send`; elsewhere, `repl-goto-input`. |
+| `repl-send` (ex) | `C-c s` | `SPC m s` | Sends the region, trimmed. Refused, the region kept, with `no input`, `the session is not started yet`, `the session has ended` and `a turn is in flight`. On acceptance the input is recorded in the history, its turn written and the region emptied. |
+| `repl-interrupt` (ex) | `C-c c` | `SPC m c` | Orders an interrupt, or says `no turn in flight`. |
+| `repl-restart` (ex) | `C-c r` | `SPC m r` | Orders a stop and starts a fresh session of the same backend and context in the same buffer once it has ended; at once when it has. |
+| `repl-clear` (ex) | `C-c l` | `SPC m l` | Empties the transcript, keeping the region, the session and the history; refused mid-turn. |
+| `repl-previous-input`, `repl-next-input` | `C-c P`, `C-c N` | `SPC m P`, `SPC m N` | The history walk. |
+| `repl-next-turn`, `repl-previous-turn` | `C-c t`, `C-c T` | `C-n`, `C-p`, `SPC m t`, `SPC m T` | To the next or previous turn's input row; never wraps, and says `no turn after the cursor` (or `before`) at either end. |
+| `repl-goto-input` | `C-c i` | `SPC m i` | Puts the cursor at the region's end. |
+
+The mode fills `activate` alone, neither `next-item` nor `previous-item`,
+so the Vim scheme's `j` and `k` stay its line motions in the buffer. The
+session runs as the job `repl-session`, keyed `repl-session <n>` and
+registered over the point (`Extension.workJob ReplApi.Backend`), which
+starts the session, posts `repl-started`, then each batch as
+`repl-events`, waiting `batchPause` (50 ms) on the job clock after each;
+orders go through the job `repl-order`. Closing the buffer
+(`BuffersApi.Closing`) orders a stop and cancels the session job.
+
+### The input region
+
+Lifted from the agent conversation's (`Repl/Input.lean`): the region is
+the buffer's editable tail after the marker; the input area is a cursor at
+or after the transcript's end, the marker's row included; and the input a
+region sends is its text trimmed of surrounding whitespace.
+
+### The history
+
+Each backend's sent inputs (`Repl/History.lean`), oldest first, consecutive
+duplicates collapsed, capped at 1000 with the oldest dropped, in the
+unscoped store `repl-history` kept across a restart of the editor through
+its codec. The walk is the agent conversation's: previous shows the newest
+input, then each earlier one; next the next newer, and past the newest the
+region's text from before the walk. A walk is live only while the
+history's count of sends and the region's text are what it left, so an
+edit or a send begins it again.
+
+### Turn movement
+
+The turns' starts are the layout's (`Repl.Render.Layout.turnStarts`): each
+turn's input row's first byte, and an opening input item's. `t` goes to
+the first strictly after the cursor and `T` to the last strictly before it
+(`Repl/Navigate.lean`), so `T` from inside a turn goes to its own start.
+
+### The follow and landing rules
+
+- **Only the input area follows** (`Repl/Generated/Follow.lean`,
+  `Repl/Generated.lean`). Around each write a view whose cursor is in the
+  input area keeps its place against the region and has its scroll placed
+  so that the transcript's newest row is shown; every other view keeps
+  both ends of its selection and its top row, each at its row and column,
+  the transcript's last line included. Acp's rule that a cursor on the
+  last line follows is dropped: a turn's first output line is often the
+  transcript's last, and following it would scroll the reply away.
+- **A send lands the sending view** (`Repl/Landing.lean`). When the
+  sending view's cursor was in the input area, its cursor is put at the
+  turn's input row, which becomes its top row; when the turn's first output
+  arrives, the cursor moves to that output's first byte, and the view, a
+  kept one, holds its top row and cursor while the output streams. At the
+  turn's end a landing whose view shows the transcript's last row puts the
+  cursor back at the region's end; one whose view does not is dropped. A
+  moved cursor or a selection drops the landing, so nothing moves that
+  view again.
+
+### The arguments codec and the record
+
+A batch crosses from the session job to the editor thread as command
+arguments through `repl-api`'s codec (`ReplApi/Arguments.lean`), rich text
+included. Each REPL's record (`Repl/Record.lean`: its number, buffer,
+backend and context, its session, where its session and turn are, its
+transcript, status and landings) is kept in the unscoped store
+`repl-sessions`, not across a restart, as those arguments mapped one to
+one to a stored tree, so no second codec of an item is written.
+
+## Ownership
+
+The input region, the prompt history, the turn movement and the follow
+rule are `repl`'s. `acp`'s agent chat moves onto them when it becomes a
+backend (phases 6 and 7) and then deletes its own copies, which stay until
+phase 7 (owner decision, 2026-12-05).
+
+## Settled rules (defaults, 2026-12-06)
+
+Phase 2 left these to be settled with the owner. It ran unattended, so
+each is a default chosen from the owner's dogfood report
+(rdm:task/agent-conversation-line-keys-and-reading-scroll) and the keymap
+conventions; the owner may revise any of them.
+
+1. **Turn keys**: `C-n` and `C-p` under the Vim scheme, hand-tuned keys of
+   the mode, the owner's own reading of the report; the localleader's `t`
+   and `T` in every scheme, free in acp's locals. Normal and visual state
+   bind neither `C-n` nor `C-p`, and insert state's stay. `]]` and `[[` are
+   rejected: they are Vim's section motions, so tuning them would shadow a
+   scheme binding.
+2. **Where a send lands**: the turn's input row at the send, its row the
+   view's top; then the first line of the output, held while it streams,
+   so a reply is read from the top.
+3. **Only a send from the input area lands.** One made from the transcript
+   leaves that view where it is: its reader has chosen their place.
+4. **Following resumes** as soon as the cursor is back in the input area,
+   by the return key, `G`, a click or a history walk; only the input area
+   follows. At a turn's end a landed view that shows the whole reply goes
+   back to the region, and a long reply stays put.
+5. **Back to the input**: `repl-goto-input` on the localleader's `i`, and
+   `RET` outside the input area.
+6. **A second view of the buffer keeps its own rule**: only the sending
+   view lands.
+7. **History**: per backend, across sessions and restarts, oldest first,
+   consecutive duplicates collapsed, at most 1000; on `P` and `N`, acp's
+   keys, so phase 6 changes no key. `M-p` and `M-n` wait for an
+   Emacs-style scheme, which none ships.
+8. **Layout words**: the marker `> `, comint's and ielm's prompt; a sent
+   input echoed `> ` and its text; `-- interrupted`, `-- failed: <words>`,
+   `-- session ended: <how>` and `-- session restarted`; a diagnostic
+   `<line>:<column>: <text>`.
+9. **Refusals**: a send mid-turn says `repl-send: a turn is in flight` and
+   keeps the region (phase 3's queue replaces it); `repl-clear` mid-turn is
+   refused; `repl-restart` stops and starts afresh in the same buffer.
+
+## How the Vim behaviour is checked
+
+- **The REPL's own rules** are pinned in `repl`'s tests: the mode's keys
+  under the Vim scheme's name (`ReplTest.modeChecks`, under `vimNamed`: `C-n`
+  and `C-p` reach the turn commands, `j` and `k` a stand-in for Vim's line
+  motions, since the mode fills no item role), and a selection kept across
+  writes on the stepped stage (`ReplTest.Linked.replChecks`).
+- **The scheme's rules** are pinned in evil's: that `j` and `k` move a line
+  where no mode fills the item roles (`EvilTest.vimStateChecks`), and that
+  `v`, its motions and `y` select and yank in a read-only buffer
+  (`EvilTest.evilSelectionChecks`).
+- **No check runs the real Vim scheme over a REPL buffer yet.** A headless
+  fixture needs a registered backend, and no shipped package registers one
+  before phase 5, so phase 6's acp conversation fixture, on the fixture
+  set's Vim scheme, is where that check lands.
+
 ## Where each later phase plugs in
 
-- **Phase 2** adds the events' command-argument codec to `repl-api`
-  (`ReplApi/Arguments.lean`, `Batch.toArguments` and `ofArguments?`, rich
-  text included), which the session job needs to post batches to the
-  editor, and the REPL buffer with its session job over the point.
+- **Phase 2** (built) added the events' command-argument codec to
+  `repl-api` (`ReplApi/Arguments.lean`) and the REPL buffer, above.
 - **Phase 3** adds the send queue, which keeps to one input a turn, and the
   at-point completion source over `Query.complete`.
 - **Phase 4** renders Markdown and rich content.
@@ -252,5 +431,3 @@ drift, and every real backend runs it from its own linked test.
 - A backend whose session is a child that one job holds needs a service to
   take orders from other jobs, since the core gives a job no inbox. Phases
   8 and 9 decide how theirs do; no core change is made for it here.
-- The keys of a turn in the buffer and the rule for the cursor are
-  phase 2's.

@@ -339,7 +339,11 @@ extension points is:
   keeps each name once, at the place of its first registration, with the
   latest value of that name, as `DirectorySource.ordered` does, so the
   REPL's prompt lists config's backend of a package's name in the
-  package's place ([repl.md](repl.md), "The backend point").
+  package's place ([repl.md](repl.md), "The backend point"). The default
+  package `repl` reads it: the prompt of `repl` lists it, and both its
+  jobs, `repl-session` and `repl-order`, are registered over it
+  (`Extension.workJob`), so each runs the named backend's operations
+  ([repl.md](repl.md), "The REPL buffer (phase 2)").
 
 The core's interface library `environment-api` (`lean/EnvironmentApi.lean`;
 [packages.md](packages.md), "The core interface library `environment-api`")

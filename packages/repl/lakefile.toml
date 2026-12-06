@@ -1,0 +1,75 @@
+# The REPL (docs/design/repl.md): one REPL buffer for every backend
+# registered at repl-api's point `ReplApi.Backend` (repl-mode phase 2), with
+# its input region after a marker, a transcript of turns written above it,
+# a history of sent inputs kept per backend across a restart, keys to move
+# between turns, and the rule that lands the cursor on a reply's first line.
+# A default package, a Lake package outside the core that the default
+# package set requires (../lakefile.toml; docs/design/packages.md, "The
+# package set and its build"). The gate's package steps build, test, lint
+# and format-check it, and run its linked test (tools/package-set.sh), and
+# review holds what it imports of the core to the rule in
+# `.agents/rules/structure.md`.
+#
+# - `Repl` is the package's library: `Repl.lean`, the commands, the jobs
+#   and the mode; the pure modules under `Repl/` they are decided by;
+#   `Repl/Compiled.lean`, the `Package` value; and its entry module
+#   `Repl/EditorPackage.lean`, which the package-set build reads.
+# - `repl-test` is its test driver (`lake test`): the tests that need no
+#   Rust library, rooted at `ReplTest/Model.lean`. It is no default target,
+#   as the core's `model-test` is not: `mise run lean` links with the system
+#   compiler, which this executable has no flags for.
+# - `ReplTest` holds the test modules, and the root of its linked test
+#   (`ReplTest/Linked.lean`), which runs the buffer on a stepped stage over
+#   repl-api's fake backend.
+#
+# Every Lean linter is on and a warning fails the build, as in the core,
+# and the build's own linters, the wait linters, are loaded as a Lean plugin
+# as the core's libraries load them (`plugins`; lean/Lint/Wait.lean).
+#
+# It is an implementation package (docs/design/extension-points.md, "Three
+# layers"): it declares no `keywords`, so no package may import its modules,
+# and the three-layer rule (.agents/rules/structure.md) holds it to that.
+#
+# After changing a `require`, run in lean/:
+#   lake -d ../packages/repl update --keep-toolchain
+# then the same for every set that reaches this package (../, tests/packages), and commit each lake-manifest.json.
+name = "repl"
+testDriver = "«repl-test»"
+defaultTargets = ["Repl", "ReplTest"]
+leanOptions = { linter.all = true, warningAsError = true }
+plugins = ["@editor-core/lintShared"]
+
+# The interface package this one is the UI of: the backend point, a
+# session's vocabulary and its arguments codec, and the fake backend and
+# contract its tests run on.
+[[require]]
+name = "repl-api"
+path = "../repl-api"
+
+# The hook closing a buffer runs (`BuffersApi.Closing`), which stops a REPL
+# buffer's session.
+[[require]]
+name = "buffers-api"
+path = "../buffers-api"
+
+# The Vim scheme's name (`EvilApi.schemeName`), which the mode's hand-tuned
+# turn keys name.
+[[require]]
+name = "evil-api"
+path = "../evil-api"
+
+[[require]]
+name = "editor-core"
+path = "../../lean"
+
+[[lean_lib]]
+name = "Repl"
+globs = ["Repl.*"]
+
+[[lean_lib]]
+name = "ReplTest"
+globs = ["ReplTest.+"]
+
+[[lean_exe]]
+name = "repl-test"
+root = "ReplTest.Model"

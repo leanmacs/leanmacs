@@ -1,0 +1,60 @@
+import ReplTest.Check
+import ReplTest.Repl
+import ReplTest.Repl.Generated.Follow
+import ReplTest.Repl.History
+import ReplTest.Repl.Input
+import ReplTest.Repl.Landing
+import ReplTest.Repl.Navigate
+import ReplTest.Repl.Record
+import ReplTest.Repl.Render
+import ReplTest.Repl.Transcript
+
+/-!
+# The test driver of the package `repl`
+
+`lake test` builds and runs this (`mise run lean-test`, through
+`tools/package-set.sh test`). It links no glue and no Rust archive. It only
+imports the test modules and runs their checks:
+
+- `inputChecks`: the input region's pure rules (`Repl/Input.lean`);
+- `historyChecks`: a backend's history of sent inputs and the walk through
+  it (`Repl/History.lean`), its store's codec among them;
+- `transcriptChecks`: the transcript through the beats of repl-api's fake
+  scripts (`Repl/Transcript.lean`);
+- `renderChecks`: how a transcript is drawn (`Repl/Render.lean`);
+- `navigateChecks`: moving between turns (`Repl/Navigate.lean`);
+- `followChecks`: where a REPL buffer's views go around a write
+  (`Repl/Generated/Follow.lean`);
+- `landingChecks`: where a send lands the sending view's cursor
+  (`Repl/Landing.lean`);
+- `recordChecks`: a REPL's record through its arguments and its store
+  (`Repl/Record.lean`);
+- `modeChecks`: the mode `repl`, its keys under the Vim scheme's name and
+  the test scheme, and what the package registers (`Repl.lean`,
+  `Repl/Compiled.lean`).
+
+The buffer itself runs on a stepped stage over repl-api's fake in the
+package's linked test (`ReplTest/Linked.lean`).
+-/
+
+/-- Every check of the test driver, in the order they run. -/
+def ReplTest.checks : List ReplTest.Check :=
+  ReplTest.inputChecks ++ ReplTest.historyChecks ++ ReplTest.transcriptChecks ++
+    ReplTest.renderChecks ++
+    ReplTest.navigateChecks ++
+    ReplTest.followChecks ++
+    ReplTest.landingChecks ++
+    ReplTest.recordChecks ++
+    ReplTest.modeChecks
+
+/-- Runs the checks and prints each that failed; the exit status is 1 when
+one did. -/
+def main : IO UInt32 := do
+  let failed ← ReplTest.failures ReplTest.checks
+  for name in failed do
+    IO.eprintln s!"FAILED: {name}"
+  if failed.isEmpty then
+    IO.println s!"repl-test: {ReplTest.checks.length} checks passed"
+    return 0
+  else
+    return 1

@@ -44,7 +44,10 @@ check (`Themes.problems`, `Editor/Theme/Check.lean`) holds that it does.
   `agent.header.mode`, `agent.header.usage`, `agent.turn-marker`,
   `agent.tool-output`; acp's default view,
   `packages/acp/Acp/Conversation/View.lean`) and a tool call's diff
-  (`diff.header`, `diff.added`, `diff.removed`, drawn by the same view), the
+  (`diff.header`, `diff.added`, `diff.removed`, drawn by the same view), a
+  REPL buffer's prompt, sent inputs and items by kind (`repl.prompt`,
+  `repl.input`, `repl.output`, `repl.error`, `repl.result`,
+  `repl.diagnostic`, `repl.note`; `packages/repl/Repl/Render.lean`), the
   matches of the last search (`Loop.searchMatchFace`), a session at point's
   region while it holds the chosen candidate's text (`completion-preview`,
   `Loop.atPointPreviewFace`), the tab bar's
@@ -353,7 +356,28 @@ def vocabulary : Array Entry :=
           "The row that marks a turn's end in an agent conversation, a span acp's default view sets (`packages/acp/Acp/Conversation/View.lean`, `turnFace`)." },
       { name := ⟨"agent.tool-output"⟩
         meaning :=
-          "An unfolded tool call's content in an agent conversation, in the monospace family so it stays monospace over prose, a span acp's default view sets (`packages/acp/Acp/Conversation/View.lean`, `toolOutputFace`)." }] ++
+          "An unfolded tool call's content in an agent conversation, in the monospace family so it stays monospace over prose, a span acp's default view sets (`packages/acp/Acp/Conversation/View.lean`, `toolOutputFace`)." },
+      { name := ⟨"repl.prompt"⟩
+        meaning :=
+          "The `> ` of a REPL buffer: its input region's marker and the start of each sent input's row, a span the REPL sets (`packages/repl/Repl/Input.lean`, `promptFace`; `packages/repl/Repl/Render.lean`)." },
+      { name := ⟨"repl.input"⟩
+        meaning :=
+          "A sent input's text in a REPL buffer's transcript, after its `> `, a span the REPL's layout sets (`packages/repl/Repl/Render.lean`, `inputFace`)." },
+      { name := ⟨"repl.output"⟩
+        meaning :=
+          "An output item in a REPL buffer's transcript, a span the REPL's layout sets (`packages/repl/Repl/Render.lean`, `outputFace`)." },
+      { name := ⟨"repl.error"⟩
+        meaning :=
+          "An error item in a REPL buffer's transcript, a span the REPL's layout sets (`packages/repl/Repl/Render.lean`, `errorFace`)." },
+      { name := ⟨"repl.result"⟩
+        meaning :=
+          "A result item, an evaluation's value, in a REPL buffer's transcript, a span the REPL's layout sets (`packages/repl/Repl/Render.lean`, `resultFace`)." },
+      { name := ⟨"repl.diagnostic"⟩
+        meaning :=
+          "A diagnostic item, after its line and column, in a REPL buffer's transcript, a span the REPL's layout sets (`packages/repl/Repl/Render.lean`, `diagnosticFace`)." },
+      { name := ⟨"repl.note"⟩
+        meaning :=
+          "A note in a REPL buffer's transcript: a note item, a turn's ending that did not complete, the session's end and a restart, a span the REPL's layout sets (`packages/repl/Repl/Render.lean`, `noteFace`)." }] ++
     markupEntries ++ syntaxEntries ++
     #[{ name := ⟨"diff.added"⟩
         meaning :=
