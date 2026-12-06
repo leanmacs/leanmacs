@@ -203,8 +203,10 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
   (`test-select`) and read with what a yank would take
   (`test-probe-selection`): one from a code row into the next keeps both
   ends and its text across a chunk spliced into the message and across a
-  whole write; one whose head is on the transcript's last line is kept,
-  not followed; and a cursor on a kept row keeps its column
+  whole write; one from a draft in the input region up to a code row
+  keeps its head, and its anchor in the draft moved by the bytes written
+  above it, across both; one whose head is on the transcript's last line
+  is kept, not followed; and a cursor on a kept row keeps its column
   (`test-probe-head`).
 - **A start request** (`acpStartChecks`, agents-for-packages phase 2):
   `agents-api`'s start contract (`AgentsApiTest/Linked/StartContract.lean`)
@@ -2671,7 +2673,8 @@ def codeStarted (session : Session) (fake : Fake) : IO (Option (Array String)) :
 agent-conversation-visual-selection, the streaming case): what `v` and a
 motion leave, set with `test-select`, and what a yank of it would take,
 read with `test-probe-selection`, are unchanged across a chunk spliced
-into the message and across a whole write. -/
+into the message and across a whole write, but for an anchor in the input
+region's draft, which moves with the draft. -/
 def selectionChecks (context : HostContext) (packages : Array Package) : List Check :=
   [{  name :=
         "a selection from a code block's row into the next, kept, keeps both ends and the text between them across a chunk spliced into the message and across a whole write"
@@ -2717,6 +2720,42 @@ def selectionChecks (context : HostContext) (packages : Array Package) : List Ch
                 says before s!"selection: {anchor}-{head} [ | Some]" &&
                 after == before)
               s!"lines {lines}; before {before}; after {after}" },
+    { name :=
+        "a selection from a draft in the input region up to a code block's row, kept, keeps its head's row and column and its anchor in the draft, moved by the bytes written above it, across a chunk spliced into the message and across a whole write"
+      run :=
+        withConversation context packages (Fake.burst 0) fun session fake _ => do
+          let some lines ← codeStarted session fake | return false
+          let some row := rowWhere lines (· == "    let x = 1;") | return false
+          unless ← typedInput session "draft" do
+            return false
+          let marker := Acp.Conversation.Input.marker.text
+          -- The region starts after the transcript and the marker, on the
+          -- marker's row; the anchor is on the draft's `a`, as `v` there and
+          -- `k` up to the code row would leave it.
+          let region := bytesOf lines + marker.utf8ByteSize
+          let anchor := region + 2
+          let head := startIn lines row "let"
+          unless ← exStepped session s!"{selectName} {anchor} {head}" do
+            return false
+          let before ← selectionOf session
+          batched session fake [.event (.chunk (some "msg-1") " More.")]
+          let spliced ← selectionOf session
+          let shown ← echoAfter session s!"{shownProbe} 1"
+          session.ask [.run dropShownName]
+          batched session fake [.event (.chunk (some "msg-1") " Again.")]
+          let whole ← selectionOf session
+          let input ← inputOf session
+          unless ← stopped session do
+            return false
+          let covered (prose : String) := s!"[let x = 1; | } | ``` |  | {prose} | {marker}dra]"
+          saw
+              (says before s!"selection: {anchor}-{head} {covered "Some prose."}" &&
+                says spliced s!"selection: {anchor + 6}-{head} {covered "Some prose. More."}" &&
+                says shown "header false" &&
+                says whole
+                  s!"selection: {anchor + 13}-{head} {covered "Some prose. More. Again."}" &&
+                regionHolds input "draft")
+              s!"lines {lines}; before {before}; spliced {spliced}; shown {shown}; whole {whole}; input {input}" },
     { name := "a cursor on a kept row keeps its column, not only its row, across a chunk"
       run :=
         withConversation context packages (Fake.burst 0) fun session fake _ => do

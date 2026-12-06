@@ -709,9 +709,11 @@ service alone: its setup (`Acp.setup`) registers what follows.
     are read as points before the write and put back after it, each at its
     row, clamped to the transcript's last line, and its column, clamped to
     the row's length (`Follow.keptPoint`, the rule of the top row below).
-    An end in the input area is left where the core keeps it. So a chunk
-    that streams in while a selection is being made rewrites only bytes
-    after it and leaves the selection, and what `y` would yank, as it was
+    An end in the input area is left where the core keeps it: an anchor
+    in the draft, from `v` there and `k` up into the transcript, keeps its
+    place in the draft as the transcript above it grows. So a chunk that
+    streams in while a selection is being made rewrites only bytes after
+    it and leaves the selection, and what `y` would yank, as it was
     (`selectionChecks`).
   - **A kept view keeps its top row** as it keeps its cursor: its anchor's
     point is read before the write and the anchor placed after it at that
@@ -744,9 +746,10 @@ service alone: its setup (`Acp.setup`) registers what follows.
     (each criterion on the stepped host over `agents-api`'s fake, with a
     sized frame read through `test-probe-scroll`, and the cursor
     `agent-start` leaves in the region), `selectionChecks` (a selection
-    and a cursor's column kept across a splice and a whole write, and a
-    selection on the last line kept) and `resumeChecks`' check that a
-    resumed session's new buffer has its cursor at the region's start.
+    and a cursor's column kept across a splice and a whole write, one
+    with its anchor in the draft among them, and a selection on the last
+    line kept) and `resumeChecks`' check that a resumed session's new
+    buffer has its cursor at the region's start.
 - **How each item is shown is a choice** (`AgentsApi.ConversationView`,
   `AgentsApi/View.lean`): a structure of pure functions, one an item kind,
   each returning the core's rich-text description (`Editor.RichText`: text
