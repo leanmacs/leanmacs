@@ -1,7 +1,9 @@
 import Editor
 import Editor.Test.Linked.Host
 import Editor.Test.Linked.Services
+import Repl.Compiled
 import Repl.EditorPackage
+import ReplApiTest.Linked.OpenContract
 import ReplTest.Check
 import ReplTest.Linked.Repl
 import ReplTest.Linked.Repl.Complete.Listed
@@ -33,7 +35,8 @@ Markdown items rendered in the buffer, in `ReplTest/Linked/Repl/Rendered.lean`
 (`renderedChecks`), and the buffer written item by item with rich items'
 folds and command spans, in `ReplTest/Linked/Repl/Redraw.lean`
 (`redrawChecks`), both plain checks on stepped stages, with no real thread
-(docs/dev-practices/real-thread-checks.md). They are handed the context of
+(docs/dev-practices/real-thread-checks.md); and repl-api's open contract on
+`repl-open` (`openContractChecks`). They are handed the context of
 a harness of hosts over the real elaborator
 (`Editor.Test.Linked.HostContext.run`), on the base a set that holds this
 Lake package elaborates config on, the config base `Editor` and this
@@ -57,11 +60,19 @@ def oleanDirectories : List String :=
   [".lake/build/lib/lean", "../repl-api/.lake/build/lib/lean",
     "../buffers-api/.lake/build/lib/lean", "../evil-api/.lake/build/lib/lean"]
 
+/-- repl-api's open contract (`ReplApiTest/Linked/OpenContract.lean`) on
+the REPL's `repl-open` (`Repl.package`), each property one check. -/
+def ReplTest.Linked.openContractChecks (context : Editor.Test.Linked.HostContext) :
+    List ReplTest.Check :=
+  (ReplApiTest.Linked.openContractChecks context #[Repl.package]).map fun check =>
+    { name := check.name, run := check.run }
+
 /-- Every check of the linked test, in the order they run, over `context`. -/
 def ReplTest.Linked.checks (context : Editor.Test.Linked.HostContext) : List ReplTest.Check :=
   ReplTest.Linked.replChecks context ++ ReplTest.Linked.completionChecks context ++
     ReplTest.Linked.renderedChecks context ++
-    ReplTest.Linked.redrawChecks context
+    ReplTest.Linked.redrawChecks context ++
+    ReplTest.Linked.openContractChecks context
 
 /-- The root's check set (`Editor.CheckGroup`): its checks (`checks`), over
 the harness's context, in a plain group, since it holds no module of the

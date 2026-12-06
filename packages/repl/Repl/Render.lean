@@ -1,5 +1,6 @@
 import Repl.Input
 import Repl.Transcript
+import ReplApi.Layout
 import Std.Data.HashMap
 
 /-!
@@ -33,7 +34,9 @@ of the same id in the transcript: 0 within a session, 1 or more only for a
 later session's reuse of an id after a restart. Every fold an item's
 content declares is scoped by it, `<item key>: <fold key>` (`scopeFolds`),
 the rule `AgentsApi.ConversationView.scope` uses, so two items' folds never
-share a key, and a rewrite of the item keeps each fold's toggled state.
+share a key, and a rewrite of the item keeps each fold's toggled state. The
+layout is repl-api's (`ReplApi.Layout`), so a backend's own commands read
+the folds by it.
 
 ## How each piece is drawn (`pieceRows`)
 
@@ -143,12 +146,13 @@ def terminated (rich : RichText) : RichText :=
 part, and each fold's range, placeholder and state, kept as they are (the
 module docs; `AgentsApi.ConversationView.scope`). -/
 def scopeFolds (name : String) (rich : RichText) : RichText :=
-  { rich with folds := rich.folds.map fun fold => { fold with key := s!"{name}: {fold.key}" } }
+  { rich with
+    folds := rich.folds.map fun fold => { fold with key := ReplApi.Layout.foldKey name fold.key } }
 
 /-- The key of an item of `id` that `occurrence` earlier items of the
 transcript share their id with: `<id>#<occurrence>` (the module docs). -/
 def itemKey (id : String) (occurrence : Nat) : String :=
-  s!"{id}#{occurrence}"
+  ReplApi.Layout.itemKey id occurrence
 
 /-- Each Markdown item's rendered description, by its item key: none for an
 item with no document, which is then drawn as its source. -/

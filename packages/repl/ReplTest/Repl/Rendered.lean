@@ -30,7 +30,8 @@ when the kept source is the item's text; `renderPieces` renders only the
 Markdown items among the keys it is handed; a workspace's options resolve
 `view.md`'s `src/v.rs:4` against its root and the editor's link no relative
 path; and a backend's `file:` links are locations, never a URL the system
-opener is handed. The test driver's root, `ReplTest/Model.lean`, runs them.
+opener is handed; and a backend's URL command guards its URL links
+(`guardUrls`). The test driver's root, `ReplTest/Model.lean`, runs them.
 -/
 
 namespace ReplTest
@@ -286,6 +287,25 @@ def renderedChecks : List Check :=
                 replLinkOver doc "file:///tmp/y.command" == some (.location "/tmp/y.command" 0 0) &&
                 replLinkOver doc "the guide" == some (.url "https://example.com/guide") &&
                 !doc.description.links.any (replFileUrl ·.target))
-            s!"{repr (doc.map (·.description.links))}" }]
+            s!"{repr (doc.map (·.description.links))}" },
+    { name :=
+        "a URL link of a backend that names a URL command becomes that command's span with the URL, any other link stays, and with no command the URL stays a URL"
+      run := do
+        let rich : RichText :=
+          { text := "see the guide and v.rs"
+            links :=
+              #[{ start := 4, stop := 13, target := .url "https://example.com/guide" },
+                { start := 18, stop := 22, target := .location "/work/v.rs" 0 0 }] }
+        let guarded := Rendered.guardUrls (some "agent-open-url") rich
+        let plain := Rendered.guardUrls none rich
+        saw
+            (guarded.links.map (·.target) ==
+                #[.command
+                    { command := "agent-open-url",
+                      arguments := [.str "https://example.com/guide"] },
+                  .location "/work/v.rs" 0 0] &&
+              guarded.text == rich.text &&
+              plain == rich)
+            s!"{repr guarded.links}" }]
 
 end ReplTest

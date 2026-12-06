@@ -1,4 +1,5 @@
 import BuffersApi
+import ReplApi.Open
 import ReplTest.Linked.Support.Restart
 import ReplTest.Linked.Support.Stage
 
@@ -60,6 +61,14 @@ criterion it confirms.
 - **The refusals of `repl`**, **`repl-clear`**, **`repl-restart`** and
   **closing the buffer**, which stops the session and leaves the fake
   holding no request.
+- **A backend's minor mode, the open request and a send of a text**
+  (repl-mode phase 6, `openChecks`): `fake-agent`'s buffers get its minor
+  mode and `fake-lean`'s none, opened by `repl` and by `repl-open`; the
+  start the fake records carries the request's context, resume and tag and
+  the buffer, and a restart's the same tag and buffer and no resume; with
+  `visit` false nothing is shown and the focused view keeps its cursor;
+  and `repl-send <text>` mid-turn queues the text, leaves the region's
+  draft, records no history and orders it once the turn ends.
 - **A refused input across a restart**: an input sent while a restart
   waits for the session's end, refused by the ended session, is closed
   `-- failed: not taken`, and the fresh session's output lands under the
@@ -928,10 +937,148 @@ def queueChecks (context : HostContext) : List Check :=
                 starts.size == 2)
               s!"{transcript}; {repr orders}" }]
 
+/-- The open request the open checks ask for: a buffer of `fake-agent` in
+the workspace, resuming `fake-session-1`, tagged `t1`, named `*opened*`,
+shown when `visit`, for the opener `test-open`. -/
+def openRequestOf (visit : Bool) : Open :=
+  { backend := fakeAgent.name, context := .workspace root, resume := some Fake.resumableId
+    tag := some "t1", name := some "*opened*", visit, opener := "test-open" }
+
+/-- The check's command that asks for `openRequestOf true`. -/
+def openShown : String :=
+  "test-open-shown"
+
+/-- The check's command that asks for `openRequestOf false`. -/
+def openHidden : String :=
+  "test-open-hidden"
+
+/-- The check's command that runs `repl-send again` on its own target. -/
+def sendText : String :=
+  "test-send-text"
+
+/-- The check's command that says the buffer `*opened*`'s number and
+whether a window shows it, the focused buffer's name, and each REPL's
+buffer's name and minor modes, in the order they were opened: `opened:
+<n>; shown <bool>; focused <name>; minors <name> [<modes>]; …`. -/
+def openedProbe : String :=
+  "test-probe-opened"
+
+/-- The open checks' package: their commands and probe. -/
+def openPackage : Package :=
+  { name := "repl-test-open"
+    setup := do
+      commandWith openShown fun call => discard <| ReplApi.open call.target (openRequestOf true)
+      commandWith openHidden fun call => discard <| ReplApi.open call.target (openRequestOf false)
+      commandWith sendText fun call => do
+          discard <|
+              runCommand ReplApi.sendName { target := call.target, arguments := [.str "again"] }
+      commandWith openedProbe fun call => do
+          let state ← editorState
+          let minors :=
+            (← Repl.records).map fun record =>
+              let buffer := state.buffer? ⟨record.buffer⟩
+              s!"{(buffer.map (·.name)).getD "none"} {(buffer.map (·.minors.toList)).getD []}"
+          let opened := state.findBuffer "*opened*"
+          let shown := opened.any fun id => state.windows.any (·.buffer == id)
+          message
+              s!"opened: {(opened.map (·.index)).getD 0}; shown {shown}; focused {call.target.buffer.name}; minors {"; ".intercalate minors.toList}" }
+
+/-- The number `test-probe-opened` said the buffer `*opened*` is. -/
+def openedIndex (echo : String) : Option Nat :=
+  numberAfter echo "opened: "
+
+/-- The checks of a backend's minor mode, the open request and a send of a
+text (repl-mode phase 6). -/
+def openChecks (context : HostContext) : List Check :=
+  [{  name :=
+        "phase 6: fake-agent's buffers get its minor mode fake-agent-keys and fake-lean's none, opened by repl and by repl-open"
+      run :=
+        withRepl context Fake.echo (agent := Fake.resumable) (extra := #[openPackage])
+          fun session _ => do
+          unless ← openedRepl session fakeAgent.name do
+            return false
+          unless ← exStepped session s!"{Repl.replName} {fakeLean.name}" do
+            return false
+          session.ask [.run openShown]
+          session.step
+          let said ← probed session openedProbe
+          saw
+              (says said
+                "minors *repl: fake-agent example* [fake-agent-keys]; *repl: fake-lean* []; *opened* [fake-agent-keys]")
+              said },
+    { name :=
+        "phase 6: repl-open starts its session with the request's context, resume and tag and its buffer, shows it for the opener, and a restart starts afresh with the same tag and buffer and no resume"
+      run :=
+        withRepl context Fake.echo (agent := Fake.resumable) (extra := #[openPackage])
+          fun session fake => do
+          session.ask [.reload]
+          session.ask [.open opened]
+          session.step
+          session.ask [.run openShown]
+          session.step
+          let said ← probed session openedProbe
+          let index := openedIndex said
+          pressLocal session "r"
+          paused session
+          let starts ← fake.starts
+          let first : Start :=
+            { context := .workspace root, resume := some Fake.resumableId, tag := some "t1"
+              buffer := index }
+          saw
+              (index.isSome && says said "shown true; focused *opened*" &&
+                starts ==
+                  #[(fakeAgent.name, first), (fakeAgent.name, { first with resume := none })])
+              s!"{said}; {repr starts}" },
+    { name :=
+        "phase 6: repl-open with visit false makes its buffer and starts its session, shows it nowhere, and keeps the focused view and its cursor"
+      run :=
+        withRepl context Fake.echo (agent := Fake.resumable) (extra := #[openPackage])
+          fun session fake => do
+          session.ask [.reload]
+          session.ask [.open opened]
+          session.step
+          let before ← headOf session
+          session.ask [.run openHidden]
+          session.step
+          let said ← probed session openedProbe
+          let after ← headOf session
+          let starts ← fake.starts
+          saw
+              (says said "shown false; focused lakefile.lean" && (openedIndex said).isSome &&
+                before == after &&
+                starts.size == 1)
+              s!"{said}; {before} {after}" },
+    { name :=
+        "phase 6: repl-send with a text mid-turn queues that text, leaves the region's draft, records no history, and orders the text once the turn ends"
+      run :=
+        withRepl context Fake.echo (extra := #[openPackage]) fun session fake => do
+          unless ← openedRepl session fakeLean.name do
+            return false
+          unless ← sent session "1" do
+            return false
+          unless ← typed session "draft" do
+            return false
+          session.ask [.run sendText]
+          session.step
+          let echo ← echoed session
+          let during ← inputsOf fake
+          let transcript ← transcriptOf session
+          let input ← inputOf session
+          stepTurn session fake
+          let after ← inputsOf fake
+          let history ← echoAfter session s!"{historyProbe} {fakeLean.name}"
+          saw
+              (during == #["1"] && says transcript "-- queued | > again" &&
+                regionHolds input "draft" &&
+                after == #["1", "again"] &&
+                history == "history: 1")
+              s!"{echo}; {during} {transcript}; {input}; {after}; {history}" }]
+
 /-- Every check of the REPL buffer, over `context`. -/
 def replChecks (context : HostContext) : List Check :=
   pathChecks context ++ turnChecks context ++ queueChecks context ++ landingChecks context ++
     keyChecks context ++
-    bufferChecks context
+    bufferChecks context ++
+    openChecks context
 
 end ReplTest.Linked

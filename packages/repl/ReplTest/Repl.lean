@@ -34,9 +34,10 @@ open Editor.Test
 
 /-- The localleader suffixes of the mode, each with its command. -/
 def suffixes : List (String × String) :=
-  [("s", Repl.sendName), ("c", Repl.interruptName), ("r", Repl.restartName), ("l", Repl.clearName),
-    ("P", Repl.previousInputName), ("N", Repl.nextInputName), ("t", Repl.nextTurnName),
-    ("T", Repl.previousTurnName), ("i", Repl.gotoInputName), ("Q", Repl.clearQueueName)]
+  [("s", ReplApi.sendName), ("c", ReplApi.interruptName), ("r", Repl.restartName),
+    ("l", Repl.clearName), ("P", ReplApi.previousInputName), ("N", ReplApi.nextInputName),
+    ("t", ReplApi.nextTurnName), ("T", ReplApi.previousTurnName), ("i", Repl.gotoInputName),
+    ("Q", Repl.clearQueueName)]
 
 /-- The checks of the mode and the package's registrations. -/
 def modeChecks : List Check :=
@@ -44,7 +45,7 @@ def modeChecks : List Check :=
         "the REPL mode fills activate alone, neither next-item nor previous-item, so Vim's j and k stay its line motions"
       run := do
         saw
-            (Repl.mode.roles == [(Role.activate, Repl.activateName)] &&
+            (Repl.mode.roles == [(Role.activate, ReplApi.activateName)] &&
               Repl.mode.roleDescs.map (·.1) == [Role.activate])
             s!"{Repl.mode.roles.map (·.2)}" },
     { name := "its localleader suffixes are s c r l P N t T i Q, each with a description"
@@ -59,7 +60,7 @@ def modeChecks : List Check :=
         saw
             (Repl.mode.tuned ==
               [{  scheme := EvilApi.schemeName
-                  keys := [("C-n", Repl.nextTurnName), ("C-p", Repl.previousTurnName)] }])
+                  keys := [("C-n", ReplApi.nextTurnName), ("C-p", ReplApi.previousTurnName)] }])
             s!"{repr Repl.mode.tuned}" },
     { name :=
         "under the Vim scheme's name, C-n and C-p in a REPL buffer yield repl-next-turn and repl-previous-turn and leave nothing pending"
@@ -71,8 +72,8 @@ def modeChecks : List Check :=
           let next := yieldedIn driver "C-n"
           let previous := yieldedIn driver "C-p"
           saw
-              (next == ([some (invoke Repl.nextTurnName)], []) &&
-                previous == ([some (invoke Repl.previousTurnName)], []))
+              (next == ([some (invoke ReplApi.nextTurnName)], []) &&
+                previous == ([some (invoke ReplApi.previousTurnName)], []))
               s!"{repr next} {repr previous}" },
     { name :=
         "under the Vim scheme's name, j and k in a REPL buffer reach Vim's own line motions (a stand-in), so no REPL keymap takes them"

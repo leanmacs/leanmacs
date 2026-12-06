@@ -17,6 +17,7 @@ import Repl.Render
 import Repl.Rendered
 import ReplApi.Arguments
 import ReplApi.Backend
+import ReplApi.Open
 
 /-!
 # The REPL
@@ -44,10 +45,24 @@ record, calls the transition and writes the result.
   `repl: <buffer> is in no workspace` (or `… in no directory`) when the
   context cannot be found. The buffer is shown with the cursor at the
   region's start.
+- `repl-open <request>`, run by name with an open request
+  (`ReplApi.open`, `ReplApi/Open.lean`), never typed: always makes a new
+  buffer of the request's backend and starts a new session in it, named
+  as the request asks (made free), else as `repl` names it, in the
+  workspace at the context's root (`ReplApi.openingWorkspace`); the
+  session's start carries the request's resume and tag and the buffer
+  (`Start.buffer`, `Start.tag`); the first input, if any, is queued
+  (`Record.opening`) and sent once the session has started; and the buffer
+  is shown where the display rules say for the request's opener, the
+  cursor at the region's start, when it asks to visit, and otherwise shown
+  nowhere. Its refusals are `ReplApi.OpenRefusal.describe`'s.
 - `repl-activate`, the mode's `activate` (`RET`): `repl-send` with the
   cursor in the input area, at or after the transcript's end
   (`Input.inInput`), and `repl-goto-input` anywhere else.
-- `repl-send` (localleader `s`, ex): sends the region's text, trimmed
+- `repl-send [text]` (localleader `s`, ex): with a non-blank text, sends
+  that text, trimmed, as a send of the region would, queued mid-turn, and
+  leaves the region alone; the text is recorded in no history and lands
+  no view. With none, it sends the region's text, trimmed
   (`Input.inputOf?`), or with the region empty resumes a paused queue, as
   `Record.send` decides: mid-turn the input is queued. Refused, the region
   kept exactly, with `repl-send: no input` (nothing queued either),
@@ -88,7 +103,8 @@ record, calls the transition and writes the result.
 
 - `repl-session`, keyed `repl-session <n>`, registered over the point
   (`Extension.workJob ReplApi.Backend`): starts the session of its backend
-  in its context, posts `repl-started`, then loops on `next`, posting each
+  in its context, with the record's resume and tag and its buffer, posts
+  `repl-started`, then loops on `next`, posting each
   batch as `repl-events` and waiting `batchPause` on the job clock after
   each, until the session's end or a refusal, which it finishes with as
   `repl-ended`.
@@ -99,7 +115,8 @@ record, calls the transition and writes the result.
 - A session's end, said by its job as `repl-ended` (`Record.ended`), closes
   every turn not yet ended `-- failed: the session ended`, so a later
   session's events never land in an earlier session's turn.
-- `repl-started` opens the record (`Record.started`) and `repl-events`
+- `repl-started` opens the record (`Record.started`), and settles it, so a
+  first input an open request queued is sent now, and `repl-events`
   applies the batch (`Record.applyBatch`).
 - After a batch, an order's reply and a session's end, the record is
   advanced (`settle`, `Record.advance`): the oldest queued input is sent
@@ -109,6 +126,12 @@ record, calls the transition and writes the result.
 
 Completion at point in the input region (the at-point source `repl`, the
 jobs `repl-complete` and `repl-ask`) is `Repl/Complete/Listed.lean`'s.
+
+A REPL buffer gets its backend's minor mode, if its registration names
+one (`Registration.minorMode`), after the mode `repl` (`makeBuffer`), so a
+backend's own keys are in its buffers alone. A backend that names the
+command its URLs run (`Registration.urlCommand`) has its Markdown items'
+URL links run it (`Rendered.guardUrls`).
 
 Each change of a record writes the buffer's generated part again item by
 item (`redraw`; docs/design/repl.md, "Rich output"): the Markdown items the
@@ -142,23 +165,15 @@ open Editor
 open ReplApi
 open ReplApi.Arguments
 
-/-! ## Names -/
+/-! ## Names
+
+The names of the commands another package runs (`sendName`, `activateName`,
+`interruptName`, the history walk's and the turn keys') are repl-api's
+(`ReplApi/Open.lean`), as is `repl-open`'s (`openName`). -/
 
 /-- The command that opens a REPL. -/
 def replName : String :=
   "repl"
-
-/-- The mode's `activate`. -/
-def activateName : String :=
-  "repl-activate"
-
-/-- The command that sends the input region. -/
-def sendName : String :=
-  "repl-send"
-
-/-- The command that interrupts the turn in flight. -/
-def interruptName : String :=
-  "repl-interrupt"
 
 /-- The command that restarts the session. -/
 def restartName : String :=
@@ -171,22 +186,6 @@ def clearName : String :=
 /-- The command that empties the send queue. -/
 def clearQueueName : String :=
   "repl-clear-queue"
-
-/-- The command that walks the history back. -/
-def previousInputName : String :=
-  "repl-previous-input"
-
-/-- The command that walks the history forward. -/
-def nextInputName : String :=
-  "repl-next-input"
-
-/-- The command that moves to the next turn. -/
-def nextTurnName : String :=
-  "repl-next-turn"
-
-/-- The command that moves to the previous turn. -/
-def previousTurnName : String :=
-  "repl-previous-turn"
 
 /-- The command that puts the cursor in the input region. -/
 def gotoInputName : String :=
@@ -301,16 +300,21 @@ def replaceRegion (id : BufferId) (text : String) : EditorM Unit := do
   let .ok held ← id.text | return
   held.replaceRange start (← held.byteLength) text
 
-/-- Makes a REPL buffer called `name`: read-only, with an editable tail from
-0, which its first write moves to the marker's end, in the mode `repl`, and
-in the workspace at `location`, if any. -/
-def makeBuffer (name : String) (location : Option Location) : EditorM (Option BufferId) := do
+/-- Makes a REPL buffer called `name` of the backend `registration`:
+read-only, with an editable tail from 0, which its first write moves to the
+marker's end, in the mode `repl` and then the backend's minor mode, if it
+names one, so only buffers of that backend get it, and in the workspace at
+`location`, if any. -/
+def makeBuffer (name : String) (registration : Registration) (location : Option Location) :
+    EditorM (Option BufferId) := do
   let .ok id ← createBuffer name "" | return none
   discard <| id.setReadOnly true
   discard <| id.setEditableFrom (some 0)
   if let some location := location then
     Workspace.setBufferWorkspace id location
   discard <| id.setMajorMode modeName
+  if let some minor := registration.minorMode then
+    discard <| id.addMinorMode minor
   return some id
 
 /-- Whether the selection of `view` is one collapsed range, and its head. -/
@@ -400,7 +404,8 @@ def redraw (record : Record) : EditorM Unit := do
   let shown ← shown? record.number
   let keys := Redraw.renders previous shown record.number record.transcript generatedLength
   let pieces := Render.pieces record.transcript
-  let rendered ← Rendered.renderPieces id record.context pieces keys
+  let urlCommand := (← Backend.named record.backend).bind (·.urlCommand)
+  let rendered ← Rendered.renderPieces id record.context pieces keys urlCommand
   let plan := Redraw.plan rendered previous shown record.number record.transcript generatedLength
   let moves ← Generated.keepingCursors id plan.writes (trailer := Input.markerBytes)
   saveShown plan.shown
@@ -427,10 +432,25 @@ def displayInRegion (id : BufferId) (asking : ViewId) (opener : String) : Editor
 
 /-! ## The jobs and the commands they hand the loop -/
 
-/-- The session job's arguments: the REPL, the backend's name and the
-context. -/
-def sessionArguments (number : Nat) (backend : String) (context : Context) : List Argument :=
-  [.nat number, .str backend] ++ context.toArguments
+/-- The session job's arguments: the REPL, the backend's name, the context,
+the earlier session to resume, if any, the opener's tag, if any, and the
+REPL's buffer. -/
+def sessionArguments (record : Record) : List Argument :=
+  [.nat record.number, .str record.backend] ++ record.context.toArguments ++
+    optionalString record.resume ++
+    optionalString record.tag ++
+    [.nat record.buffer]
+
+/-- The session job's arguments read back (`sessionArguments`): the REPL, the
+backend's name and the start its session is given. -/
+def sessionArguments? : List Argument → Option (Nat × String × Start)
+  | .nat number :: .str name :: rest => do
+    let (context, rest) ← Context.take? rest
+    let (resume, rest) ← optionalString? rest
+    let (tag, rest) ← optionalString? rest
+    let [.nat buffer] := rest | none
+    some (number, name, { context, resume, tag, buffer := some buffer })
+  | _ => none
 
 /-- The order job's arguments: the REPL, the backend's name, the session,
 the command that sent it, and the order. -/
@@ -448,9 +468,7 @@ def endingOf (batch : Batch) : Option Ending :=
 /-- Starts the session job of `record`, or notes why it could not start. -/
 def startSession (record : Record) : EditorM Unit := do
   match
-    ←
-      startJob sessionJob (sessionArguments record.number record.backend record.context) (key :=
-          some (sessionKey record.number)) with
+    ← startJob sessionJob (sessionArguments record) (key := some (sessionKey record.number)) with
   | .error refusal =>
     update record.number fun record =>
         { record with
@@ -504,13 +522,11 @@ def endedCommand (number : Nat) (how : String) : EditorM Unit := do
 
 /-- The session job (the module docs). -/
 def sessionWork (backends : Array Backend) (arguments : List Argument) : Work := fun _ => do
-  let .nat number :: .str name :: rest := arguments
-    | throw s!"{sessionJob}: its arguments are not a REPL, a backend and a context"
-  let some context := Context.ofArguments? rest
-    | throw s!"{sessionJob}: its arguments hold no context"
+  let some (number, name, start) := sessionArguments? arguments
+    | throw s!"{sessionJob}: its arguments are not a REPL, a backend and a start"
   let some backend := Backend.choose backends name
     | return endedCommand number s!"no backend named {name}"
-  match ← backend.start { context } with
+  match ← backend.start start with
   | .error refusal =>
     return endedCommand number s!"the session did not start: {refusal.describe}"
   | .ok started =>
@@ -563,7 +579,7 @@ def sendOrder (sender : String) (record : Record) (order : Order) : EditorM Bool
 def startedCommand (call : Call) : EditorM Unit := do
   let .nat number :: rest := call.arguments | return
   let some started := Started.ofArguments? rest | return
-  update number (·.started started.session)
+  advancing number (·.started started.session)
 
 /-- `repl-events`: the REPL and a batch of its session's events, applied. -/
 def eventsCommand (call : Call) : EditorM Unit := do
@@ -635,7 +651,7 @@ def openRepl (call : Call) (backend : Backend) : EditorM Unit := do
     return
   let number ← mint
   let some id ←
-    makeBuffer ((← editorState).freeName (bufferName backend.name context))
+    makeBuffer ((← editorState).freeName (bufferName backend.name context)) backend.toRegistration
         location | message s!"{replName}: the REPL buffer could not be made"
   let record : Record := { number, buffer := id.index, backend := backend.name, context }
   redraw record
@@ -677,6 +693,33 @@ where
           [.given (Completion.Source.fixed "repl-backends" "repl-backend" candidates)]) then
       message s!"{replName}: {refusal.describe}"
 
+/-- `repl-open` (the module docs): opens the REPL buffer the open request
+`call`'s arguments hold, always a new buffer and a new session. -/
+def openCommand (call : Call) : EditorM Unit := do
+  let some request := Open.ofArguments? call.arguments | message OpenRefusal.notARequest.describe
+  let some backend ←
+    Backend.named request.backend | message (OpenRefusal.noBackend request.backend).describe
+  let workspace ←
+    match ← openingWorkspace request.context with
+    | .ok workspace =>
+      pure workspace
+    | .error refusal =>
+      message refusal.describe
+      return
+  let number ← mint
+  let name := (← editorState).freeName (request.name.getD (bufferName backend.name request.context))
+  let some id ←
+    makeBuffer name backend.toRegistration
+        (workspace.map (·.location)) | message s!"{openName}: the REPL buffer could not be made"
+  let made : Record :=
+    { number, buffer := id.index, backend := backend.name, context := request.context,
+      resume := request.resume, tag := request.tag }
+  let record := made.opening request.input
+  redraw record
+  startSession record
+  if request.visit then
+    displayInRegion id call.target.window.id request.opener
+
 /-- Whether the cursor of `call`'s view is in the input area, and the
 buffer's transcript's end, if it has an input region. -/
 def inInputArea (call : Call) : EditorM Bool := do
@@ -688,9 +731,27 @@ def inInputArea (call : Call) : EditorM Bool := do
   | _, _ =>
     return false
 
+/-- The text `repl-send` was given, if a non-blank one: its first argument,
+trimmed. -/
+def givenText (call : Call) : Option String :=
+  match call.arguments with
+  | .str text :: _ =>
+    let text := text.trimAscii.toString
+    if text.isEmpty then none else some text
+  | _ => none
+
 /-- `repl-send` (the module docs). -/
 def sendCommand (call : Call) : EditorM Unit := do
   let some record ← ofCall? sendName call | return
+  if let some text := givenText call then
+    match record.send (some text) with
+    | .ok (sent, now) =>
+      redraw sent
+      if let some ordered := now then
+        dispatch sent ordered
+    | .error refused =>
+      message s!"{sendName}: {refused.words}"
+    return
   let id := call.target.window.buffer
   let some (_, region) ← regionOf id | message s!"{sendName}: no input"
   let text := Input.inputOf? region

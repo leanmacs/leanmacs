@@ -28,7 +28,8 @@ oldest first only when it can (Q3, `Record.advance`), an interrupt pauses
 it (Q4, `Record.interrupted`), a send or an empty send resumes it (Q5),
 clearing it says how many it held (Q6, `Record.clearQueue`), a restart
 clears it and says so and a session's end pauses it (Q7), a refused input
-pauses it (Q8); and a paused queue reads back through the arguments,
+pauses it (Q8); an opening's first input is queued and sent once after the
+start (`Record.opening`); a restart keeps the tag and drops the resume; and a paused queue reads back through the arguments,
 which refuse the shape before the queue. The test driver's root, `ReplTest/Model.lean`, runs
 them.
 -/
@@ -87,7 +88,8 @@ private def full : Record :=
     status := #[{ name := "title", value := "Fake session" }]
     landings :=
       #[{ view := 0, turn := 2, placed := 40 },
-        { view := 1, turn := 1, placed := 12, stage := .landed }] }
+        { view := 1, turn := 1, placed := 12, stage := .landed }]
+    resume := some "sess-0001", tag := some "1 claude-code" }
 
 /-- The checks of a REPL's record. -/
 def recordChecks : List Check :=
@@ -483,6 +485,28 @@ def recordChecks : List Check :=
               Record.ofArguments? opened.toArguments == some opened &&
               Record.ofArguments? before == none)
             (repr held.toArguments).pretty },
+    { name :=
+        "an opening with a first input queues it, sent once by the advance after the start, never before"
+      run := do
+        let blank : Record :=
+          { number := 1, buffer := 0, backend := "fake-agent", context := .workspace "/w" }
+        let starting := blank.opening (some "first")
+        let (early, before) := starting.advance
+        let (sent, now) := (starting.started 1).advance
+        let (_, again) := sent.advance
+        let plain := blank.opening none
+        saw
+            (before.isNone && early.transcript.queued == #["first"] && now == some "first" &&
+              sent.turn == .pending &&
+              sent.transcript.queued.isEmpty &&
+              again.isNone &&
+              plain.transcript.queued.isEmpty)
+            (repr sent).pretty },
+    { name :=
+        "a restart keeps the record's tag and drops the resume, so the fresh session starts afresh"
+      run := do
+        let fresh := full.restarted
+        saw (fresh.tag == some "1 claude-code" && fresh.resume == none) (repr fresh).pretty },
     { name := "a tree that is no record's is refused"
       run := do
         saw

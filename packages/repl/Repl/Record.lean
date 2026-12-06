@@ -13,7 +13,8 @@ where the session is (`Phase`: starting, open, or ended and how); where its
 turn is (`TurnState`: idle, an input on its way, or a turn in flight);
 whether a restart waits for the session's end; the transcript, the
 session's status fields, and the landings of its sends
-(`Repl/Landing.lean`).
+(`Repl/Landing.lean`); and, from an open request, the earlier session its
+first start resumes and the opener's tag, which every start is handed.
 
 - **A session's end** (`Record.ended`) notes `session ended: <how>`, unless
   the session already said its end, closes every turn not yet ended
@@ -35,8 +36,13 @@ session's status fields, and the landings of its sends
   words (`Ending.words`) and idles the turn.
 - **A start** (`Record.started`) opens a starting record with its
   session's number; a record that is no longer starting ignores it.
+- **An opening** (`Record.opening`), a record an open request makes, has
+  the request's first input, if any, queued, so it is shown queued and sent
+  once the session has started, by the advance after the start, never
+  before and once; it is recorded in no history.
 - **A restart** (`Record.restarted`) starts afresh in the same record:
-  starting, idle, no session, no landing and no restart waiting, the
+  starting, idle, no session, no resume, the tag kept, no landing and no
+  restart waiting, the
   queue emptied, noted `queue cleared: <n> input(s) not sent` when it held
   any, and then the transcript noted `session restarted`. `repl-restart` restarts an ended
   record at once, and an open one once its session's end arrives.
@@ -133,6 +139,12 @@ structure Record where
   status : Array Field := #[]
   /-- The landings of its sends, one a view at most. -/
   landings : Array Landing := #[]
+  /-- The earlier session its first start resumes, from its open request; a
+  restart starts afresh, with none. -/
+  resume : Option String := none
+  /-- The opener's opaque tag, from its open request, handed to every start of
+  its sessions unchanged (`ReplApi.Start.tag`). -/
+  tag : Option String := none
   deriving DecidableEq, Repr, Inhabited
 
 /-- `transcript` with its queue paused when it holds an input; an empty queue
@@ -198,6 +210,14 @@ def Record.apply (record : Record) (event : Event) : Record :=
 def Record.applyBatch (record : Record) (batch : Batch) : Record :=
   batch.events.foldl Record.apply record
 
+/-- `record` as an open request with the first input `input` makes it: the
+input queued, so it is shown queued and sent once by the advance after the
+start (the module docs). -/
+def Record.opening (record : Record) (input : Option String) : Record :=
+  match input with
+  | none => record
+  | some text => { record with transcript := record.transcript.enqueue text }
+
 /-- `record` once its session `session` has started (the module docs). -/
 def Record.started (record : Record) (session : Nat) : Record :=
   match record.phase with
@@ -217,7 +237,7 @@ def Record.restarted (record : Record) : Record :=
     if count == 0 then emptied else emptied.note s!"queue cleared: {inputsWords count} not sent"
   { record with
     phase := .starting, turn := .idle, session := none, restarting := false, landings := #[]
-    transcript := noted.note "session restarted" }
+    resume := none, transcript := noted.note "session restarted" }
 
 /-- Why a send or a clear is refused. -/
 inductive Refused where
@@ -422,7 +442,9 @@ def Record.toArguments (record : Record) : List Argument :=
     array (fun text => [.str text]) record.transcript.queued ++
     [.bool record.transcript.paused] ++
     Field.arrayToArguments record.status ++
-    array Landing.toArguments record.landings
+    array Landing.toArguments record.landings ++
+    optionalString record.resume ++
+    optionalString record.tag
 
 /-- A record off the front of `arguments`, and the rest. -/
 def Record.take? : List Argument → Option (Record × List Argument)
@@ -437,9 +459,11 @@ def Record.take? : List Argument → Option (Record × List Argument)
     let .bool paused :: rest := rest | none
     let (status, rest) ← array? Field.take? rest
     let (landings, rest) ← array? Landing.take? rest
+    let (resume, rest) ← optionalString? rest
+    let (tag, rest) ← optionalString? rest
     return ({
           number, buffer, backend, context, session, phase, turn, restarting
-          transcript := { blocks, queued, paused }, status, landings },
+          transcript := { blocks, queued, paused }, status, landings, resume, tag },
         rest)
   | _ => none
 
@@ -476,7 +500,7 @@ def Record.decode : Value → Option Record
 /-- Every REPL's record, in the unscoped store `repl-sessions`, not kept
 across a restart (the module docs). -/
 def store : Store (Array Record) :=
-  { name := "repl-sessions", version := 1, initial := #[]
+  { name := "repl-sessions", version := 2, initial := #[]
     encode := fun all => .list (all.toList.map Record.encode)
     decode := fun
       | .list items => items.toArray.mapM Record.decode

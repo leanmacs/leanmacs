@@ -11,9 +11,13 @@ Each Markdown item of a REPL's transcript is rendered through the core's
 rendered-markdown view (`Editor/Markdown/View.lean`), and its description
 handed to the layout as data (`Render.Rendered`, `Repl/Render.lean`). Moved
 from acp's `Acp/Conversation/Rendered.lean` and generalised from a
-conversation's prompts and messages to repl-api items; unlike acp's, it
-guards no URL: whether `repl` asks before a backend's URL is opened is an
-open question (docs/design/repl.md, "Open questions").
+conversation's prompts and messages to repl-api items.
+
+- **A backend's URLs** (`guardUrls`): a backend that names the command its
+  URLs run (`Registration.urlCommand`) has each link of its rendered items
+  whose target is a URL turned into a span running that command with the
+  URL as its one argument, so its own guard asks before the URL is opened;
+  with none, a URL stays a URL.
 
 - **One document an item, kept on the buffer.** The document of the item
   of the item key `k` (`Render.itemKey`) is kept on the REPL's buffer under
@@ -113,6 +117,22 @@ def renderItem (id : BufferId) (context : Context) (key text : String) :
     discard <| id.keepDocument (documentKey key) .none
     return .none
 
+/-- `target` guarded by the command `command`: a URL is that command with the
+URL as its one argument; any other target is as it is. -/
+def guarded (command : String) : LinkTarget → LinkTarget
+  | .url url => .command { command, arguments := [.str url] }
+  | target => target
+
+/-- `rich` with every URL link run through `command`, a backend's URL
+command, its text and every other part as they are; with none, `rich` as
+it is (the module docs). -/
+def guardUrls (command : Option String) (rich : RichText) : RichText :=
+  match command with
+  | none => rich
+  | some command =>
+    { rich with
+      links := rich.links.map fun link => { link with target := guarded command link.target } }
+
 /-- The item key and Markdown source of `piece`, if it is a Markdown item. -/
 def markdownOf? (piece : Render.Piece) : Option (String × String) :=
   match piece.source with
@@ -121,17 +141,18 @@ def markdownOf? (piece : Render.Piece) : Option (String × String) :=
 
 /-- The rendered Markdown of the Markdown items among `pieces` whose keys are
 among `keys`, each rendered into the buffer `id`'s documents with the
-options of `context` (`renderItem`); none for every other item (the module
-docs). -/
+options of `context` (`renderItem`), its URLs guarded by `urlCommand`
+(`guardUrls`); none for every other item (the module docs). -/
 def renderPieces (id : BufferId) (context : Context) (pieces : Array Render.Piece)
-    (keys : Array Render.Piece.Key) : EditorM Render.Rendered := do
+    (keys : Array Render.Piece.Key) (urlCommand : Option String := none) :
+    EditorM Render.Rendered := do
   let wanted : Std.HashSet Render.Piece.Key := Std.HashSet.ofArray keys
   let mut found : Std.HashMap String RichText := {}
   for piece in pieces do
     if let some (key, source) := markdownOf? piece then
       if wanted.contains piece.key then
         if let some rich← renderItem id context key source then
-          found := found.insert key rich
+          found := found.insert key (guardUrls urlCommand rich)
   return fun key => found[key]?
 
 /-- The rendered Markdown of the Markdown items among `pieces` as the buffer
