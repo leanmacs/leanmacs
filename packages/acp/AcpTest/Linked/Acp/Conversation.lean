@@ -103,8 +103,10 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
   REPL buffer nothing reaches that buffer (`AcpTest.oldBufferUnreachedChecks`).
   The REPL's own checks pin its buffer's drawing, input, history, scroll
   and selection; acp's drawing of an item, its spans and folds,
-  `AcpTest.replRenderChecks`; the chat's keys over those folds,
-  `AcpTest.chatKeyChecks`.
+  `AcpTest.replRenderChecks`; the chat's keys over those folds, with
+  their refusals (`agent-follow-call` off a call, at a relative path and
+  naming no file, the code keys at either end and off a block) and the
+  reveal of a folded block, `AcpTest.chatKeyChecks`.
 - **A start request** (`acpStartChecks`, agents-for-packages phase 2):
   `agents-api`'s start contract (`AgentsApiTest/Linked/StartContract.lean`)
   on acp's `agent-start`, on the contract's own stage handed

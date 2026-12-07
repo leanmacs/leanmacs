@@ -1937,8 +1937,9 @@ Pinned by the pure `replChatChecks` (the tag and the mirror's steps) and
 registration in `claudeCodeChecks`, and the linked checks over
 `repl-api`'s open fake (`ReplApiTest.OpenFake`, which takes open
 requests and draws nothing): the conversation's, the table's, the
-permissions' and the launcher's checks ported to it, `chatKeyChecks`,
-`aliasChecks` (each alias runs exactly the REPL command D11 names, as the
+permissions' and the launcher's checks ported to it, `chatKeyChecks`
+(the keys, and the refusals of `agent-follow-call` and the code keys and a
+folded block's reveal, in a REPL buffer), `aliasChecks` (each alias runs exactly the REPL command D11 names, as the
 open fake keeps each run), `openerChecks` and `oldBufferUnreachedChecks`
 (`AcpTest/Linked/Acp/Chat.lean`); and on the real REPL by the fixtures
 `conversation`, `chat-vim`, `chat-queue` and `chat-resume`

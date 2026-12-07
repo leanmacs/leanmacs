@@ -18,10 +18,17 @@ backend's minor mode `agent-chat`, and draws nothing (repl-mode phase 6).
   test scheme's localleader in the open fake's buffer: `k` stops the
   session through the backend's own stop (`acp-repl-halt`), the agent's
   child killed and the mirror ended; `o` opens the transient
-  `agent-settings`; over a reply's code block and a tool call the check
-  writes into the buffer, with folds keyed as the REPL keys an item's
-  (`ReplApi.Layout`), `]` and `[` move to the code block and `y` copies it,
-  and `RET` on the call's row follows its location; and the show-output
+  `agent-settings`; over a reply's code block and tool calls the check
+  writes into the buffer (`chatText`), with folds keyed as the REPL keys
+  an item's (`ReplApi.Layout`), `]` and `[` move to the code block and `y`
+  copies it, and `RET` on the call's row follows its location. Their
+  refusals there: `agent-follow-call` on a prose row says there is no tool
+  call on this line, and `RET` on a call at a relative path that the path
+  is not absolute, and on one naming no file that it names none, each
+  visiting nothing (no jump, the buffer still shown); `]` on and after the
+  last block and `[` on and before the first say there is none, the
+  cursor left; `y` off every block says so, the register left; and `]`
+  onto a folded block unfolds it. The show-output
   span's command, `agent-show-output <id>` typed in the buffer, has the
   service hand back the call drawn whole, which the REPL takes as a replace
   of its item.
@@ -76,41 +83,89 @@ open Editor.Test.Linked
 open AgentsApi
 open AgentsApiTest
 
-/-- The text the chat key checks write into the REPL buffer: a prompt, a
-reply holding a fenced code block of two rows, and an edit's call naming
-`notes.txt`. -/
+/-- The text the chat key checks write into the REPL buffer: a prompt
+(row 0), a reply holding a fenced code block of two rows (rows 1 to 4) and
+the line `Done.` (row 5), an edit's call naming `/work/example/notes.txt`
+(rows 6 and 7), an edit's call naming the relative `notes.txt` (rows 8 and
+9) and a shell command's call naming no file (row 10). -/
 def chatText : String :=
-  "> Read notes.txt.\n```rust\nlet a = 1;\nlet b = 2;\n```\nDone.\n[-] edit: Edit notes.txt\n  /work/example/notes.txt\n"
+  "> Read notes.txt.\n```rust\nlet a = 1;\nlet b = 2;\n```\nDone.\n[-] edit: Edit notes.txt\n  /work/example/notes.txt\n[-] edit: Edit notes.txt\n  notes.txt\n[-] execute: Run the tests\n"
 
 /-- The byte each row of `chatText` starts at. -/
 def chatRow (row : Nat) : Nat :=
   bytesOf (((chatText.splitOn "\n").toArray).extract 0 row)
 
+/-- The fold the chat key checks declare over the rows `first` to `last` of
+`chatText` for the item `item`, with the inner key `key`, keyed as the REPL
+keys an item's (`ReplApi.Layout`). -/
+def chatFold (first last : Nat) (item key text : String) : Foldable :=
+  { start := chatRow first, stop := chatRow (last + 1) - 1
+    key := ReplApi.Layout.foldKey (ReplApi.Layout.itemKey item 0) key, text, folded := false }
+
+/-- The id of the call whose location is the relative `notes.txt`. -/
+def relativeCallId : String :=
+  "call-relative-1"
+
+/-- The fold of the reply's code block's rows of `chatText`. -/
+def codeFold : Foldable :=
+  chatFold 2 3 "1/message/m" (Markdown.codeKey 1) "code"
+
 /-- The folds the chat key checks declare over `chatText`, keyed as the REPL
-keys an item's: the reply's code block's rows, and the edit call's two
+keys an item's, each shown: the reply's code block's rows, and each call's
 rows. -/
 def chatFolds : Array Foldable :=
-  #[{ start := chatRow 2, stop := chatRow 4 - 1
-      key := ReplApi.Layout.foldKey (ReplApi.Layout.itemKey "1/message/m" 0) (Markdown.codeKey 1)
-      text := "code", folded := false },
-    { start := chatRow 6, stop := chatRow 8 - 1
-      key := ReplApi.Layout.foldKey (ReplApi.Layout.itemKey "call/call-edit-1" 0) "call-edit-1"
-      text := "call", folded := false }]
+  #[codeFold, chatFold 6 7 "call/call-edit-1" "call-edit-1" "call",
+    chatFold 8 9 s!"call/{relativeCallId}" relativeCallId "call",
+    chatFold 10 10 "call/call-bash-1" "call-bash-1" "call"]
 
 /-- The check's command that writes `chatText` and `chatFolds` into the
 focused buffer, as the REPL would draw them. -/
 def chatWriteName : String :=
   "test-chat-write"
 
-/-- The chat checks' own package: `test-chat-write`. -/
+/-- The check's command that writes `chatText` and `chatFolds`, then folds
+the code block (`codeFold`). -/
+def chatWriteFoldedName : String :=
+  "test-chat-write-folded"
+
+/-- Writes `chatText` and `chatFolds` into `call`'s buffer, the code block
+folded when `folded`. -/
+def writeChat (folded : Bool) (call : Call) : EditorM Unit := do
+  let id := call.target.window.buffer
+  let .ok held ← id.text | return
+  held.replaceRange 0 (← held.byteLength) chatText
+  discard <| id.setFolds chatFolds
+  if folded then
+    discard <| id.setFolded codeFold.key true
+
+/-- The chat checks' own package: `test-chat-write` and
+`test-chat-write-folded`. -/
 def chatPackage : Package :=
   { name := "test-chat"
     setup := do
-      commandWith chatWriteName fun call => do
-          let id := call.target.window.buffer
-          let .ok held ← id.text | return
-          held.replaceRange 0 (← held.byteLength) chatText
-          discard <| id.setFolds chatFolds }
+      commandWith chatWriteName (writeChat false)
+      commandWith chatWriteFoldedName (writeChat true) }
+
+/-- The prompt of `chatScript` whose turn gives the calls the refusals of
+`agent-follow-call` are checked on. -/
+def callsPrompt : String :=
+  "calls"
+
+/-- The edit `editPending` at the relative path `notes.txt`. -/
+def relativeCall : ToolCall :=
+  { Fake.editPending with
+    id := relativeCallId, locations := #[("notes.txt", none)] }
+
+/-- `Fake.fixture`, but the prompt `calls` gives the edit `editPending`, the
+edit at the relative `notes.txt` (`relativeCall`) and the shell command
+`bashRunning`, which names no file, then the turn's end. -/
+def chatScript : Fake.Script :=
+  { Fake.fixture with
+    onPrompt := fun turn text =>
+      if text == callsPrompt then
+        [.event (.toolCall Fake.editPending), .event (.toolCall relativeCall),
+          .event (.toolCall Fake.bashRunning), .endTurn "end_turn"]
+      else Fake.fixture.onPrompt turn text }
 
 /-- What the check's command `name` says, run on the focused view. -/
 def ranProbe (session : Session) (name : String) : IO String := do
@@ -235,6 +290,20 @@ def oldModeOf (session : Session) : IO String := do
   session.ask [.run oldModeName]
   session.echo
 
+/-- Puts the cursor at the start of the row `row`, presses the localleader
+and `suffix`, and returns what the echo area then says and where the
+cursor's head then is, as `test-probe-head` says it. -/
+def pressedAt (session : Session) (row : Nat) (suffix : String) : IO (String × String) := do
+  discard <| exStepped session s!"{cursorToRow} {row}"
+  pressLocal session suffix
+  let said ← session.echo
+  return (said, ← ranProbe session headProbe)
+
+/-- How `test-probe-folds` says the code block's fold of `chatFolds`, shown
+or folded. -/
+def codeFoldSaid (folded : Bool) : String :=
+  s!"{codeFold.key} {codeFold.start}-{codeFold.stop} {if folded then "folded" else "shown"}"
+
 /-- The checks of the minor mode `agent-chat`'s keys (the module docs). -/
 def chatKeyChecks (context : HostContext) (packages : Array Package) : List Check :=
   [{  name :=
@@ -295,6 +364,81 @@ def chatKeyChecks (context : HostContext) (packages : Array Package) : List Chec
                 says register "register: linewise let a = 1; | let b = 2; | " &&
                 says place "place: /work/example/notes.txt")
               s!"next {next}; previous {previous}; register {register}; place {place}" },
+    { name :=
+        "phase 6 review: in a REPL buffer agent-follow-call off every call says there is no tool call on this line, RET on a call at a relative path says it is not absolute and on one naming no file says so, and nothing is visited"
+      run :=
+        withConversation context packages chatScript (extra := #[chatPackage]) fun session _ _ => do
+          unless ← started session do
+            return false
+          unless ← exStepped session s!"{Acp.Conversation.promptName} {callsPrompt}" do
+            return false
+          session.ask [.run chatWriteName]
+          session.step
+          -- `Done.`'s row, prose: run by name, as `RET` there sends.
+          unless ← exStepped session s!"{cursorToRow} 5" do
+            return false
+          session.ask [.run Acp.Conversation.followCallName]
+          session.step
+          let offCall ← session.echo
+          let offPlace ← ranProbe session placeProbe
+          unless ← exStepped session s!"{cursorToRow} 8" do
+            return false
+          pressRole session .activate
+          let relative ← session.echo
+          unless ← exStepped session s!"{cursorToRow} 10" do
+            return false
+          pressRole session .activate
+          let noFile ← session.echo
+          let place ← ranProbe session placeProbe
+          let jumps ← ranProbe session jumpsProbe
+          unless ← stopped session do
+            return false
+          let name := Acp.Conversation.followCallName
+          saw
+              (says offCall s!"{name}: no tool call on this line" &&
+                says relative
+                  s!"{name}: notes.txt is not an absolute path, so it cannot be opened" &&
+                says noFile s!"{name}: the tool call names no file" &&
+                says offPlace "place: *agent: claude-code example@example* 5" &&
+                says place "place: *agent: claude-code example@example* 10" &&
+                says jumps "jumps: none")
+              s!"off call {offCall} at {offPlace}; relative {relative}; no file {noFile} at {place}; {jumps}" },
+    { name :=
+        "phase 6 review: in a REPL buffer ] on and after the last code block and [ on and before the first say so and leave the cursor, y off every block says so and leaves the register, and ] onto a folded block shows it"
+      run :=
+        withConversation context packages Fake.fixture (extra := #[chatPackage]) fun session _ _ =>
+          do
+          unless ← started session do
+            return false
+          session.ask [.run chatWriteName]
+          session.step
+          let onLast ← pressedAt session 2 "]"
+          let pastLast ← pressedAt session 10 "]"
+          let onFirst ← pressedAt session 2 "["
+          let beforeFirst ← pressedAt session 0 "["
+          discard <| pressedAt session 2 "y"
+          let (offBlock, _) ← pressedAt session 5 "y"
+          let register ← ranProbe session registerProbe
+          session.ask [.run chatWriteFoldedName]
+          session.step
+          let folded ← ranProbe session foldsProbe
+          let (_, landed) ← pressedAt session 0 "]"
+          let shown ← ranProbe session foldsProbe
+          unless ← stopped session do
+            return false
+          let after := s!"{Acp.Conversation.nextCodeName}: no code block after the cursor"
+          let before := s!"{Acp.Conversation.previousCodeName}: no code block before the cursor"
+          let stayed (pressed : String × String) (row : Nat) (words : String) : Bool :=
+            says pressed.1 words && says pressed.2 s!"head: {chatRow row}\""
+          saw
+              (stayed onLast 2 after && stayed pastLast 10 after && stayed onFirst 2 before &&
+                stayed beforeFirst 0 before &&
+                says offBlock s!"{Acp.Conversation.copyCodeName}: no code block at the cursor" &&
+                says register "register: linewise let a = 1; | let b = 2; | " &&
+                says folded (codeFoldSaid true) &&
+                says landed s!"head: {chatRow 2}\"" &&
+                says shown (codeFoldSaid false))
+              s!"on last {onLast}; past last {pastLast}; on first {onFirst}; before first {beforeFirst}; off block {offBlock}; {register}; folded {folded}; landed {landed}; shown {shown}" },
     { name :=
         "phase 6 AC2: agent-show-output typed in the REPL buffer has the service hand back the call drawn whole, a replace of its item"
       run :=
