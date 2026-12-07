@@ -1,0 +1,88 @@
+# The real Vim scheme over an agent's chat (repl-mode phase 6, criteria 3
+# and 4), run stepped by the fixture harness on the fakes of
+# `conversation` (its script says how). What it prints must be exactly
+# `expected`.
+#
+# `agent-start` opens the chat's REPL buffer. `ask`, typed in the input
+# region and sent with `RET`, starts a turn whose edit's call arrives and
+# whose permission request parks: the turn is in flight, and the cursor is
+# on the reply's first byte, the call's row. `k` and `j` move one line
+# each; `C-p` lands on the turn's input row and `C-n` says there is no
+# turn after it (the REPL's own turn keys: the minor mode `agent-chat`
+# fills no item role). `agent-answer 1 allow-once` answers the request and
+# the turn ends. The second turn, `code`, is answered by a reply holding a
+# fenced block of Rust (`AgentsApiTest.Fake.codeReply`); on the block's
+# first code row, `v`, `e` and `y` yank the word `let`, and `p` in the
+# input region (`SPC m i`, `repl-goto-input`) puts exactly that word
+# there. The scenes draw the reply as
+# its Markdown source (the harness registers no Markdown grammar); the
+# selection is of the buffer's text either way.
+
+reload
+settle
+
+key : Semicolon shift
+commit e /work/lean/notes.txt
+key <Enter> Enter -
+settle
+
+key : Semicolon shift
+commit agent-start
+key <Enter> Enter -
+settle
+advance 50
+settle
+
+key i KeyI -
+commit ask
+key <Escape> Escape -
+key <Enter> Enter -
+settle
+advance 50
+settle
+advance 50
+settle
+scene
+
+key k KeyK -
+scene
+key j KeyJ -
+scene
+
+key p KeyP control
+scene
+key n KeyN control
+scene
+
+key : Semicolon shift
+commit agent-answer 1 allow-once
+key <Enter> Enter -
+settle
+advance 50
+settle
+scene
+
+key SPC Space -
+key m KeyM -
+key i KeyI -
+key i KeyI -
+commit code
+key <Escape> Escape -
+key <Enter> Enter -
+settle
+advance 50
+settle
+scene
+
+key / Slash -
+commit let answer
+key <Enter> Enter -
+key v KeyV -
+key e KeyE -
+scene
+key y KeyY -
+key SPC Space -
+key m KeyM -
+key i KeyI -
+key p KeyP -
+scene

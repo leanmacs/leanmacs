@@ -1,0 +1,56 @@
+# Resuming an agent's session fills a new REPL buffer with its replayed
+# items (repl-mode phase 6, criterion 6), and closing the chat's buffer
+# stops its session (criterion 7), run stepped by the fixture harness on
+# the fakes of `conversation` (its script says how). What it prints must
+# be exactly `expected`.
+#
+# `agent-start` opens the chat on the session `sess-0001`, and
+# `Read notes.txt.` is answered. `:bd` closes the chat's REPL buffer: the
+# REPL stops the session through acp's backend, the pump's job is
+# cancelled, and the agent table records the session stopped. From
+# `notes.txt`, `agent-visit 1` resumes it: acp asks the REPL to open a new
+# `*agent: …*` buffer with the session's id, and the fake's store's history
+# of `sess-0001`, `> Read notes.txt.`, `Done.` and the edit's call, is
+# replayed in it before any turn.
+
+reload
+settle
+
+key : Semicolon shift
+commit e /work/lean/notes.txt
+key <Enter> Enter -
+settle
+
+key : Semicolon shift
+commit agent-start
+key <Enter> Enter -
+settle
+advance 50
+settle
+
+key i KeyI -
+commit Read notes.txt.
+key <Escape> Escape -
+key <Enter> Enter -
+settle
+advance 50
+settle
+advance 50
+settle
+scene
+
+key : Semicolon shift
+commit bd
+key <Enter> Enter -
+settle
+scene
+
+key : Semicolon shift
+commit agent-visit 1
+key <Enter> Enter -
+settle
+advance 50
+settle
+advance 50
+settle
+scene

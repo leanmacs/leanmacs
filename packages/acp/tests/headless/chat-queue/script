@@ -1,0 +1,58 @@
+# A prompt sent from an agent chat's input region mid-turn is queued and
+# sent when the turn ends (repl-mode phase 6, criterion 5), and a typed
+# `agent-answer` in the chat's REPL buffer answers its request (criterion
+# 2), run stepped by the fixture harness on the fakes of `conversation`
+# (its script says how). What it prints must be exactly `expected`.
+#
+# `ask`, sent from the region, starts a turn whose permission request
+# parks. `Read notes.txt.`, typed in the region (`SPC m i`,
+# `repl-goto-input`, then `i`) and sent while that turn is in
+# flight, shows the REPL's `-- queued` row and starts no order job.
+# `agent-answer 1 allow-once` answers the request, the turn ends, and the
+# queued input's turn follows, answered `Done.`.
+
+reload
+settle
+
+key : Semicolon shift
+commit e /work/lean/notes.txt
+key <Enter> Enter -
+settle
+
+key : Semicolon shift
+commit agent-start
+key <Enter> Enter -
+settle
+advance 50
+settle
+
+key i KeyI -
+commit ask
+key <Escape> Escape -
+key <Enter> Enter -
+settle
+advance 50
+settle
+advance 50
+settle
+scene
+
+key SPC Space -
+key m KeyM -
+key i KeyI -
+key i KeyI -
+commit Read notes.txt.
+key <Escape> Escape -
+key <Enter> Enter -
+settle
+scene
+
+key : Semicolon shift
+commit agent-answer 1 allow-once
+key <Enter> Enter -
+settle
+advance 50
+settle
+advance 50
+settle
+scene

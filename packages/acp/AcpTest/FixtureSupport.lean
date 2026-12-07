@@ -35,10 +35,12 @@ def agentChild : Process.StreamScript :=
 
 /-- The REPL fixtures' scripts, from the repository's root: a REPL buffer
 on acp's backend for Claude Code, answering, asking permission, interrupted
-and resumed. -/
+and resumed; and the chat on the REPL (repl-mode phase 6) under the Vim
+scheme, queueing a prompt mid-turn, and closed then resumed. -/
 def replScripts : Array String :=
-  #["repl-reply", "repl-permission", "repl-interrupt", "repl-resume"].map fun name =>
-    s!"packages/acp/tests/headless/{name}/script"
+  #["repl-reply", "repl-permission", "repl-interrupt", "repl-resume", "chat-vim", "chat-queue",
+        "chat-resume"].map
+    fun name => s!"packages/acp/tests/headless/{name}/script"
 
 /-- The setup each fixture of acp's shares: git outside a repository, the
 agent's child paused for ever, and the workspace's marker and `notes.txt`
