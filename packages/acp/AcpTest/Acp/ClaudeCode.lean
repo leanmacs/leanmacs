@@ -3,6 +3,7 @@ import Acp.Conversation
 import Acp.Launcher
 import Acp.Repl
 import AcpTest.Check
+import Editor.BeforeScene
 import Editor.Config.Packages
 import TransientApi
 
@@ -87,7 +88,7 @@ def claudeCodeChecks : List Check :=
               (policy.map (·.answer request)) == some none)
             s!"agents {repr agents}, views {views.size}, policies {policies.size}" },
     { name :=
-        "acp's package registers alone with nothing refused: its session, queue and agents list commands, agent-send-input, agent-activate, agent-follow-call and agent-show-output and no agent-toggle, the turn and code-block commands, agent-open-url and agent-open-url-confirm, agent-set-option with its ex name and agent-set-option-value with none, the transient agent-settings naming its provider agent-settings and its suffix agent-settings-apply, neither with an ex name, the mode-line segments agent-settings and agent-waiting, its jobs agent-session, agent-send, agent-audit, agent-stall and agent-switch-ask, the codec of the agent table, the mode agent-conversation, whose activate is agent-activate, whose next and previous item move between turns, whose localleader p, s, P, N, c, k, ], [, y and o prompt, send the input region, walk the sent prompts back and forward, cancel, stop, move between code blocks, copy one and open the agent settings, and which fills no toggle, the mode agent-permissions, whose localleader a answers, the mode agent-list, whose activate visits and whose refresh refreshes, and whose localleader o, n, p, a, k, r, x, /, N and g visit, move to the next and previous session, answer, stop, rename, archive, narrow, open agent-new and refresh, each of the list's commands, agent-list-all among them, found by name and by its ex name, agent-list! running agent-list with its prefix, agent-switch, agent-next-session, agent-previous-session and agent-next-waiting each found by name and by its ex name, and the transient agent-new naming its provider agent-new, with an ex name, and its suffixes agent-new-start and agent-new-start-background, neither with one"
+        "acp's package registers alone with nothing refused: its session, queue and agents list commands, agent-send-input, agent-activate, agent-follow-call and agent-show-output and no agent-toggle, the turn and code-block commands, agent-open-url and agent-open-url-confirm, agent-set-option with its ex name and agent-set-option-value with none, the transient agent-settings naming its provider agent-settings and its suffix agent-settings-apply, neither with an ex name, the mode-line segments agent-settings and agent-waiting, its jobs agent-session, agent-send, agent-audit, agent-stall and agent-switch-ask, the codec of the agent table, the mode agent-conversation, whose activate is agent-activate, whose next and previous item move between turns, whose localleader p, s, P, N, c, k, ], [, y and o prompt, send the input region, walk the sent prompts back and forward, cancel, stop, move between code blocks, copy one and open the agent settings, and which fills no toggle, the mode agent-permissions, whose localleader a answers, the mode agent-list, whose activate visits and whose refresh refreshes, and whose localleader o, n, p, a, k, r, x, /, N, g and v visit, move to the next and previous session, answer, stop, rename, archive, narrow, open agent-new, refresh and turn the preview on and off, each of the list's commands, agent-list-all and agent-list-preview among them, found by name and by its ex name, agent-list! running agent-list with its prefix, agent-switch, agent-next-session, agent-previous-session and agent-next-waiting each found by name and by its ex name, and the transient agent-new naming its provider agent-new, with an ex name, and its suffixes agent-new-start and agent-new-start-background, neither with one, and the list's preview's value before the scene acp-list-preview"
       run := do
         let (state, refused) : Config.State Unit Unit × Array String :=
           Config.State.ofPackages #[conversationPackage]
@@ -113,7 +114,7 @@ def claudeCodeChecks : List Check :=
             Acp.Conversation.listAnswerName, Acp.Conversation.listStopName,
             Acp.Conversation.listRenameName, Acp.Conversation.listArchiveName,
             Acp.Conversation.listNarrowName, Acp.Conversation.listRefreshName,
-            Acp.Conversation.switchName, Acp.Conversation.nextSessionName,
+            Acp.Table.previewName, Acp.Conversation.switchName, Acp.Conversation.nextSessionName,
             Acp.Conversation.previousSessionName, Acp.Conversation.nextWaitingName]
         let transients := registeredAt TransientApi.Transient conversationPackage
         let providers := registeredAt TransientApi.Provider conversationPackage
@@ -164,7 +165,10 @@ def claudeCodeChecks : List Check :=
                       ("r", Acp.Conversation.listRenameName),
                       ("x", Acp.Conversation.listArchiveName),
                       ("/", Acp.Conversation.listNarrowName), ("N", Acp.Launcher.name),
-                      ("g", Acp.Conversation.listRefreshName)]) &&
+                      ("g", Acp.Conversation.listRefreshName), ("v", Acp.Table.previewName)]) &&
+              (registeredAt BeforeScene conversationPackage).map (·.name) ==
+                #["acp-list-preview"] &&
+              Acp.Table.previewName == "agent-list-preview" &&
               (registry.modes.any fun entry =>
                 entry.mode.name == Acp.Conversation.modeName &&
                   entry.mode.roles ==

@@ -61,8 +61,8 @@ pump, one pump a process, which only the wired groups use, and runs:
   journal's recording fake (`AcpTest.Linked.tableChecks`,
   `AcpTest/Linked/Acp/Table.lean`): AC2 to AC5 of the agent-table phase,
   the list's groups as folds and its clock (agent-launcher-and-list
-  phase 3), its filter's life (phase 4) and the every-project list
-  (phase 5), likewise handed `Acp.packages`; the list's keys (phase 4) and
+  phase 3), its filter's life (phase 4), the every-project list
+  (phase 5) and its preview (phase 6), likewise handed `Acp.packages`; the list's keys (phase 4) and
   reaching any session from anywhere (phase 5) are among the
   conversation's checks, beside the commands they run;
 - the launcher `agent-new` through the same stepped host over

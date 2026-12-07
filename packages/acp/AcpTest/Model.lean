@@ -30,6 +30,7 @@ import AcpTest.Acp.Service
 import AcpTest.Acp.Table
 import AcpTest.Acp.Table.Every
 import AcpTest.Acp.Table.List
+import AcpTest.Acp.Table.Preview
 import AcpTest.Acp.Table.Visit
 
 /-!
@@ -143,6 +144,8 @@ test modules and runs their checks:
   of the agents list shows and `a` answers, the first pending one of that
   conversation (`Acp/Table.lean`);
 - `visitChecks`: what a visit of an agent does (`Acp/Table/Visit.lean`);
+- `previewChecks`: what the agents list's preview shows as the cursor
+  moves, and where, never a resume (`Acp/Table/Preview.lean`);
 - `everyChecks`: every project's sessions: their order across projects,
   the neighbours and the waiting sessions in it, `agent-switch`'s
   candidates, the every-project list grouped by attention and then by
@@ -197,6 +200,7 @@ def AcpTest.checks : List AcpTest.Check :=
     AcpTest.listChecks ++
     AcpTest.liveRowChecks ++
     AcpTest.visitChecks ++
+    AcpTest.previewChecks ++
     AcpTest.everyChecks ++
     AcpTest.replMapChecks ++
     AcpTest.replChatChecks ++

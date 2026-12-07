@@ -417,7 +417,7 @@ can rebind it (agent-launcher-and-list phase 4). Those that act on the
 session on the cursor's row (`o`, `RET`, `a`, `k`, `r`, `x`) read it as
 `agent-visit` does (`rowAgent`), and say `<name>: no agent on this line`
 on a header or group row or outside a list; those that act on the list
-(`n`, `p`, `/`, `g`) take any row of one, and say `<name>: not in an
+(`n`, `p`, `/`, `g`, `v`) take any row of one, and say `<name>: not in an
 agents list` elsewhere.
 
 - **`agent-list-next`** and **`agent-list-previous`** (`n`, `p`) put the
@@ -455,6 +455,12 @@ agents list` elsewhere.
 - **`agent-list-refresh`** (`g`, and the mode's `refresh`) writes every
   list again and restarts the list's clock at once, so ages are read from
   the job clock now.
+- **`agent-list-preview`** (`v`, agent-launcher-and-list phase 6) turns
+  the list's preview on or off and says which (`Acp.Table.previewCommand`;
+  `Acp/Table.lean`, "The preview"): while it is on, the row under the
+  cursor is shown in another window as the cursor moves, the focus kept in
+  the list, never marked seen and never resumed. Elsewhere it says
+  `agent-list-preview: not in an agents list`.
 
 ## The queue, the policy and the audit log
 
@@ -1249,14 +1255,13 @@ in a buffer that is no agents list, there is no agent on the line. The
 row is read from the list's map of rows drawn with its own filter
 (`Acp.Table.listed?`), so it matches the text. -/
 def rowAgent (name : String) (call : Call) : EditorM (Except String AgentRecord) := do
-  let some (held, map) ←
-    Acp.Table.listed? call.target.window.buffer | return .error s!"{name}: no agent on this line"
-  let some row ←
-    Generated.cursorRow call.target.window.id
-        call.target.buffer.text | return .error s!"{name}: no agent on this line"
-  let some id := (map[row]?).join | return .error s!"{name}: no agent on this line"
-  let some record := held.find? (·.id == id) | return .error s!"{name}: no agent {id}"
-  return .ok record
+  match ← Acp.Table.rowRecord? call.target with
+  | none =>
+    return .error s!"{name}: no agent on this line"
+  | some (id, none) =>
+    return .error s!"{name}: no agent {id}"
+  | some (_, some record) =>
+    return .ok record
 
 /-- The agent `agent-visit` asked from `call` visits: the id its text
 names, or the agent on the cursor's row of an agents list; or what it says
@@ -2050,7 +2055,8 @@ def conversationMode : Editor.Mode :=
 visit the agent on the cursor's row, `refresh` and `g` write the lists
 again, `n` and `p` move to the next and previous session, `a` answers the
 row's first pending permission, `k` stops its session, `r` renames it, `x`
-archives it, `/` narrows the list by name and `N` opens `agent-new`. Its
+archives it, `/` narrows the list by name, `N` opens `agent-new` and `v`
+turns the preview on and off (`agent-list-preview`). Its
 groups are folded and unfolded by the core's folds mode, whose `toggle`
 goes before this mode's keymaps. -/
 def listMode : Editor.Mode :=
@@ -2059,14 +2065,14 @@ def listMode : Editor.Mode :=
     locals :=
       [("o", visitName), ("n", listNextName), ("p", listPreviousName), ("a", listAnswerName),
         ("k", listStopName), ("r", listRenameName), ("x", listArchiveName), ("/", listNarrowName),
-        ("N", Launcher.name), ("g", listRefreshName)]
+        ("N", Launcher.name), ("g", listRefreshName), ("v", Acp.Table.previewName)]
     roleDescs :=
       [(Role.activate, "visit the agent on this line"), (Role.refresh, "refresh the list")]
     localDescs :=
       [("o", "visit the agent on this line"), ("n", "next session"), ("p", "previous session"),
         ("a", "answer its permission"), ("k", "stop the session"), ("r", "rename the session"),
         ("x", "archive the session"), ("/", "narrow by name"), ("N", "new agent"),
-        ("g", "refresh the list")] }
+        ("g", "refresh the list"), ("v", "preview as you move")] }
 
 /-- The queue buffer's major mode: the localleader's `a` answers the request
 on the cursor's row. -/
@@ -2087,8 +2093,9 @@ default policy, which asks, at `AgentsApi.PermissionPolicy`, the commands,
 the jobs, the modes, the mode-line segments `agent-settings` and
 `agent-waiting`, the transient
 `agent-settings` with its provider (`TransientApi.define`), the launcher
-`agent-new` with its provider and its suffixes, the closing hook and the
-ex names; and acp's REPL backend (`Acp.Repl.register`). -/
+`agent-new` with its provider and its suffixes, the closing hook, the
+agents lists' preview's value before the scene (`Acp.Table.previewScene`)
+and the ex names; and acp's REPL backend (`Acp.Repl.register`). -/
 def setup : SetupM Unit := do
   Extension.add claudeCode
   Extension.add defaultView
@@ -2124,6 +2131,7 @@ def setup : SetupM Unit := do
   commandWith listArchiveName listArchiveCommand
   commandWith listNarrowName listNarrowCommand
   commandWith listRefreshName listRefreshCommand
+  commandWith Acp.Table.previewName Acp.Table.previewCommand
   commandWith switchName switchCommand
   commandWith nextSessionName nextSessionCommand
   commandWith previousSessionName previousSessionCommand
@@ -2151,6 +2159,7 @@ def setup : SetupM Unit := do
   defineSegment Settings.segment.name Settings.segment.fields
   defineSegment Acp.Table.waitingSegment.name Acp.Table.waitingSegment.fields
   Extension.add ({ name := "acp", closing } : BuffersApi.Closing)
+  Extension.add Acp.Table.previewScene
   exCommand startName startName (takes := .text)
   exCommand promptName promptName (takes := .text)
   exCommand sendInputName sendInputName
@@ -2173,6 +2182,7 @@ def setup : SetupM Unit := do
   exCommand listArchiveName listArchiveName
   exCommand listNarrowName listNarrowName (takes := .text)
   exCommand listRefreshName listRefreshName
+  exCommand Acp.Table.previewName Acp.Table.previewName
   exCommand switchName switchName (takes := .text)
   exCommand nextSessionName nextSessionName
   exCommand previousSessionName previousSessionName

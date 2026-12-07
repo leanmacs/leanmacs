@@ -3,8 +3,10 @@ import Acp.Generated
 import Acp.Permissions.Queue
 import Acp.Table.Every
 import Acp.Table.List
+import Acp.Table.Preview
 import AgentsApi.Table
 import Editor.Api
+import Editor.BeforeScene
 import Editor.Display
 import Editor.Job
 
@@ -89,6 +91,38 @@ so `listOf?`, `drawn`, `listed?` and `redrawLists` serve both, and the
 list's keys read its rows' records from every project's table, flattened.
 It hides archived sessions, and keeps its filter and its narrowing as any
 list does. `listBufferOf?` never finds it, since it has no workspace.
+
+## The preview
+
+With `agent-list-preview` on in a list (`previewCommand`, the
+list's localleader `v`), moving its cursor onto a session's row shows that
+session in another window, the focus kept in the list
+(`Acp/Table/Preview.lean`). It is per list and off by default: each list's
+state, by its buffer, is kept in an unscoped store (`previewStore`,
+`acp-agent-list-previews`), for the session alone, absent while it is off;
+closing the list drops it. `n`, `p`, a plain motion and a search are seen
+alike, since what notices the move is the value before the scene
+(`previewScene`, `Editor.BeforeScene`, named `acp-list-preview`), which
+returns at once unless the focused buffer is a list with its preview on.
+It reads the row's record as the list's keys do (`rowRecord?`), decides
+(`Preview.decide`) and carries it out (`previewSettle`):
+
+- an open session's REPL buffer is displayed for the opener
+  `agent-list-preview`, so a display rule may send previews elsewhere, a
+  window that shows it already used, and otherwise a new one in the stack;
+  later previews go to the window the last one used while it is still a
+  window and is not the list's, so moving through the rows piles up no
+  windows;
+- a session no conversation holds a buffer for, as after a restart, has
+  its record written into one read-only buffer, `*agent preview*` or the
+  first free name of it, whose number is kept in an unscoped store
+  (`previewBufferStore`) until it closes; nothing is asked of the REPL or
+  sent to the agent, and only a visit resumes it;
+- the focus goes back to the list's window when a display rule took it.
+
+A preview never marks a session seen (only a visit does,
+`Acp.Conversation.visitRecord`), so a finished session stays unread.
+Turning the preview off leaves the windows as they are.
 
 ## The run of steps
 
@@ -181,6 +215,80 @@ def setFilter (buffer : BufferId) (filter : ListFilter) : EditorM Unit := do
   let held := ((← editorState).workspaces.getUnscoped filterStore).filter (·.1 != buffer.index)
   Workspace.setUnscoped filterStore
       (if filter == {} then held else held.push (buffer.index, filter))
+
+/-- The name of the command that turns an agents list's preview on and off
+(the module docs, "The preview"), and the opener its previews are
+displayed for. -/
+def previewName : String :=
+  "agent-list-preview"
+
+/-- A preview's shown thing as a value: none, a buffer's number, or a
+record's id and text. -/
+def shownValue : Option Preview.Shown → Value
+  | none => .null
+  | some (.buffer number) => .list [.str "buffer", .nat number]
+  | some (.record id text) => .list [.str "record", .nat id, .str text]
+
+/-- A preview's shown thing read back from its value (`shownValue`). -/
+def shownOfValue? : Value → Option (Option Preview.Shown)
+  | .null => some none
+  | .list [.str "buffer", .nat number] => some (some (.buffer number))
+  | .list [.str "record", .nat id, .str text] => some (some (.record id text))
+  | _ => none
+
+/-- Each agents list's preview, while it is on, by its buffer's number, in
+an unscoped store (the module docs, "The preview"). -/
+def previewStore : Store (Array (Nat × Preview.Held)) :=
+  { name := "acp-agent-list-previews", version := 1, initial := #[]
+    encode := fun held =>
+      .list
+        (held.toList.map fun (number, preview) =>
+          .list
+            [.nat number, shownValue preview.shown,
+              match preview.view with
+              | some view => .nat view
+              | none => .null])
+    decode := fun
+      | .list items =>
+        items.toArray.mapM fun
+          | .list [.nat number, shown, view] => do
+            let shown ← shownOfValue? shown
+            let view ←
+              match view with
+              | .nat view =>
+                some (some view)
+              | .null =>
+                some none
+              | _ =>
+                none
+            pure (number, { shown, view })
+          | _ => none
+      | _ => none }
+
+/-- The preview of the agents list `buffer`, while it is on. -/
+def previewOf? (buffer : BufferId) : EditorM (Option Preview.Held) := do
+  let held := (← editorState).workspaces.getUnscoped previewStore
+  return (held.find? (·.1 == buffer.index)).map (·.2)
+
+/-- Sets the preview of the agents list `buffer`: none turns it off. -/
+def setPreview (buffer : BufferId) (held? : Option Preview.Held) : EditorM Unit := do
+  let held := ((← editorState).workspaces.getUnscoped previewStore).filter (·.1 != buffer.index)
+  Workspace.setUnscoped previewStore
+      (match held? with
+      | some preview => held.push (buffer.index, preview)
+      | none => held)
+
+/-- The number of the buffer a preview writes a record into, once one is
+made, in an unscoped store (the module docs, "The preview"). -/
+def previewBufferStore : Store (Option Nat) :=
+  { name := "acp-agent-preview-buffer", version := 1, initial := none
+    encode := fun
+      | some number => .nat number
+      | none => .null
+    decode := fun
+      | .nat number => some (some number)
+      | .null => some none
+      | _ => none }
 
 /-- The records of the project `identity`. -/
 def records (identity : Project.Identity) : EditorM (Array AgentRecord) := do
@@ -386,6 +494,17 @@ def listed? (buffer : BufferId) : EditorM (Option (Array AgentRecord × Array (O
   let some (scope, held) ← listOf? buffer | return none
   return some (held, (← drawn scope held (← filterOf buffer)).2)
 
+/-- The agent on the cursor's row of the agents list `target` shows: the id
+the row's map gives and its record, if the list holds it; none on a
+header or group row, or in a buffer that is no agents list. The one read
+of the row the list's keys (`Acp.Conversation.rowAgent`) and the preview
+make, so the two never disagree. -/
+def rowRecord? (target : Target) : EditorM (Option (Nat × Option AgentRecord)) := do
+  let some (held, map) ← listed? target.window.buffer | return none
+  let some row ← Generated.cursorRow target.window.id target.buffer.text | return none
+  let some id := (map[row]?).join | return none
+  return some (id, held.find? (·.id == id))
+
 /-- Writes the text of every agents list again (the module docs). -/
 def redrawLists : EditorM Unit := do
   for index in ← listBuffers do
@@ -420,18 +539,121 @@ def clockWork (arguments : List Argument) : Work := fun _ => do
     throw s!"{clockJob}: its arguments are not a deadline"
   return clockCommand (← now)
 
-/-- Drops the buffer `id` from the agents lists, and its filter, if it is
-one, and stops the list's clock once no list is open. -/
+/-- Drops the buffer `id` from the agents lists, and its filter and its
+preview, if it is one, and stops the list's clock once no list is open;
+forgets the preview's buffer if it is that, so no list's preview holds it
+as shown. -/
 def closingList (id : BufferId) : EditorM Unit := do
+  let state ← editorState
+  if state.workspaces.getUnscoped previewBufferStore == some id.index then
+    Workspace.setUnscoped previewBufferStore none
+    Workspace.setUnscoped previewStore
+        ((state.workspaces.getUnscoped previewStore).map fun (number, preview) =>
+          (number, { preview with shown := none }))
   let held ← listBuffers
   if held.contains id.index then
     let left := held.filter (· != id.index)
     Workspace.setUnscoped listStore left
     setFilter id {}
+    setPreview id none
     if (← everyListBuffer) == some id.index then
       Workspace.setUnscoped everyListStore none
     if left.isEmpty then
       cancelJob clockJob
+
+/-- The buffer a preview writes a record into (the module docs, "The
+preview"): the one held, or a new one, `*agent preview*` or the first free
+name of it, read-only, in no workspace, its number kept; none when it
+cannot be made. -/
+def previewRecordBuffer : EditorM (Option BufferId) := do
+  let state ← editorState
+  if let some index := state.workspaces.getUnscoped previewBufferStore then
+    if (state.buffer? ⟨index⟩).isSome then
+      return some ⟨index⟩
+  let .ok id ← createBuffer (state.freeName "*agent preview*") | return none
+  discard <| id.setReadOnly true
+  Workspace.setUnscoped previewBufferStore (some id.index)
+  return some id
+
+/-- The buffer a preview of `what` shows: the conversation's, or the
+preview's own with the record written into it; none when that cannot be
+made. -/
+def previewBuffer (what : Preview.Shown) : EditorM (Option BufferId) := do
+  match what with
+  | .buffer number =>
+    return some ⟨number⟩
+  | .record _ text =>
+    let some id ← previewRecordBuffer | return none
+    Generated.rewrite id { text } (follow := false)
+    return some id
+
+/-- Shows `buffer` where `place` says, for the list in the view `list`:
+the view it is shown in, or the refusal. -/
+def previewPlaced (buffer : BufferId) (place : Preview.Place) (list : ViewId) :
+    EditorM (Except LayoutRefusal ViewId) := do
+  match place with
+  | .reuse index =>
+    let view : ViewId := ⟨index⟩
+    return (← view.show buffer).map fun () => view
+  | .display =>
+    buffer.display list previewName (focus := false) (fallback := .stack)
+
+/-- The value before the scene of the agents lists' preview (the module
+docs, "The preview"): returns at once unless the focused buffer is an
+agents list with its preview on; otherwise shows what `Preview.decide`
+says for its cursor's row, keeps the focus on the list's window and notes
+what it showed and where. A refused display is said under
+`agent-list-preview`, and nothing is noted. -/
+def previewSettle : EditorM Unit := do
+  let state ← editorState
+  let some target := state.focusedTarget? | return
+  let list := target.window.buffer
+  unless (← listBuffers).contains list.index do
+    return
+  let some held ← previewOf? list | return
+  let row? := (← rowRecord? target).bind (·.2)
+  let conversation? ←
+    match row? with
+    | some record =>
+      Acp.Conversation.conversation? record.id
+    | none =>
+      pure none
+  let listView := target.window.id
+  match
+    Preview.decide (some held) row? conversation? listView.index
+      (state.frame.all.map (·.index)) with
+  | .stay =>
+    return
+  | .show what place =>
+    let some buffer ← previewBuffer what | message s!"{previewName}: the preview could not be made"
+    match ← previewPlaced buffer place listView with
+    | .error refusal =>
+      message s!"{previewName}: {refusal.describe}"
+    | .ok view =>
+      if (← editorState).frame.focused != listView then
+        discard <| listView.focus
+      setPreview list (some { shown := some what, view := some view.index })
+
+/-- The agents lists' preview's value before the scene (the module docs,
+"The preview"). -/
+def previewScene : BeforeScene :=
+  { name := "acp-list-preview", settle := previewSettle }
+
+/-- `agent-list-preview` (the module docs, "The preview"): turns the
+preview of the agents list it is run in on, or off, and says which;
+outside a list, says it is not in one. -/
+def previewCommand (call : Call) : EditorM Unit := do
+  let list := call.target.window.buffer
+  unless (← listBuffers).contains list.index do
+    message s!"{previewName}: not in an agents list"
+    return
+  match ← previewOf? list with
+  | some _ =>
+    setPreview list none
+    message s!"{previewName}: off"
+  | none =>
+    setPreview list (some {})
+    message s!"{previewName}: on"
 
 /-- The ids of the agents whose stall watchdog is armed, in an unscoped
 store. -/

@@ -190,7 +190,7 @@ def settingsLine (settings : Array AgentsApi.Setting) : String :=
       settings.toList.map fun setting => s!"{setting.id}={setting.value}[{kindWord setting.kind}]")
 
 /-- The name of the check's command that says, in the echo area, whether
-the focused buffer is read-only. -/
+the focused buffer is read-only, or, with words, the buffer they name. -/
 def readOnlyProbe : String :=
   "test-read-only"
 
@@ -235,6 +235,17 @@ buffer is the focused one, `shown: conversation <n>, its REPL buffer`;
 otherwise `shown: none`. -/
 def shownProbe : String :=
   "test-probe-shown"
+
+/-- The name of the check's command that says, in the echo area, the name
+of the buffer each tiled and docked window shows, in the frame's order, the
+focused one marked: `windows: <name>, <name>[focused], …`. -/
+def windowsProbe : String :=
+  "test-probe-windows"
+
+/-- The name of the check's command that closes every tiled and docked
+window but the focused one, so a check starts from one window. -/
+def closeOthers : String :=
+  "test-close-others"
 
 /-- The name of the check's command that says, in the echo area, the edits
 of the focused buffer's text since the revision its words name, each its
@@ -535,6 +546,9 @@ its buffer's name, and its cursor's row; `test-probe-jumps`, which says
 the focused window's jump list's last entry, its buffer's name and the row
 its marker is on now (`Marks.offsetOf`); `test-probe-shown [n]`, which says the
 extents record of the conversation `n`, or the focused buffer's;
+`test-probe-windows`, which says the buffer each tiled and docked window
+shows, in the frame's order, the focused one marked; `test-close-others`,
+which closes every other tiled and docked window;
 `test-probe-revision` and `test-probe-changes <revision>`, which say the
 focused buffer's text revision and its edits since a revision;
 `test-cursor-to-row <row|end|input [n]|marker>` and `test-probe-cursor`,
@@ -566,8 +580,8 @@ the text of the conversation `n` as acp's store holds it, so a check reads a
 conversation that no view shows and tells two conversations of one header
 apart; `test-probe-settings <n>`, which says the agent's settings the
 conversation `n` keeps (`settingsLine`); `test-show-conversation <n>`, which shows the buffer of the conversation
-`n` in the focused view; `test-read-only`, which says whether the focused
-buffer is read-only; `test-store`, which says the number of every conversation in the
+`n` in the focused view; `test-read-only [name]`, which says whether the
+focused buffer, or the buffer of that name, is read-only; `test-store`, which says the number of every conversation in the
 store, of every queue buffer in acp's queue store, of every agents list in its list
 store, the id of every agent whose stall watchdog is armed and the number of
 every agents list with a filter in its filter store; `test-table`, which says each record of the focused buffer's project's agent
@@ -652,8 +666,13 @@ def probePackage : Package :=
           discard <| call.target.window.id.show ⟨index⟩
       exCommand showConversation showConversation (takes := .text)
       commandWith readOnlyProbe fun call => do
-          let readOnly := ((← editorState).buffer? call.target.window.buffer).any (·.readOnly)
-          message s!"read-only {readOnly}"
+          let state ← editorState
+          let named := " ".intercalate (wordsOf call)
+          let buffer? :=
+            if named.isEmpty then state.buffer? call.target.window.buffer
+            else state.buffers.findSome? fun buffer? => buffer?.filter (·.name == named)
+          message s!"read-only {buffer?.any (·.readOnly)}"
+      exCommand readOnlyProbe readOnlyProbe (takes := .text)
       commandWith cursorToCall fun call => do
           let some conversation ← Acp.Conversation.ofBuffer? call.target.window.buffer | return
           let id :=
@@ -718,6 +737,18 @@ def probePackage : Package :=
           message
               s!"shown: conversation {number}, wrote {shown.wrote.toList}, header {shown.wroteHeader}, items {shown.items.size}"
       exCommand shownProbe shownProbe (takes := .text)
+      commandWith windowsProbe fun _ => do
+          let state ← editorState
+          let names :=
+            state.frame.all.toList.map fun view =>
+              let name := ((state.target? view).map (·.buffer.name)).getD "?"
+              if view == state.frame.focused then s!"{name}[focused]" else name
+          message s!"windows: {", ".intercalate names}"
+      commandWith closeOthers fun _ => do
+          let state ← editorState
+          for view in state.frame.all do
+            if view != state.frame.focused then
+              discard <| view.close
       commandWith revisionProbe fun call => do
           message s!"revision: {← call.target.buffer.text.revision}"
       commandWith changesProbe fun call => do
@@ -1193,6 +1224,12 @@ def settledAfter (session : Session) : IO Unit := do
   session.step
   session.clock.advance Acp.Conversation.batchPause
   session.step
+
+/-- The echo area's text after `test-probe-windows`: the buffer each tiled
+and docked window shows, the focused one marked. -/
+def windowsOf (session : Session) : IO String := do
+  session.ask [.run windowsProbe]
+  session.echo
 
 /-- The echo area's text after `test-store`. -/
 def storeProbe (session : Session) : IO String := do

@@ -729,8 +729,8 @@ and `k` stay line motions, and it binds none of `repl`'s localleader keys.
 Taken in an agent REPL buffer, under the localleader: `repl`'s `s c r l
 P N t T i Q` and `agent-chat`'s `p k ] [ y o } { w`; and, in the Vim
 scheme, `repl`'s `C-n` and `C-p`. Every other localleader key is free:
-rdm:roadmap/agent-launcher-and-list phase 6 binds its session keys in
-`agent-chat` from those.
+rdm:roadmap/agent-launcher-and-list phase 5 bound its session keys (`}`,
+`{` and `w`) in `agent-chat` from those.
 
 ## Ownership
 

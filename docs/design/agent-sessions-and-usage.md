@@ -295,7 +295,8 @@ Idle
   again and restarts their clock. A command acting on the row's session
   says there is no agent on a header or group row; one acting on the list
   works from any row of it. Unarchiving by key is not built: a session
-  leaves the archive by running again.
+  leaves the archive by running again. `v` runs `agent-list-preview`
+  (phase 6, **Preview** below).
 - **Rename** sets a user name on the record that the derived name never
   overwrites. The identity table already says the display name "changes
   freely"; this adds who may change it. Built in the record
@@ -313,6 +314,29 @@ Idle
 - **Preview**, optional: with `agent-list-preview` on, moving the cursor
   shows the conversation of the row in the other window without marking
   it seen, as dired's and magit's previews do.
+  *As built* (agent-launcher-and-list phase 6): `agent-list-preview`, an
+  ex name and the list mode's localleader `v`, turns the preview of the
+  list it is run in on or off and says which; it is per list and off by
+  default, and outside a list it says `not in an agents list`. A value
+  before the scene (`Editor.BeforeScene`, `acp-list-preview`) notices any
+  move of the list's cursor, `n`/`p`, a plain motion or a search alike,
+  and returns at once unless the focused buffer is a list with its
+  preview on. The row's open session is shown by its REPL buffer,
+  displayed for the opener `agent-list-preview` (so a display rule can send
+  previews elsewhere), a window showing it already used and otherwise a
+  new one in the stack; later previews reuse the window the last one used
+  while it is still open and not the list's, so moving through the rows
+  piles up no windows. The focus stays in the list, put back when a
+  display rule took it. A preview never marks a session seen, so a
+  finished session stays unread until it is visited. A session with no
+  open conversation, as after a restart, is shown read-only from its
+  record (its name, agent, workspace, session id, last line and how to
+  resume it) in one buffer, `*agent preview*`; nothing is sent to its
+  agent and nothing asked of the REPL, and only a visit (`o`) resumes it.
+  A header or group row leaves the last preview shown, and turning the
+  preview off leaves the windows as they are. The every-project list
+  previews alike (`Acp/Table/Preview.lean`, `Acp/Table.lean`, "The
+  preview").
 
 ### Moving between sessions from anywhere
 

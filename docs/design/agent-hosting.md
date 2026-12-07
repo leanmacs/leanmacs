@@ -1142,10 +1142,21 @@ read is drawn with the list's own filter (`Acp.Table.listed?`). The
 list's mode binds, under its localleader, `o` (and `RET`, its `activate`)
 to visit, `n`/`p` to move between session rows, `a` to answer the row's
 first pending permission, `k` to stop its session, `r` to rename it, `x`
-to archive it, `/` to narrow, `N` to open `agent-new` and `g` (and its
+to archive it, `/` to narrow, `N` to open `agent-new`, `g` (and its
 `refresh`) to refresh, which writes every list again and restarts the
-list's clock at once (`Acp/Conversation.lean`, "The agent table, the list
-and resume").
+list's clock at once, and `v` to turn its preview on and off
+(`Acp/Conversation.lean`, "The agent table, the list and resume").
+With the preview on (`agent-list-preview`, agent-launcher-and-list
+phase 6), a value before the scene (`acp-list-preview`) shows the row
+under the list's cursor in another window, the focus kept in the list
+and the session not marked seen (`Acp/Table.lean`, "The preview"). Each
+list's preview, while on, is kept by its buffer in an unscoped,
+session-only store (`acp-agent-list-previews`): what it last showed and
+the window it used, dropped when the list closes. A session with no open
+conversation is previewed from its record, written read-only into one
+buffer, `*agent preview*`, whose number another unscoped store keeps
+(`acp-agent-preview-buffer`) until it closes; nothing is resumed until a
+visit.
 
 **The every-project list** (agent-launcher-and-list phase 5;
 `Acp/Table/Every.lean`): `agent-list` with its prefix, a leading `true`
