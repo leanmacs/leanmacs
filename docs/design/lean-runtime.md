@@ -1046,10 +1046,17 @@ lean-toolchain       generated when absent
   the base hold `Lean`, the editor accepts another file that uses `Lean`
   without importing it, and the server rejects that file. The reverse does
   not happen for config files: each sees only the config files it imports.
-- Scratch evaluation (a REPL) sits on top and is discarded by a reload. Its
-  interface is the package `repl-api`, the backend port a REPL buffer and
-  each backend are written against ([repl.md](repl.md)); evaluation itself
-  is still not built: the prototype's was not carried into the executable.
+- Scratch evaluation (a REPL) sits on top. Its interface is the package
+  `repl-api`, the backend port a REPL buffer and each backend are written
+  against ([repl.md](repl.md)). Evaluation itself is the core's evaluation
+  port (`lean/Editor/Evaluation.lean`), a job request answered on the job's
+  thread by the real adapter (`lean/Editor/Config/Evaluate.lean`), which
+  the host hands the environment in force at each finished reload
+  (`Config.Effect.evaluationEnvironment`): the root's environment when
+  the config has a root, else the base's. A slot keeps an environment of
+  the config it was started on, so a reload does not change a session's
+  environment under it; the session sees the new generation at its next
+  input and starts afresh (the backend `lean-editor`, repl.md).
 
 Config defines commands and a `setup` action that registers them: key
 bindings, subscriptions, options. The editor runs `setup` after a successful
@@ -1110,7 +1117,10 @@ session rests on can change with a toolchain bump:
 `Lean.importModulesCore` on a retained `Lean.ImportState`,
 `Lean.finalizeImport`, `Lean.ImportArtifacts` and `Lean.writeModule`, which
 config as modules added, beside `Lean.Parser.parseHeader`,
-`Lean.Elab.IO.processCommands` and `Environment.evalConst`.
+`Lean.Elab.IO.processCommands` and `Environment.evalConst`; and, for the
+evaluation port's adapter, `Lean.Parser.runParserCategory`,
+`Lean.Elab.Command.elabCommandTopLevel`, `Lean.Elab.Command.liftTermElabM`,
+the term elaborator (`Lean.Elab.Term.elabTerm`) and `Lean.Meta.isDefEq`.
 
 ### The config session as built
 

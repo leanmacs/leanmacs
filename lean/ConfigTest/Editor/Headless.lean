@@ -19,6 +19,7 @@ import Editor.Config.Session
 import Editor.Config.Stores
 import Editor.Display
 import Editor.DisplayRules
+import Editor.Evaluation
 import Editor.Event
 import Editor.Ex.Line
 import Editor.Face
@@ -73,7 +74,8 @@ import FilesApiTest.Fake
 The tests of `Editor/Headless.lean`: `hostChecks`, `threadChecks` (with `Gate`),
 `jobChecks`, `idleChecks`, `agreementChecks`, `scriptChecks`, `hostLoopChecks`,
 `exScriptChecks`, `reloadEchoChecks`, `shippedChecks`, `watchReloadChecks`,
-`environmentHostChecks`, `restoreOrderChecks` and `journalFailureChecks`. The
+`environmentHostChecks`, `evaluationHostChecks`, `restoreOrderChecks` and
+`journalFailureChecks`. The
 root module `ConfigTest` runs them; its module doc says what each shows.
 -/
 
@@ -3255,5 +3257,100 @@ def journalOrderChecks (context : Context) : List Check :=
                 (orders == expected && threads.all (· == thread) && !early && ended == some true &&
                   (← fake.quiescent))
                 s!"orders {orders}, handed on {threads} (the check's thread {thread}); the drain ended before the step {early}, after it {ended}" }]
+
+/-- The name of the evaluation host check's command and job. -/
+def evaluationProbeName : String :=
+  "evaluation-probe"
+
+/-- What one evaluation outcome said, in words: each message's text, and
+`failed` when it holds an error. -/
+def outcomeWords (outcome : Except String Evaluation.Outcome) : String :=
+  match outcome with
+  | .error reason => s!"refused {reason}"
+  | .ok outcome =>
+    let texts := ", ".intercalate (outcome.messages.map (·.text)).toList
+    if outcome.failed then s!"failed {texts}" else texts
+
+/-- The probe's commands, each a name and the arguments it starts the
+probe's job with: `probe-first` evaluates `#eval fromConfig` on a new slot;
+`probe-second` `#eval fromSecond` on a new slot and `#eval fromConfig` on
+slot 0, the one `probe-first` started on a fresh adapter. -/
+def evaluationProbes : List (String × List Argument) :=
+  [("probe-first", [.str "#eval fromConfig"]),
+    ("probe-second", [.str "#eval fromSecond", .nat 0, .str "#eval fromConfig"])]
+
+/-- A package whose commands (`evaluationProbes`) start its job
+`evaluation-probe <input> [<slot> <input>]`, which reads the generation in force, starts a slot, runs
+the first input on it and, when a slot is named, the second input on that
+slot, and says it all in the echo area. -/
+def evaluationProbePackage : Package :=
+  { name := evaluationProbeName
+    setup := do
+      workJob evaluationProbeName fun arguments _ => do
+          let generation := (← Evaluation.generation).toOption.getD 0
+          match ← Evaluation.start with
+          | .error reason =>
+            return message s!"generation {generation}, start refused: {reason}"
+          | .ok started =>
+            let first :=
+              match arguments with
+              | .str input :: _ => input
+              | _ => ""
+            let ran ← Evaluation.run started.slot first
+            let older ←
+              match arguments with
+              | [_, .nat slot, .str input] =>
+                do
+                  let outcome ← Evaluation.run { number := slot } input
+                  pure s!"; slot {slot}: {outcomeWords outcome}"
+              | _ =>
+                pure ""
+            return message
+                s!"generation {generation}, slot {started.slot.number} of {started.generation}: {outcomeWords ran}{older}"
+      for (name, arguments) in evaluationProbes do
+        commandWith name fun _ => discard <| startJob evaluationProbeName arguments }
+
+/-- Runs `check` on a stepped host over the real elaborator and the real
+evaluation adapter (`Stage.evaluating`), started on a fresh temporary
+directory holding `files`, with the probe's package. -/
+def withEvaluationHost (context : Context) (files : List (String × String))
+    (check : Session → IO Bool) : IO Bool :=
+  IO.FS.withTempDir fun directory => do
+    writeConfig directory files
+    let stage ←
+      Stage.new context.toHostContext context.elaborator (Config.Directory.source directory)
+          { packages := #[evaluationProbePackage] }
+    let stage ← (← stage.evaluating).stepped
+    onStage stage fun drive stage => check (Session.ofStage drive directory stage)
+
+/-- The checks of the environment the host hands the evaluation adapter. -/
+def evaluationHostChecks (context : Context) : List Check :=
+  [{  name :=
+        "repl-mode phase 8: the host hands the evaluation adapter the installed root's environment: a slot started after the install sees what the root declares, at the install's generation; after the config is rewritten and reloaded the generation has moved, a new slot sees the new declaration and not the old, and the slot started before sees the old"
+      run :=
+        withEvaluationHost context
+          [("init.lean", "def fromConfig : Nat := 7\ndef setup : Editor.SetupM Unit := pure ()")]
+          fun session => do
+          session.ask [.reload]
+          session.ask [.run "probe-first"]
+          session.step
+          let first ← session.echo
+          writeConfig session.directory
+              [("init.lean",
+                  "def fromSecond : Nat := 8\ndef setup : Editor.SetupM Unit := pure ()")]
+          session.ask [.reload]
+          session.ask [.run "probe-second"]
+          session.step
+          let second ← session.echo
+          let unknown ←
+            do
+              session.ask [.run "probe-first"]
+              session.step
+              session.echo
+          saw
+              (first == "\"generation 1, slot 0 of 1: 7\"" &&
+                second == "\"generation 2, slot 2 of 2: 8; slot 0: 7\"" &&
+                (unknown.splitOn "failed").length == 2)
+              s!"{first}, {second}, {unknown}" }]
 
 end ConfigTest

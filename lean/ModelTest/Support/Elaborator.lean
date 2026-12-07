@@ -193,6 +193,9 @@ inductive Seen where
   /-- The registration of these grammars, by name, was started for this
   config generation. -/
   | registerGrammars (generation : Nat) (names : Array String)
+  /-- The evaluation port was handed the environment in force of this
+  generation, base and files. -/
+  | evaluationEnvironment (generation : Nat) (base : Option (Array String)) (files : Array String)
   deriving DecidableEq, Repr
 
 /-- `effect` as a check compares it. -/
@@ -207,6 +210,19 @@ def seen : Config.Effect ModelBase ModelHandle → Seen
   | .buildPackages order => .buildPackages order
   | .say text => .say text
   | .registerGrammars generation grammars => .registerGrammars generation (grammars.map (·.name))
+  | .evaluationEnvironment generation base files =>
+    .evaluationEnvironment generation (base.map (·.modules)) (files.map (·.file.module))
+
+/-- Whether `effect` hands the evaluation port the environment in force. -/
+def Seen.handsEvaluation (effect : Seen) : Bool :=
+  effect matches .evaluationEnvironment ..
+
+/-- `effects` as a check compares them, with the evaluation port's
+hand-over left out unless `handed`: most checks are of what else a reload
+does, and `reloadChecks`' evaluation checks read the hand-over. -/
+def seenOf (effects : Array (Config.Effect ModelBase ModelHandle)) (handed : Bool := false) :
+    Array Seen :=
+  (effects.map seen).filter fun effect => handed || !effect.handsEvaluation
 
 /-- The outcome of a reload that built the files called `names`, whose
 `setup` is `setup`, on a base that holds no module. Built by hand: no

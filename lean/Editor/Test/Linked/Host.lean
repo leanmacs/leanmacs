@@ -3,6 +3,7 @@ import Editor.Clipboard.InProcess
 import Editor.Completion
 import Editor.Config.Directory
 import Editor.Config.Elaborate
+import Editor.Config.Evaluate
 import Editor.Config.Packages
 import Editor.Config.Registry
 import Editor.Config.Session
@@ -501,6 +502,23 @@ def Stage.new {β σ : Type} (context : HostContext) (elaborator : Config.Elabor
               return loop },
       output, threads, outputWaits, clock, watches, log, disposed
       memory := ← Headless.Queue.Memory.new }
+
+/-- `stage` with the evaluation port's real adapter
+(`Editor/Config/Evaluate.lean`) made for it, as the executable's hosts
+have it: its jobs' evaluation requests are answered by the adapter
+(`Job.Services.evaluation`), and its host hands the adapter the environment
+in force at each finished reload (`Headless.Collaborators.evaluation`). A
+stepped stage keeps it (`Stage.stepped`). The adapter answers on the job's
+own thread, the check's on a stepped stage. -/
+def Stage.evaluating (stage : Stage Config.Elaborate.Base Config.Elaborate.Handle) :
+    IO (Stage Config.Elaborate.Base Config.Elaborate.Handle) := do
+  let real ← Config.Evaluate.Real.new
+  let collaborators := stage.collaborators
+  return { stage with
+      collaborators :=
+        { collaborators with
+          evaluation := real.source
+          services := { collaborators.services with evaluation := real.handler } } }
 
 /-- `stage` with its host's session journal the recording fake
 (`Headless.RecordingJournal`, `Editor/Headless/Journal/Fake.lean`) and its

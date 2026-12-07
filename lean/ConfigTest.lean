@@ -398,6 +398,12 @@ show:
   fixture back, rows inside a string and a comment keeping their indent;
   `TextId.openingLevel` after an opening brace is the tree's level; and a
   buffer with no language or no indents query is refused, as a value;
+- `evaluationHostChecks`: the environment the host hands the evaluation
+  port's real adapter at each install (`Config.Effect.evaluationEnvironment`,
+  `Stage.evaluating`), on a stepped host: a slot started after an install
+  sees what the root declares at the install's generation, and after the
+  config is rewritten and reloaded a new slot sees the new declaration and
+  not the old while the slot started before still sees the old;
 - `restoreOrderChecks`: the restore at start-up in the host, on the real
   elaborator: over the library's file service and a journal on disk, the
   restore's second half runs, and its buffer is there, before reload 1 is
@@ -586,6 +592,7 @@ def checks : List (CheckGroup Context Check) :=
         faceChecks context ++
         cursorResolutionChecks () ++
         environmentHostChecks context ++
+        evaluationHostChecks context ++
         restoreOrderChecks context ++
         journalFailureChecks context ++
         journalOrderChecks context ++

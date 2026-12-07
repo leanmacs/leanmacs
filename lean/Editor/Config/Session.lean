@@ -330,6 +330,17 @@ structure LoadedFile (σ : Type) where
   /-- The handle of the module it elaborated to. -/
   handle : σ
 
+/-- Where the environment in force goes, for the evaluation port's
+adapter (`Editor/Evaluation.lean`): the host hands `installed` the config
+generation, the base and the installed files at every finished reload
+(`Effect.evaluationEnvironment`, `Editor/Config/Reload.lean`). The real one
+is `Editor/Config/Evaluate.lean`'s; the default does nothing, for a host
+with no evaluation. -/
+structure EvaluationSource (β σ : Type) where
+  /-- Hands over the environment in force: the generation, the base, if
+  one was made, and the installed files with their handles. -/
+  installed : Nat → Option β → Array (LoadedFile σ) → IO Unit := fun _ _ _ => pure ()
+
 /-- A file of a config and the config files its header imports, in the
 header's order. -/
 structure Node where

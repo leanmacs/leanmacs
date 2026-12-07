@@ -2,6 +2,7 @@ import Editor.Clipboard.InProcess
 import Editor.Config.Directory
 import Editor.Config.Display
 import Editor.Config.Elaborate
+import Editor.Config.Evaluate
 import Editor.Config.Lakefile.Toml
 import Editor.Config.Packages
 import Editor.Config.Reload
@@ -1117,6 +1118,12 @@ structure Collaborators (β σ : Type) (scheme : InputScheme) where
   (`Config.State.ofPackages`). None by default, so a package that declares
   grammars is refused. -/
   grammarDirectories : List (String × System.FilePath) := []
+  /-- Where the environment in force goes at each finished reload, for the
+  evaluation port's adapter (`Config.Effect.evaluationEnvironment`): the
+  real adapter's source in a host over the real elaborator (`shipped`, the
+  fixture harness, `Stage.evaluating`), which its jobs' evaluation service
+  (`Job.Services.evaluation`) answers from; nothing by default. -/
+  evaluation : Config.EvaluationSource β σ := {}
   /-- Where a log entry goes: a command that took longer than `slowAfter`,
   and a package the host refused as its loop started (`Running.new`).
   The editor thread calls it. It is not `emit`: the output is what a test
@@ -1635,6 +1642,9 @@ def reduce (collaborators : Collaborators β σ scheme) (running : Running β σ
             (Language.Grammar.work Language.Grammar.currentPlatform generation grammars)
       collaborators.emit s!"job {id} {Language.Grammar.jobName}: started"
       running := started
+    | .evaluationEnvironment generation base files =>
+      -- On the editor thread; the adapter's jobs read it atomically.
+      collaborators.evaluation.installed generation base files
   return running
 
 /-- Sets what the last reload read of the package set
@@ -4641,14 +4651,15 @@ collaborators can be made with no pump started. -/
 def shippedOver (scheme : InputScheme) (packages : Array Package) (base : Array Lean.Name)
     (sysroot : String) (oleans : List String) (configDir : String) (emit : String → IO Unit)
     (services : Job.Services) (published : Snapshots) (held : Job.HeldSnapshots)
-    (files : Config.Elaborate.ModuleFiles) (stateDirectory : Option System.FilePath := none) :
+    (files : Config.Elaborate.ModuleFiles) (stateDirectory : Option System.FilePath := none)
+    (evaluation : Config.EvaluationSource Config.Elaborate.Base Config.Elaborate.Handle := {}) :
     Collaborators Config.Elaborate.Base Config.Elaborate.Handle scheme :=
   { elaborator :=
       Config.Elaborate.elaborator
         { sysroot, oleanDirs := oleans.map System.FilePath.mk, imports := base } files,
     source := Config.Directory.source configDir, package := packageFilesOver configDir, emit,
     services, published, held, requests := 1, wakeups := 2, jobs := 3, environment := 4, posts := 5,
-    pauseEvents := 6, packages, stateDirectory, log := IO.eprintln, tracksIdle := true
+    pauseEvents := 6, packages, stateDirectory, log := IO.eprintln, tracksIdle := true, evaluation
     journal := Journal.real published.reader services
     dispose := files.remove }
 
@@ -4734,6 +4745,9 @@ def shipped (scheme : InputScheme) (packages : Array Package) (base : Array Lean
   -- temporary directory, made when the first is written.
   let files ← Config.Elaborate.ModuleFiles.temporary
   let brought ← packageServicesOver packages (completions.finish · .completed)
+  -- The evaluation port's real adapter: handed the environment in force at
+  -- each install, and answering the jobs' evaluation requests.
+  let evaluation ← Config.Evaluate.Real.new
   let collaborators :=
     shippedOver scheme packages base sysroot oleans configDir emit
       { completions, timers
@@ -4745,7 +4759,8 @@ def shipped (scheme : InputScheme) (packages : Array Package) (base : Array Lean
         grammars := Job.realGrammars completions refusedGrammars
         environments := reportedEnvironments environments 4 Queue.library, fuzzy := Fuzzy.real
         urlOpener, snapshots := Job.realSnapshots published.reader
-        packages := brought } published held files stateDirectory
+        packages := brought, evaluation := evaluation.handler } published held files stateDirectory
+      evaluation.source
   return { collaborators with clock }
 
 /-- What generates the lakefile and the toolchain file of the config

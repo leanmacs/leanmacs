@@ -52,13 +52,14 @@ def themedState : ModelState :=
       ({} : Config.Registry).replaceThemes .compiled
         (#[{ name := Theme.defaultName, theme := Theme.builtin }] ++ appearanceThemes) }
 
-/-- The effects of each of `events` from `state`, one array an event, and the
-state reached. -/
+/-- The effects of each of `events` from `state`, one array an event, with
+the evaluation port's hand-over left out (`seenOf`), and the state
+reached. -/
 def effectsOf (state : ModelState) (events : List (ModelEvent)) : ModelState × List (Array Seen) :=
   events.foldl
     (fun (state, effects) event =>
       let (state, more) := Config.step state event
-      (state, effects ++ [more.map seen]))
+      (state, effects ++ [seenOf more]))
     (state, [])
 
 /-- The checks of the window's appearance (`Editor/Appearance.lean`, and the

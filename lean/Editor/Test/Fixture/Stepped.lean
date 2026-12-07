@@ -1,4 +1,5 @@
 import Editor.Config.Elaborate
+import Editor.Config.Evaluate
 import Editor.Headless
 import Editor.Headless.Journal.Fake
 import Editor.Headless.Stepped
@@ -190,13 +191,16 @@ def runStepped {scheme : InputScheme} (harness : Harness scheme) (fixture : Part
       syntaxService := ← IO.mkRef (some syntaxFake) }
   let environments ← IO.mkRef ({ host := .headless } : Process.Environments)
   let configDir := joinPath harness.repository (setup.configOf fixture)
+  -- The evaluation port's real adapter, as the executable's hosts have it.
+  let evaluation ← Config.Evaluate.Real.new
   let shipped :=
     Headless.shippedOver scheme harness.packages harness.base harness.sysroot harness.oleans
       configDir (fun line => lines.modify (·.push line))
       { services.jobs with
         environments :=
-          Headless.reportedEnvironments environments 4 (memory.queue Headless.Posted.toFfi) }
-      published held harness.files
+          Headless.reportedEnvironments environments 4 (memory.queue Headless.Posted.toFfi)
+        evaluation := evaluation.handler }
+      published held harness.files (evaluation := evaluation.source)
   let collaborators :=
     { shipped with
       elaborator := harness.elaborator.getD (sharing harness.latest shipped.elaborator)

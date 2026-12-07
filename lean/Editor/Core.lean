@@ -8,7 +8,6 @@ import Editor.Completion.Filtering
 import Editor.Completion.StyleContract
 import Editor.Config.Elaborator.Contract
 import Editor.Config.Elaborator.Model
-import Editor.Config.Evaluate
 import Editor.Display.Contract
 import Editor.Evaluation.Contract
 import Editor.Folds

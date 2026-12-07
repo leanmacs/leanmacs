@@ -66,12 +66,14 @@ open Editor
 open Editor.Test
 
 /-- The state the reducer reaches from `state` through `events`, and every
-effect on the way. -/
-def reduceFrom (state : ModelState) (events : List (ModelEvent)) : ModelState × Array Seen :=
+effect on the way, the evaluation port's hand-over only when `handed`
+(`seenOf`). -/
+def reduceFrom (state : ModelState) (events : List (ModelEvent)) (handed : Bool := false) :
+    ModelState × Array Seen :=
   events.foldl
     (fun (state, effects) event =>
       let (state, more) := Config.step state event
-      (state, effects ++ more.map seen))
+      (state, effects ++ seenOf more handed))
     (state, #[])
 
 /-- The state the reducer reaches through `events` from nothing loaded, and
@@ -1458,7 +1460,46 @@ def reloadChecks : List Check :=
           (said effects == #[PackageSet.noLake start.packageSet] &&
             !effects.any fun
                 | .buildPackages _ => true
-                | _ => false) }]
+                | _ => false) },
+    { name :=
+        "repl-mode phase 8: an accepted reload hands the evaluation port the environment in force right after cancelJobs config and before its report: the generation the install set, the base and the installed files"
+      run :=
+        let (state, effects) :=
+          reduceFrom {} [.requested, .finished (accepted ["a", "b"] (greets "1"))] (handed := true)
+        pure
+          (effects.extract 0 3 ==
+              #[.start none #[], .cancelJobs "config",
+                .evaluationEnvironment state.registry.generation (some #[]) #["a", "b"]] &&
+            state.registry.generation != ({} : ModelState).registry.generation &&
+            effects.back? matches some (.report ..)) },
+    { name :=
+        "repl-mode phase 8: a rejected reload hands the evaluation port what is still in force before its report: the generation unchanged and the files still installed"
+      run :=
+        let (installed, _) := reduceFrom {} [.requested, .finished (accepted ["a"] (greets "1"))]
+        let (after, effects) :=
+          reduceFrom installed [.requested, .finished (rejected "a")] (handed := true)
+        let handed := effects.filter (·.handsEvaluation)
+        let at? (holds : Seen → Bool) : Option Nat := effects.findIdx? holds
+        pure
+          (handed == #[.evaluationEnvironment installed.registry.generation (some #[]) #["a"]] &&
+            after.registry.generation == installed.registry.generation &&
+            match at? (·.handsEvaluation), at? (· matches .report ..) with
+            | some hand, some report => hand < report
+            | _, _ => false) },
+    { name :=
+        "repl-mode phase 8: a start with no config to load hands the evaluation port the base the state has, none before a reload, and no files"
+      run :=
+        let (state, effects) := reduceFrom {} [.withoutConfig] (handed := true)
+        pure
+          ((effects.filter (·.handsEvaluation)) ==
+            #[.evaluationEnvironment state.registry.generation none #[]]) },
+    { name :=
+        "repl-mode phase 8: the checks that compare a reload's effects leave the evaluation port's hand-over out unless they ask for it"
+      run :=
+        let events : List ModelEvent := [.requested, .finished (accepted ["a"] (greets "1"))]
+        pure
+          (!(reduce events).2.any (·.handsEvaluation) &&
+            ((reduceFrom {} events (handed := true)).2.filter (·.handsEvaluation)).size == 1) }]
 
 /-- The checks that an install replaces config's descriptions and prefix
 names along with its bindings. -/

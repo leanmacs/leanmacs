@@ -279,6 +279,26 @@ def handle (real : Real) : (request : EvaluationRequest) → IO request.Reply
         (.ok (), { state with slots := state.slots.erase slot.number })
       else (.error (Evaluation.noSlot slot), state)
 
+/-- The environment in force a host hands over at a finished reload: the
+root's, when the installed files hold the root's handle, else the base's;
+none with no base. -/
+def environmentOf (base : Option Elaborate.Base) (files : Array (LoadedFile Elaborate.Handle)) :
+    Option Environment :=
+  let root :=
+    files.findSome? fun loaded =>
+      match loaded.handle with
+      | .root environment => some environment
+      | .module .. => none
+  root <|> base.map (·.environment)
+
+/-- The adapter as the host's evaluation source: each environment in force
+it is handed is installed with its generation (`environmentOf`); nothing
+is installed when there is none. -/
+def source (real : Real) : EvaluationSource Elaborate.Base Elaborate.Handle where
+  installed generation base files := do
+    if let some environment := environmentOf base files then
+      real.install generation environment
+
 /-- The adapter as the port's handler. -/
 def handler (real : Real) : EvaluationHandler :=
   real.handle

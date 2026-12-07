@@ -3653,6 +3653,18 @@ As built (`lean/Editor/Config/Reload.lean`, `lean/Editor/Headless.lean`):
   the registry, and meets the config's stores with the cells there are. A
   rejected one changes nothing. Either hands the base back, which a reload
   may have grown, and the state keeps it for the next.
+- **The evaluation port is handed the environment in force** at every
+  finished outcome, accepted or rejected, and at a start with no config
+  (`Config.Effect.evaluationEnvironment`): the editor thread performs it
+  in order with the other effects, after `cancelJobs config`, by writing
+  the real adapter's reference of the environment in force
+  (`lean/Editor/Config/Evaluate.lean`). An evaluation job reads that
+  reference and its slots atomically on its own thread, a pool thread in
+  the real host and the check's on a stepped one, and elaborates there:
+  it runs beside a reload's import as config's own commands do, with no
+  initialiser run, since an input that declares `initialize` is refused.
+  A slot holds the environment of the config it was started on, so a
+  reload never changes an environment under a running evaluation.
 - **Nothing of a replaced config is kept** by the editor: the state holds
   the base and the handles of the files of the config that is installed,
   and a finished job's outcome is dropped once it is installed.

@@ -230,6 +230,17 @@ the model tests run it with outcomes built by hand
   whose first reload installs, registers once; a later install registers
   again, as every install does, after cancelling a registration still
   running.
+- **The evaluation port is handed the environment in force.** Every
+  finished outcome's effects hold `evaluationEnvironment` with the config
+  generation in force, the base and the installed files: an accepted one's
+  right after `cancelJobs config`, before its grammars and its report, with
+  the generation the install just set; a rejected one's before its report,
+  with the files still installed and the generation unchanged. A start
+  with no config to load (`withoutConfig`) hands the base the state has.
+  The host hands them to its evaluation source
+  (`Headless.Collaborators.evaluation`), whose real one keeps the root's
+  environment, else the base's (`Editor/Config/Evaluate.lean`), so a REPL
+  session that starts afterwards sees the config in force.
 - **The base is kept** from the first outcome that has it, accepted or not,
   and handed to every later job, so it is imported once.
 - **Every outcome is reported**, with its diagnostics.
@@ -479,6 +490,10 @@ generation `generation`: the core's job `register-grammars`
 (`Editor/Language/Grammar/Register.lean`), owned by `config`, so the next
 install's `cancelJobs` cancels it. -/
   | registerGrammars (generation : Nat) (grammars : Array Language.Grammar)
+  /-- Hand the evaluation port's adapter the environment in force: the
+  config generation, the base and the installed files (`Config.EvaluationSource`,
+  `Editor/Evaluation.lean`). -/
+  | evaluationEnvironment (generation : Nat) (base : Option β) (files : Array (LoadedFile σ))
 
 namespace State
 
@@ -646,15 +661,18 @@ private def stepTheme {β σ : Type} (state : State β σ) : Event β σ → Sta
     let grammars := state.registry.grammarTable.toArray
     let registering :=
       if grammars.isEmpty then #[] else #[.registerGrammars state.registry.generation grammars]
+    -- The evaluation port is handed what is in force after the outcome.
+    let handed : Array (Effect β σ) :=
+      #[.evaluationEnvironment state.registry.generation state.base state.files]
     let (state, installed) :=
       if report.installed then
         ({ state with grammarsAsked := state.grammarsAsked || !registering.isEmpty },
-          #[.cancelJobs .config] ++ registering ++ #[.report report])
+          #[.cancelJobs .config] ++ handed ++ registering ++ #[.report report])
       else
         -- A first reload that is rejected leaves the packages' grammars
         -- to register alone; a later one asks nothing more.
         let (state, alone) := state.packageGrammars
-        (state, #[.report report] ++ alone)
+        (state, handed ++ #[.report report] ++ alone)
     let (state, packages) := state.packagesAfter outcome.facts
     if state.pending then
       let (state, effects) := state.start
@@ -668,7 +686,10 @@ private def stepTheme {β σ : Type} (state : State β σ) : Event β σ → Sta
         windowOpen := true, appearance := none },
       #[])
   | .packageBuild inFlight => ({ state with packageBuilding := inFlight }, #[])
-  | .withoutConfig => state.packageGrammars
+  | .withoutConfig =>
+    let (state, registering) := state.packageGrammars
+    (state,
+      #[.evaluationEnvironment state.registry.generation state.base state.files] ++ registering)
 
 /-- The reducer: the state after `event`, and the effects to perform. The
 window's appearance is asked last (`State.ask`), after whatever the event
