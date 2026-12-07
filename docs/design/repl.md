@@ -952,7 +952,10 @@ The port and its model in `model-test`; the real adapter in `config-test`
 (`ConfigTest.evaluateChecks`, `evaluationContractChecks`,
 `evaluationHostChecks`); the session, the service, the backend's
 registration and repl-api's contract over a pure driver in the package's
-`lake test`; and repl-api's contract, the
+`lake test`, with the jobs' release of every slot
+(`ReplLeanEditorTest.slotChecks`: no slot held once a session ends, and
+none released twice, through settling, a failed input, a reload, and an
+interrupt or a stop in the middle of a job); and repl-api's contract, the
 evaluations, an `EditorM` input that gives up or breaks off
 (`ReplLeanEditorTest.Linked.endingChecks`) and a reload under a session on
 the real elaborator in its linked test (`ReplLeanEditorTest.Linked`). The fixture
