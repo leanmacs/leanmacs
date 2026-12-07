@@ -1,4 +1,5 @@
 import Acp.Conversation.SettingsMenu
+import Acp.Repl.Map
 import Editor.Fold
 import Editor.Markdown.Description
 import Editor.Role
@@ -29,8 +30,8 @@ docs/design/repl.md, "The agent chat's minor mode"). Pure:
   range, in buffer order: what `agent-next-code`, `agent-previous-code` and
   `agent-copy-code` move to and copy (`Acp/Conversation/Navigate.lean`).
 - **The tool call on a row** (`callAt`): the item of a fold covering the
-  row whose id is a tool call's (`call/<id>`, or `replayed/call/<id>` for a
-  replayed one, `Acp/Repl/Map.lean`), its call's id; none off a call.
+  row whose id is a tool call's, live or replayed, read back by its owner
+  (`callIdOf?`, `Acp/Repl/Map.lean`), its call's id; none off a call.
 
 Pinned by `AcpTest.replKeysChecks`.
 -/
@@ -71,16 +72,10 @@ def codeBlocks (covered : Array Fold.Covered) : Array (Nat × Nat) :=
         | none => none).insertionSort
     fun a b => a.1 < b.1)
 
-/-- The id of the tool call whose REPL item `item` is, if it is a call's. -/
-def callId? (item : String) : Option String :=
-  match item.dropPrefix? "call/" with
-  | some id => some id.toString
-  | none => (item.dropPrefix? "replayed/call/").map (·.toString)
-
 /-- The id of the tool call of a fold of `covered` covering the row `row`,
 if any (the module docs). -/
 def callAt (covered : Array Fold.Covered) (row : Nat) : Option String :=
   covered.findSome? fun (fold, first, last) =>
-    if first ≤ row && row ≤ last then (scoped? fold).bind (callId? ·.1) else none
+    if first ≤ row && row ≤ last then (scoped? fold).bind (callIdOf? ·.1) else none
 
 end Acp.Repl

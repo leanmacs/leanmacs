@@ -14,7 +14,8 @@ the REPL's localleader keys; the code blocks are the folds scoped by item
 as `ReplApi.Layout` lays them out whose inner key is the core Markdown's
 code key, in buffer order, every other fold skipped; and the tool call on
 a row is the item of a fold covering it whose id is a call's, live or
-replayed, none off a call.
+replayed, none off a call, the calls' fold keys built from the item ids
+`Acp/Repl/Map.lean` writes (`callItemId`).
 -/
 
 namespace AcpTest
@@ -27,6 +28,12 @@ open Acp.Repl
 def coveredFold (key : String) (start stop first last : Nat) : Fold.Covered :=
   ({ start, stop, key, text := "" }, first, last)
 
+/-- The key of the fold over the tool call `id`'s item, replayed when
+`replayed`, its id written by `Acp/Repl/Map.lean`'s encoder and keyed as
+the REPL keys an item's (`ReplApi.Layout`). -/
+def callFoldKey (replayed : Bool) (id : String) : String :=
+  ReplApi.Layout.foldKey (ReplApi.Layout.itemKey (callItemId replayed id) 0) id
+
 /-- A REPL buffer's folds: a reply's code blocks `2` and `1`, a heading's,
 an unscoped one, a tool call's and a replayed tool call's. -/
 def chatFolds : Array Fold.Covered :=
@@ -34,8 +41,8 @@ def chatFolds : Array Fold.Covered :=
     coveredFold (ReplApi.Layout.foldKey "1/message/m#0" (Editor.Markdown.codeKey 1)) 40 60 4 5,
     coveredFold (ReplApi.Layout.foldKey "1/message/m#0" "heading 1") 0 120 0 11,
     coveredFold (Editor.Markdown.codeKey 1) 200 210 20 20,
-    coveredFold (ReplApi.Layout.foldKey "call/call-edit-1#0" "call-edit-1") 130 170 13 16,
-    coveredFold (ReplApi.Layout.foldKey "replayed/call/call-r#0" "call-r") 180 190 18 18]
+    coveredFold (callFoldKey false "call-edit-1") 130 170 13 16,
+    coveredFold (callFoldKey true "call-r") 180 190 18 18]
 
 /-- The checks of `Acp/Repl/Keys.lean`. -/
 def replKeysChecks : List Check :=

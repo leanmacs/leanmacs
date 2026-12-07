@@ -1779,9 +1779,12 @@ pinned by `acp`'s `lake test`; the jobs, commands and service are wiring.
   Markdown input item; a tool call `call/<call id>`, `replayed/call/<id>`
   before the first prompt, so a live call never updates a replayed one
   while a background call's late update still reaches it; a permission
-  request `permission/<ticket>`. A prompt is the REPL's own input and a
-  note the chat's own line, so neither is sent. Add, append or replace is
-  decided as an event is queued, from the ids sent.
+  request `permission/<ticket>`. A call's item id has one owner, its
+  encoder `callItemId` and decoder `callIdOf?` beside `itemId?`, which the
+  chat's keys read a row's call back with (`Acp.Repl.callAt`). A prompt
+  is the REPL's own input and a note the chat's own line, so neither is
+  sent. Add, append or replace is decided as an event is queued, from the
+  ids sent.
 - **Renders owed, head of line.** A tool call or a permission request is a
   note item of rich text the chosen view draws (`Acp/Repl/Render.lean`:
   `toolCall` with its fold, location span and output cut at the view's

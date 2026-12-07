@@ -12,7 +12,9 @@ message's chunks are one Markdown output item of the id scoped by its turn
 2**, the pure half); a tool call pending then completed is one item of its
 call's id, drawn by the view, added then replaced (**criterion 3**, the
 pure half); a replayed history's items are ids of their own turn and a
-replayed call's id is apart from a live one; a turn's end is its ending by
+replayed call's id is apart from a live one; a call's item id, replayed
+or live, reads back as its call's id (`callIdOf?` of `callItemId`), and
+every other item's as none; a turn's end is its ending by
 stop reason; an apply that changes the header queues one status of the
 changed fields (**criterion 6**, the pure half); the status field `usage`
 says what the chat header's usage line says; and the agent's model and
@@ -96,6 +98,32 @@ def replMapChecks : List Check :=
             (ids ==
               ["1/user/msg-u1", "1/message/msg-1", "replayed/call/call-edit-1", "permission/1"])
             s!"{ids}" },
+    { name :=
+        "a tool call's item id, replayed or live, reads back as its call's id, and every other item's id as none"
+      run := do
+        let loaded :=
+          ({ number := 1, agent := "claude-code", location := .local "/work/example" } :
+                Acp.Conversation).opened
+            { session := 1, sessionId := "sess-0001" } (loaded := true)
+        let replayed := loaded.applyBatch { events := Fake.resumedHistory }
+        let live :=
+          ((replayed.prompted "ask").apply (.toolCall Fake.bashRunning)).apply
+            (.permission 1 (some 1) Fake.editAsked Fake.adapterOptions)
+        let read :=
+          (List.range live.items.size).filterMap fun index =>
+            (itemId? live.items index).map fun id =>
+              let call :=
+                match live.items[index]? with
+                | some (.toolCall call) => some call.id
+                | _ => none
+              (id, callIdOf? id, call)
+        saw
+            (read.all (fun (_, back, call) => back == call) &&
+              read.filterMap (·.2.2) == ["call-edit-1", "call-bash-1"] &&
+              callIdOf? (callItemId true "call-r") == some "call-r" &&
+              callIdOf? (callItemId false "call-r") == some "call-r" &&
+              callItemId true "call-r" != callItemId false "call-r")
+            s!"{read}" },
     { name :=
         "a turn's end is completed for end_turn, interrupted for cancelled, and failed with any other stop reason"
       run :=

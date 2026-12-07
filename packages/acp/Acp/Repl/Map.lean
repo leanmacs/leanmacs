@@ -19,7 +19,9 @@ store today's chat reads) is as `repl-api`'s items and events
   `call/<call id>`, and `replayed/call/<call id>` before the first prompt,
   so a live call never updates a replayed one, while a background call's
   late update still reaches it across live turns; a permission request is
-  `permission/<ticket>`.
+  `permission/<ticket>`. A call's item id is written by `callItemId` and
+  read back by `callIdOf?`, its one owner, which the chat's keys read a
+  row's call with (`Acp/Repl/Keys.lean`).
 - **The changes** of one step of the conversation (`changes`), in item
   order: a message's text, whole, as Markdown output, and a replayed user's
   message's as Markdown input, which the service turns into an add, an
@@ -97,6 +99,25 @@ def firstPrompt (items : Array Item) : Nat :=
         | _ => false).getD
     items.size
 
+/-- The prefix of a live tool call's item id. -/
+private def callPrefix : String :=
+  "call/"
+
+/-- The prefix of a replayed tool call's item id. -/
+private def replayedCallPrefix : String :=
+  "replayed/call/"
+
+/-- The item id of the tool call `id`, replayed before the first prompt
+when `replayed` (the module docs). -/
+def callItemId (replayed : Bool) (id : String) : String :=
+  s!"{if replayed then replayedCallPrefix else callPrefix}{id}"
+
+/-- The id of the tool call whose item id is `item` (`callItemId`), live or
+replayed; none for any other item's id. -/
+def callIdOf? (item : String) : Option String :=
+  ((item.dropPrefix? callPrefix).orElse fun _ => item.dropPrefix? replayedCallPrefix).map
+    (·.toString)
+
 /-- The id of the item of `items` at `index`, if the REPL shows it (the
 module docs). -/
 def itemId? (items : Array Item) (index : Nat) : Option String :=
@@ -105,8 +126,7 @@ def itemId? (items : Array Item) (index : Nat) : Option String :=
     some s!"{ordinal items index}/message/{messageId.getD s!"#{index}"}"
   | some (.userMessage messageId _) =>
     some s!"{ordinal items index}/user/{messageId.getD s!"#{index}"}"
-  | some (.toolCall call) =>
-    some (if index < firstPrompt items then s!"replayed/call/{call.id}" else s!"call/{call.id}")
+  | some (.toolCall call) => some (callItemId (index < firstPrompt items) call.id)
   | some (.permission ticket ..) => some s!"permission/{ticket}"
   | _ => none
 

@@ -117,9 +117,9 @@ def codeFold : Foldable :=
 keys an item's, each shown: the reply's code block's rows, and each call's
 rows. -/
 def chatFolds : Array Foldable :=
-  #[codeFold, chatFold 6 7 "call/call-edit-1" "call-edit-1" "call",
-    chatFold 8 9 s!"call/{relativeCallId}" relativeCallId "call",
-    chatFold 10 10 "call/call-bash-1" "call-bash-1" "call"]
+  #[codeFold, chatFold 6 7 (Acp.Repl.callItemId false "call-edit-1") "call-edit-1" "call",
+    chatFold 8 9 (Acp.Repl.callItemId false relativeCallId) relativeCallId "call",
+    chatFold 10 10 (Acp.Repl.callItemId false "call-bash-1") "call-bash-1" "call"]
 
 /-- The check's command that writes `chatText` and `chatFolds` into the
 focused buffer, as the REPL would draw them. -/
