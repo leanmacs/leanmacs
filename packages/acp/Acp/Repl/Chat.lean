@@ -18,7 +18,9 @@ synchronously, as they read the chat's. This module is what is pure of it:
 - **The link** (`linked`, `relink`): the open of REPL session `n` in a buffer links
   the record's mirror to that session and that buffer: a restart's new
   session relinks the same mirror, its ending forgotten. An untagged open
-  (a typed `:repl claude-code`) has a record minted for it (`Link.mint`).
+  (a typed `:repl claude-code`) has a record minted for it (`Link.mint`),
+  unless its buffer already shows a mirror, as after the REPL's restart,
+  which relinks that one.
 - **The posts** of the backend's jobs, each a pure step of the mirror and
   the agent table's changes it gives, the chat's: `onOpened` (`opened` or
   `resumed`), `onEvents` (the batch applied, heard at its time, each event),

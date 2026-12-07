@@ -44,6 +44,14 @@ backend's minor mode `agent-chat`, and draws nothing (repl-mode phase 6).
   core drops a cancelled job's posts, so that open never comes); and an
   `acp-repl-open` of record 1's tag naming the closed buffer, run by name
   as a start in that buffer posts it, links no mirror and starts no pump.
+- **An untagged restart** (`untaggedRestartChecks`): a REPL buffer of
+  claude-code's backend opened with no tag, as `:repl claude-code` opens
+  one, mints record 1; its session stopped and the backend started again
+  in the same buffer, untagged, as the REPL's restart starts it, relinks
+  that one conversation: the store still holds only record 1, the new
+  session's permission request is answered by `agent-answer`, and
+  `agent-stop` stops the new session, leaving the agents fake holding no
+  request.
 - **Every opener reaches the REPL** (`openerChecks`, AC8): a typed
   `agent-start`, a package's `AgentsApi.start`, `agent-new`'s `RET` and
   `s`, and `agent-visit`'s resume each make exactly one open request of the
@@ -348,6 +356,84 @@ def lateOpenPackage : Package :=
               runCommand Acp.Repl.openName
                 { target := call.target
                   arguments := Acp.Repl.openArguments 99 Acp.defaultAgent root start } }
+
+/-- The name of the check's command that asks the REPL for a buffer of
+claude-code's backend in the workspace with no tag, as a typed `:repl
+claude-code` opens one. -/
+def openUntaggedName : String :=
+  "test-chat-open-untagged"
+
+/-- The name of the check's command, and its job, that start claude-code's
+backend again in the REPL buffer of the first mirror, untagged and with no
+resume, as the REPL's restart starts a buffer's fresh session after
+stopping its old one (`ReplApi.Start`: the same tag, none, and buffer),
+then hand that session the input `ask`. -/
+def restartName : String :=
+  "test-chat-restart"
+
+/-- The job of `test-chat-restart` (`restartName`): the backend's start in
+the buffer its argument names, then the input `ask`. -/
+def restartWork (backends : Array ReplApi.Backend) (arguments : List Argument) : Work := fun _ => do
+  let [.nat buffer] := arguments | throw s!"{restartName}: no buffer"
+  let some backend := ReplApi.Backend.choose backends Acp.defaultAgent
+    | throw s!"{restartName}: no backend {Acp.defaultAgent}"
+  match ← backend.start { context := .workspace root, buffer := some buffer } with
+  | .error refusal =>
+    return message s!"{restartName}: {refusal.describe}"
+  | .ok started =>
+    discard <| backend.order started.session (.input "ask")
+    return pure ()
+
+/-- The package of `test-chat-open-untagged` and `test-chat-restart`. -/
+def restartPackage : Package :=
+  { name := "test-chat-restart"
+    setup := do
+      commandWith openUntaggedName fun call => do
+          discard <|
+              ReplApi.open call.target
+                { backend := Acp.defaultAgent, context := .workspace root
+                  opener := openUntaggedName }
+      commandWith restartName fun _ => do
+          let some buffer := (← Acp.Conversation.conversations).findSome? (·.buffer) | return
+          discard <| startJob restartName [.nat buffer]
+      Extension.workJob ReplApi.Backend restartName restartWork }
+
+/-- The checks of a REPL session started with no tag, then restarted (the
+module docs). -/
+def untaggedRestartChecks (context : HostContext) (packages : Array Package) : List Check :=
+  [{  name :=
+        "phase 6 review: an untagged REPL session restarted in its buffer relinks the buffer's one conversation, so agent-answer and agent-stop act on the new session"
+      run :=
+        withConversation context packages Fake.fixture (extra := #[restartPackage])
+          fun session fake _ => do
+          session.ask [.reload]
+          session.ask [.open opened]
+          session.step
+          session.ask [.run openUntaggedName]
+          session.step
+          let first ← storeProbe session
+          -- The restart's stop of the old session, then its fresh start in
+          -- the same buffer, which is handed `ask`, whose permission
+          -- request parks.
+          unless ← stopped session do
+            return false
+          session.ask [.run restartName]
+          session.step
+          let restarted ← storeProbe session
+          let pending := !(← fake.quiescent)
+          let answered ← echoAfter session s!"{Acp.Conversation.answerName} 1 allow-once"
+          let answers := (← ordersOf fake).filter (· == .answer 1 "allow-once")
+          unless ← stopped session do
+            return false
+          let quiescent ← fake.quiescent
+          let store ← storeProbe session
+          saw
+              (says first "store: [1], " && says restarted "store: [1], " && pending &&
+                !says answered s!"{Acp.Conversation.answerName}: " &&
+                answers.size == 1 &&
+                quiescent &&
+                says store "store: [1], ")
+              s!"first {first}; restarted {restarted}; pending {pending}; answered {answered}; answers {answers.size}; quiescent {quiescent}; store {store}" }]
 
 /-- Opens the marker file and runs `agent-start` with nothing stepped after
 it: the open fake has made the REPL buffer and queued its session job,

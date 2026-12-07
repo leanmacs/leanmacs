@@ -24,9 +24,11 @@ under `Acp/Repl.lean` and `Acp/Conversation.lean`, which both import it:
   session, from the backend's events.
 - **The link** (`link`): an open of REPL session `n` links the mirror its
   tag names to `n` and the buffer (`Acp.Repl.relink`), made from the agent
-  table's record when the store holds none; an untagged open mints a record
-  for the workspace at the root, and its mirror, so every session is in
-  the agent table. It answers whether the session runs: an open naming a
+  table's record when the store holds none; an untagged open relinks the
+  mirror shown in its buffer, as the REPL's restart of a `:repl
+  claude-code` buffer opens one, and otherwise mints a record for the
+  workspace at the root, and its mirror, so every session is in the agent
+  table, once. It answers whether the session runs: an open naming a
   buffer that has closed links and makes no mirror, and an open of a
   mirror stopped before its first link keeps it ended; either session is
   stopped instead of run (`acp-repl-halt`).
@@ -124,6 +126,13 @@ def link (session : Nat) (agent root : String) (tag : Option String) (buffer : O
         save (linked (ofRecord held) session buffer)
       return true
   | .mint =>
+    -- An untagged restart starts afresh in the same buffer: it relinks the
+    -- mirror shown there, never a second one.
+    if let some index := buffer then
+      if let some mirror := (← conversations).find? (·.buffer == some index) then
+        let (mirror, runs) := relink mirror session buffer
+        save mirror
+        return runs
     let some workspace ← ReplApi.workspaceAt root | return true
     let number ← Acp.Table.mint
     discard <| Acp.Table.add { id := number, agent, location := workspace.location }

@@ -1876,7 +1876,10 @@ mirror.
   service's session `n` and the buffer (`Acp.Repl.link`). An untagged
   start, a typed `:repl claude-code`, mints a record of its own for the
   workspace at its root, so every session is in the agent table. A
-  restart, tagged the same, relinks the same record.
+  restart, tagged the same, relinks the same record; an untagged one,
+  whose start names the same buffer, relinks the conversation already
+  shown in that buffer, so a buffer has one conversation and one record
+  however often it restarts (`untaggedRestartChecks`).
 - **The mirror** (`Acp/Chat.lean`): each REPL session has one entry in the
   conversation store, its `number` the record's, its `buffer` the REPL's,
   its `repl` the service's session, fed in order by posts from the

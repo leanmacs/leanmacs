@@ -134,6 +134,7 @@ def AcpTest.Linked.checks : List (Editor.CheckGroup AcpTest.Linked.Context AcpTe
     .plain fun (context, _) => AcpTest.Linked.chatKeyChecks context Acp.packages,
     .plain fun (context, _) => AcpTest.Linked.aliasChecks context Acp.packages,
     .plain fun (context, _) => AcpTest.Linked.unlinkedChecks context Acp.packages,
+    .plain fun (context, _) => AcpTest.Linked.untaggedRestartChecks context Acp.packages,
     .plain fun (context, _) => AcpTest.Linked.openerChecks context Acp.packages,
     .plain fun (context, _) => AcpTest.Linked.oldBufferUnreachedChecks context Acp.packages,
     .plain fun _ => AcpTest.Linked.acpLoadChecks,
