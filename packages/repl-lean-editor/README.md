@@ -17,3 +17,8 @@ Its linked test, `ReplLeanEditorTest/Linked.lean`, runs the backend on a
 stepped stage over the real elaborator and the real evaluation adapter:
 repl-api's contract (`contractChecks`), the evaluations an input comes to
 (`backendChecks`), and a config reload under a session (`reloadChecks`).
+
+Its headless fixture, `tests/headless/editor-environment`, opens a REPL
+of `lean-editor` under the real Vim scheme, run stepped by the fixture
+set's harness: an input sees its config's declaration, and an `EditorM`
+term reads the focused buffer's name.

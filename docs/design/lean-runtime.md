@@ -1056,7 +1056,8 @@ lean-toolchain       generated when absent
   the config has a root, else the base's. A slot keeps an environment of
   the config it was started on, so a reload does not change a session's
   environment under it; the session sees the new generation at its next
-  input and starts afresh (the backend `lean-editor`, repl.md).
+  input and starts afresh (the backend `lean-editor`, [repl.md](repl.md),
+  "The Lean editor backend").
 
 Config defines commands and a `setup` action that registers them: key
 bindings, subscriptions, options. The editor runs `setup` after a successful

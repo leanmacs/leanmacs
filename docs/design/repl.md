@@ -9,8 +9,11 @@ Rich output is built (phase 4): Markdown items rendered, rich content drawn
 with its faces, folds and command spans, and the buffer written item by
 item. acp is a backend (phase 5), and the agent chat is a REPL buffer
 opened through `repl-api`'s open request, with its backend's minor mode
-(phase 6, "The open request and the chat"). The Lean backends are later
-phases of rdm:roadmap/repl-mode; nothing evaluates scratch input yet.
+(phase 6, "The open request and the chat"). The Lean editor backend is
+built (phase 8): `lean-editor` (`packages/repl-lean-editor/`) evaluates
+Lean on an environment of the config in force, through the core's
+evaluation port ("The Lean editor backend"). A project's Lean environment
+is a later phase of rdm:roadmap/repl-mode.
 
 A REPL buffer evaluates what is typed into its input region and shows the
 result above it, as Emacs's `comint` and `ielm` do. It must look and behave
@@ -824,6 +827,132 @@ P N t T i Q` and `agent-chat`'s `p k ] [ y o`; and, in the Vim scheme,
 rdm:roadmap/agent-launcher-and-list phases 5 and 6 bind their session keys
 in `agent-chat` from those.
 
+## The Lean editor backend (phase 8)
+
+The backend `lean-editor` (`packages/repl-lean-editor/`) evaluates Lean
+inside the editor's own interpreter, against the running editor: `repl
+lean-editor` opens its REPL, an input is elaborated on an environment of
+the config in force, and an input that is an `EditorM` term runs against
+the editor itself.
+
+### The evaluation port, in the core
+
+Elaborating is the core's, behind a port, since only the core links Lean's
+frontend ([overview.md](overview.md), "Config is elaborated behind a
+port"): `Editor/Evaluation.lean` is the port, a job request
+(`JobRequest.evaluation`) answered on the job's own thread, with a pure
+model (`Editor/Evaluation/Model.lean`) and a contract both it and the real
+adapter hold (`Editor/Evaluation/Contract.lean`, `ModelTest` and
+`ConfigTest.evaluationContractChecks`). The real adapter is
+`Editor/Config/Evaluate.lean`, beside the config elaborator.
+
+- **Environments are held by slot.** `start` makes a slot holding the
+  environment of the config in force and says its generation; `run`
+  elaborates an input on a slot and answers a fresh slot holding the
+  environment after it, never changing the slot it was handed; `release`
+  lets one go. A slot keeps the command scopes too, so an `open` holds in
+  the next input; the config root's own `open`s are not carried.
+- **The host hands the adapter the environment in force** at each finished
+  reload (`Config.Effect.evaluationEnvironment`): the root's environment,
+  else the base's. A start before that is refused `no config environment
+  yet`.
+
+### Detection and mapping (D5)
+
+- **A bare term is told apart by parsing first.** When Lean's term parser
+  consumes the whole input it is a term; otherwise the input is commands.
+  A command begins with a keyword the term parser refuses, so the two are
+  never confused.
+- **An `EditorM α` term** is wrapped as a program, `Evaluation.printing`,
+  evaluated with `evalConst` on the job's thread and run on the editor
+  thread from the evaluation job's handler, exactly as a registered
+  command runs. Its value prints with `α`'s `ToString`, else its `Repr`,
+  and nothing for `Unit`; a type with neither is an error at the term. It
+  keeps no environment. Any other term is evaluated as `#eval` of it.
+- **Commands** run through Lean's frontend on the slot's environment. An
+  input that declares `initialize` is refused, its slot unchanged: an
+  initializer would run in the editor's own process.
+- **Messages become items**: information (what `#eval`, `#check` and
+  `#print` say) an `output` item; a warning or an error a `diagnostic`
+  item at the input's own line and column. A program's printed value is a
+  `result` item; a program the editor refuses is an `error` item, and its
+  turn ends `failed`.
+- **A turn ends** `failed "the input did not elaborate; the session's
+  environment is unchanged"` when an input's messages hold an error, and
+  `completed` otherwise.
+
+### All or nothing (D6)
+
+A session's rules are pure (`ReplLeanEditor/Session.lean`,
+`ReplLeanEditorTest.sessionChecks`): an outcome with no error keeps its
+after slot and releases the old one; one with an error keeps the old slot
+and releases the after slot, as a reload keeps the old config. At most one
+evaluation of a session is out at a time: an input while a turn is in
+flight is refused `a turn is in flight` (the REPL's send queue holds it
+back), and an input after an interrupt, while the interrupted evaluation
+is still out, starts its turn and waits, and is evaluated when that one
+settles.
+
+### A reload (D2; owner decision Q1, option A)
+
+A session compares the generation in force with its slot's at each input.
+When they differ it starts a fresh slot on the reloaded config, releases
+the old one, and the turn's first item is the note `a new environment
+started on the reloaded config`. The old environment is never carried
+over: a `def` made before the reload is gone. The protocol allows an item
+only inside a turn or before the first, so the note is the next input's,
+not the reload's.
+
+### The flow (D7)
+
+- **The service `repl-lean-editor`** (`ReplLeanEditor/Service.lean`), a
+  package's Lean service, holds every session behind one reference, so the
+  REPL's session job, its order jobs and the evaluation jobs share them;
+  each request is one atomic transition, and a `next` with nothing queued
+  parks until one is.
+- **An input** is the service's transition, which starts its turn at once;
+  when nothing is out, the order job posts `repl-lean-evaluate <session>
+  <turn> <input>`, whose command starts the job `repl-lean-evaluate`. So
+  an input's first batch is its `turnStarted` alone: the evaluation has
+  not run, since it waits for the editor thread to take the post.
+- **The evaluation job** reads the generation, asks the service to begin
+  the turn (starting afresh when it says so), runs the input on the slot,
+  tells the service what it settled as, releases what the service hands
+  back and posts the input it hands on. Its value is the program of an
+  `EditorM` term when the turn is still live; its handler runs it and
+  starts `repl-lean-result`, which tells the service what it printed.
+- **An interrupt** ends the turn at once, and the job runs on: the late
+  outcome adds no event and releases its after slot, and a late result is
+  dropped. A stop ends a turn in flight, then the session, and releases its
+  slot.
+- `ask` answers no completion.
+
+### Known limits (D9)
+
+- Input that overflows the interpreter's stack aborts the editor, as config
+  does ([lean-runtime.md](lean-runtime.md), "An exception from the
+  interpreter ends the process").
+- `#eval` of an `IO` action runs it on the evaluation job's thread with no
+  guard, and an elaboration or evaluation that never ends holds its job: an
+  interrupt ends the turn, but the job runs on.
+- A slot leaks if a job dies between `run` and its `settle`.
+- An old config's environment stays alive while a session that has taken
+  no input since the reload holds it, and while a program from it runs.
+
+### Where it is pinned
+
+The port and its model in `model-test`; the real adapter in `config-test`
+(`ConfigTest.evaluateChecks`, `evaluationContractChecks`,
+`evaluationHostChecks`); the session, the service, the backend's
+registration and repl-api's contract over a pure driver in the package's
+`lake test`; and repl-api's contract, the evaluations and a reload under a
+session on the real elaborator in its linked test
+(`ReplLeanEditorTest.Linked`). The fixture
+`packages/repl-lean-editor/tests/headless/editor-environment` shows a REPL
+buffer of `lean-editor` under the real Vim scheme: `#eval fromConfig + 2`
+sees its config's declaration and gives `42`, and an `EditorM` term reads
+the focused buffer's name, the REPL's own.
+
 ## Ownership
 
 The input region, the prompt history, the turn movement and the follow
@@ -935,8 +1064,9 @@ conventions; the owner may revise any of them.
   agent chat onto the REPL, resume included (above).
 - **Phase 7** (built) deleted acp's old conversation buffer, its mode, job
   and posts, and its copies of the rules phase 4 lifted (above).
-- **Phases 8 and 9** are the Lean backends, the editor's environment and a
-  project's.
+- **Phase 8** (built) is the Lean editor backend, over the core's
+  evaluation port (above).
+- **Phase 9** is a project's Lean environment.
 - **Phase 10** is send-to-REPL from a source buffer.
 
 ## Open questions

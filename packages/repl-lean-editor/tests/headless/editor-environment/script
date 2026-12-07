@@ -1,0 +1,57 @@
+# A REPL buffer of the backend `lean-editor` (repl-mode phase 8;
+# docs/design/repl.md, "The Lean editor backend"), run stepped by the
+# fixture harness of the fixture set (`fixture-test`; docs/dev-practices/
+# headless-mode.md, "A package's fixtures"): the set's real packages, `repl`
+# and `evil` among them, and the real evaluation adapter, which the harness
+# hands the environment of the config in force at each reload. What it
+# prints must be exactly `expected`.
+#
+# Each input is typed in insert state and sent with `:repl-send`; `settle`
+# runs its evaluation, and `advance 50` moves the clock past the session
+# job's pause after a batch (`Repl.batchPause`). A scene's `decorations`
+# line covers the rows its 0x0 view lays out.
+
+reload
+settle
+
+# `:repl lean-editor` opens the REPL: the marker `> `, in normal state.
+key : Semicolon shift
+commit repl lean-editor
+key <Enter> Enter -
+settle
+scene
+
+# `#eval fromConfig + 2` sees the config's declaration: its output is `42`.
+key i KeyI -
+commit #eval fromConfig + 2
+key <Escape> Escape -
+key : Semicolon shift
+commit repl-send
+key <Enter> Enter -
+settle
+advance 50
+settle
+scene
+
+# A bare `EditorM` term runs against the editor itself: it reads the name
+# of the focused buffer, the REPL's own, and its value is the turn's
+# result. The cursor landed on the output, so `G` and `A` go to the input
+# region's end, in insert state, before it is typed.
+key G KeyG shift
+key A KeyA shift
+commit (do return ((← Editor.editorState).focusedTarget?.map (·.buffer.name)).getD "" : Editor.EditorM String)
+key <Escape> Escape -
+key : Semicolon shift
+commit repl-send
+key <Enter> Enter -
+settle
+advance 50
+settle
+scene
+
+# `:bd` closes the buffer, which orders the session to stop.
+key : Semicolon shift
+commit bd
+key <Enter> Enter -
+settle
+scene
