@@ -671,8 +671,10 @@ cannot import `repl`, an implementation package.
 - **A backend may name the command its URLs run**
   (`Registration.urlCommand`): `repl` turns each link of that backend's
   items whose target is a URL into a span running that command with the
-  URL (`Rendered.guardUrls`). acp names `agent-open-url`, so the chat
-  still asks `Open <url>? (y or n)`. This closes the open question of a
+  URL (`Rendered.guardUrls`), the redraw reading the record's own
+  backend's command (pinned on the redraw by `renderedChecks`' D8 check,
+  over a backend `fake-guarded` naming `fake-open-url`). acp names
+  `agent-open-url`, so the chat still asks `Open <url>? (y or n)`. This closes the open question of a
   guard on a backend's URLs.
 - **An open fake and an open contract**: `ReplApiTest.OpenFake` registers
   `repl-open`, every command repl-api names for others to run

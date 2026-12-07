@@ -389,12 +389,13 @@ stage of `context`'s elaborator with no config, handed `stagePackages
 extra`, whose package service `repl-fake` is a fake whose `fake-lean` plays
 `lean` and whose `fake-agent` plays `agent` (`echo` by default). With
 `markdown`, the stage's syntax tree is the fake syntax service over the
-core's Markdown fixtures' canned answers (the module docs). `check` is
+core's Markdown fixtures' canned answers (the module docs). `others` are
+the scripts of the backends a check registers itself, by name. `check` is
 handed the session and the fake. -/
 def withRepl (context : HostContext) (lean : Fake.Script) (check : Session → Fake → IO Bool)
     (agent : Fake.Script := Fake.echo) (extra : Array Package := #[]) (withBackends : Bool := true)
-    (markdown : Bool := false) : IO Bool := do
-  let fake ← Fake.new #[(fakeLean.name, lean), (fakeAgent.name, agent)]
+    (markdown : Bool := false) (others : Array (String × Fake.Script) := #[]) : IO Bool := do
+  let fake ← Fake.new (#[(fakeLean.name, lean), (fakeAgent.name, agent)] ++ others)
   let stage ←
     Stage.new context context.elaborator (memorySource [])
         { packages := stagePackages extra withBackends }

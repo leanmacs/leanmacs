@@ -29,6 +29,15 @@ confirms.
   record they are read from, the record of extents or a fresh render, is
   pinned by the model test's `redrawChecks`.
 
+- **A backend's URL command** (repl-mode phase 6, D8): `fake-guarded`,
+  `fake-agent`'s registration under its own name that names
+  `fake-open-url` as the command its URLs run (`Registration.urlCommand`),
+  plays `viewReply`: the redraw makes the item's `[link](https://example.com)`
+  a span running `fake-open-url https://example.com`, where the same item
+  of `fake-agent`, which names none, keeps a URL link. The redraw reads the
+  record's own backend's command (`Repl.redraw`), which the pure
+  `Rendered.guardUrls` checks do not reach.
+
 The root, `ReplTest/Linked.lean`, runs them.
 -/
 
@@ -57,6 +66,36 @@ def playedMarkdown (context : HostContext) (script : Fake.Script) :
           stepTurn session fake
           wrote := wrote.push (← probed session shownProbe)
         seen.set (some (← transcriptOf session, ← probed session partsProbe, wrote))
+        return true
+  seen.get
+
+/-- `fake-guarded`: `fake-agent`'s registration under its own name, naming
+`fake-open-url` as the command its URLs run. -/
+def fakeGuarded : Registration :=
+  { fakeAgent with
+    name := "fake-guarded", urlCommand := some "fake-open-url" }
+
+/-- The package that registers `fake-guarded` over the fake service. -/
+def guardedPackage : Package :=
+  { name := "repl-test-guarded"
+    setup := Extension.add (Fake.backend fakeGuarded) }
+
+/-- The buffer's parts after `backend`, opened in the workspace, plays
+`viewReply`'s turn for `show` on a Markdown stage. -/
+def viewedParts (context : HostContext) (backend : String) : IO (Option String) := do
+  let seen ← IO.mkRef none
+  discard <|
+      withRepl context Fake.echo (agent := viewReply) (extra := richPackages.push guardedPackage)
+        (markdown := true) (others := #[(fakeGuarded.name, viewReply)]) fun session fake => do
+        session.ask [.reload]
+        session.ask [.open opened]
+        session.step
+        unless ← exStepped session s!"{Repl.replName} {backend}" do
+          return false
+        unless ← sent session "show" do
+          return false
+        stepTurn session fake (backend := backend)
+        seen.set (some (← probed session partsProbe))
         return true
   seen.get
 
@@ -133,6 +172,16 @@ def renderedChecks (context : HostContext) : List Check :=
                 row != some fromSource &&
                 says transcript "fn view() {}" &&
                 !says transcript "```")
-              s!"{landed} {row} {second} {first} {back} {fromSource}; {transcript}" }]
+              s!"{landed} {row} {second} {first} {back} {fromSource}; {transcript}" },
+    { name :=
+        "repl-mode phase 6 D8: a backend naming a URL command has its Markdown items' URL links run that command with the URL; under one naming none a URL link stays a URL"
+      run := do
+        let some guarded ← viewedParts context fakeGuarded.name | return false
+        let some plain ← viewedParts context fakeAgent.name | return false
+        saw
+            (says guarded "\"link\"=command fake-open-url https://example.com" &&
+              !says guarded "=url https://example.com" &&
+              says plain "\"link\"=url https://example.com")
+            s!"guarded {guarded}; plain {plain}" }]
 
 end ReplTest.Linked
