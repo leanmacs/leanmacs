@@ -32,7 +32,9 @@ backend's minor mode `agent-chat`, and draws nothing (repl-mode phase 6).
   onto a folded block unfolds it. The show-output
   span's command, `agent-show-output <id>` typed in the buffer, has the
   service hand back the call drawn whole, which the REPL takes as a replace
-  of its item; and a call's hidden-lines span, followed as pressing its row
+  of its item; typed where the mirror holds the call but no REPL session
+  (`test-chat-repl` keeps the mirror so, then relinks it), it says the
+  session is not open yet, nothing replaced; and a call's hidden-lines span, followed as pressing its row
   follows it (`test-chat-span`, over `spanScript`'s call of 25 lines, its
   turn open), runs its retargeted `agent-show-output <id> <n>`, which
   shows the call whole, one more replace of its item, and, with the span's
@@ -273,6 +275,24 @@ def chatBufferOf (session : Session) : IO (Option Nat) := do
   let said ← session.echo
   return numberAfter said "chat buffer: (some "
 
+/-- The name of the check's command that keeps record 1's mirror with its
+REPL session replaced: with no number, none, as a conversation holding
+calls but with no REPL session linked is kept, saying the session it held
+(`repl was <session>`); with a number, that session, as it was. -/
+def chatReplName : String :=
+  "test-chat-repl"
+
+/-- The package of `test-chat-repl`. -/
+def replPackage : Package :=
+  { name := "test-chat-repl"
+    setup := do
+      commandWith chatReplName fun call => do
+          let some mirror ← Acp.Conversation.conversation? 1 | message "repl: no mirror"
+          let session := (wordsOf call).head?.bind String.toNat?
+          Acp.Conversation.save { mirror with repl := session }
+          message s!"repl was {mirror.repl.getD 0}"
+      exCommand chatReplName chatReplName (takes := .text) }
+
 /-- The prompt of `spanScript` whose turn gives a call with more output than
 the view shows. -/
 def printedPrompt : String :=
@@ -504,6 +524,28 @@ def chatKeyChecks (context : HostContext) (packages : Array Package) : List Chec
               (after == before + 1 &&
                 says unknown s!"{Acp.Conversation.showOutputName}: no tool call call-none")
               s!"before {before}; after {after}; unknown {unknown}" },
+    { name :=
+        "phase 7 review: agent-show-output <id> typed in a buffer whose mirror holds the call but no REPL session says the session is not open yet, and nothing is replaced"
+      run :=
+        withConversation context packages Fake.fixture (extra := #[replacesPackage, replPackage])
+          fun session _ _ => do
+          unless ← started session do
+            return false
+          unless ← exStepped session s!"{Acp.Conversation.promptName} work" do
+            return false
+          let before ← replacesOf session "call/call-bash-1"
+          let some held := numberAfter (← echoAfter session chatReplName) "repl was "
+            | saw false "no REPL session to unlink"
+          let said ← echoAfter session s!"{Acp.Conversation.showOutputName} call-bash-1"
+          let after ← replacesOf session "call/call-bash-1"
+          unless ← exStepped session s!"{chatReplName} {held}" do
+            return false
+          unless ← stopped session do
+            return false
+          saw
+              (says said s!"{Acp.Conversation.showOutputName}: the session is not open yet" &&
+                after == before)
+              s!"said {said}; before {before}; after {after}" },
     { name :=
         "phase 6 AC2: a call's hidden-lines span, followed as its row is, runs agent-show-output <id> <n>, which has the service hand back the call drawn whole, a replace of its item; for an unknown id or a stale session it is refused under agent-show-output with the service's words, and nothing is replaced"
       run :=
