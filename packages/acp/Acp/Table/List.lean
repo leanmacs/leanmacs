@@ -40,7 +40,13 @@ cell's measured width (agent-launcher-and-list phase 3):
   archived` (`archivedKey`), its placeholder `<title> (<k>)`, declared
   unfolded; the key keeps a toggled group's state across the list's
   rewrite (`Fold.merge`).
-- **The columns** line up across every group (`render`): one set of
+- **One layout** (`renderRows`) draws this list (`render`) and the
+  every-project list (`Acp/Table/Every.lean`, `renderEvery`) from the
+  header's rows and the rows in the list's order: each group takes its
+  rows in that order, and a row that names a project different from the
+  one before it in its group gets a project row before it, which a
+  project's own list, whose rows name none, never has.
+- **The columns** line up across every group (`renderRows`): one set of
   column starts over every session row (`Columns.starts`), each column past
   the widest cell of the one before it and the gap, the cells joined by a
   space (`Columns.placed`) and each cell after a row's first at an align-to
@@ -170,36 +176,54 @@ def rowRich (row : ListedRow) (starts : Array Nat) : RichText :=
         ({ start := offset, stop := offset + cell.text.utf8ByteSize, face } : Editor.Decoration)
   { text := text ++ "\n", stops := Editor.Columns.stopsAt offsets starts, spans }
 
-/-- The description of the agents list of `project` showing `rows` under
-`filter`, each cell `widths` wide (row by row, cell by cell) with `gap`
-points between columns, and for each row the id of the agent it shows, if
-any (the module docs). -/
-def render (project : String) (filter : ListFilter) (rows : Array ListedRow)
-    (widths : Array (Array Nat)) (gap : Nat) : RichText × Array (Option Nat) :=
+/-- The description of a list whose header's rows are `top`, showing
+`rows` under its groups in the order they come, each cell `widths` wide
+(row by row, cell by cell) with `gap` points between columns, and for each
+row the id of the agent it shows, if any (the module docs): the one layout
+of a project's list (`render`) and the every-project list
+(`Acp/Table/Every.lean`, `renderEvery`). Each group takes its rows in the
+order of `rows`; a row that names a project (`ListedRow.project`) other
+than the row before it in its group is preceded by a row `  <project>`,
+none in the map of rows and inside the group's fold. -/
+def renderRows (top : Array String) (rows : Array ListedRow) (widths : Array (Array Nat))
+    (gap : Nat) : RichText × Array (Option Nat) :=
   Id.run do
     let starts := Editor.Columns.starts widths gap
-    let top := header project filter rows
     let mut rich := ConversationView.lines top
     let mut map : Array (Option Nat) := top.map fun _ => none
     let live := rows.filter (!·.archived)
-    let archived := (rows.filter (·.archived)).insertionSort fun a b => a.id < b.id
     let sections :=
       (groups.map fun attention =>
             (groupTitle attention, groupKey attention, live.filter (·.attention == attention))).push
-        (archivedTitle, archivedKey, archived)
+        (archivedTitle, archivedKey, rows.filter (·.archived))
     for (title, key, members) in sections do
       if members.isEmpty then
         continue
       let start := rich.text.utf8ByteSize
       rich := rich.append (ConversationView.lines #[title])
       map := map.push none
+      let mut project : Option Nat := none
       for row in members do
+        if let some (index, name) := row.project then
+          if project != some index then
+            rich := rich.append (ConversationView.lines #[s!"  {name}"])
+            map := map.push none
+            project := some index
         rich := rich.append (rowRich row starts)
         map := map.push (some row.id)
       let fold : Editor.Foldable :=
         { start, stop := rich.text.utf8ByteSize, key, text := s!"{title} ({members.size})" }
       rich := { rich with folds := rich.folds.push fold }
     return (rich, map)
+
+/-- The description of the agents list of `project` showing `rows` under
+`filter`, each cell `widths` wide (row by row, cell by cell) with `gap`
+points between columns, and for each row the id of the agent it shows, if
+any (the module docs): the archived rows in id order (`renderRows`). -/
+def render (project : String) (filter : ListFilter) (rows : Array ListedRow)
+    (widths : Array (Array Nat)) (gap : Nat) : RichText × Array (Option Nat) :=
+  let archived := (rows.filter (·.archived)).insertionSort fun a b => a.id < b.id
+  renderRows (header project filter rows) (rows.filter (!·.archived) ++ archived) widths gap
 
 /-- The branch checked out in the workspace of `workspaces` at `location`,
 which a session's workspace cell names (`ListedShown.branch`); none when

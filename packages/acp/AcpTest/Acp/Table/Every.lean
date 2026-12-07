@@ -32,7 +32,11 @@ phase 5).
   no row there; two projects of one name are never merged; the map of
   rows is none on the header, group and project rows, so the moves between
   session rows skip project rows; each group's fold covers its project
-  rows; and every session row's cells sit at one set of stops.
+  rows; and every session row's cells sit at one set of stops. Its
+  session rows are the order's sessions one for one, in the order, over a
+  session of every attention in both projects, and narrowed; with `all`
+  the archived ones follow (`everyListed`), under `Archived`, grouped by
+  project.
 - **The segment `agent-waiting`** (`waitingSegment`): `<n> waiting` in
   `mode-line.secondary` from the buffer's value, and no field at 0 or with
   no value.
@@ -75,11 +79,29 @@ def twoTables : Array (String × Array AgentRecord) :=
 def placedIds (order : Array Acp.Table.Placed) : Array Nat :=
   order.map (·.record.id)
 
-/-- The every-project list of `tables`, unfiltered, every session
-running, with `charWidths` and a gap of 2. -/
-def everyListOf (tables : Array (String × Array AgentRecord)) : RichText × Array (Option Nat) :=
-  let rows := Acp.Table.everyRows defaultView {} tables fun _ => { running := true }
-  Acp.Table.renderEvery {} rows (charWidths rows) 2
+/-- The every-project list of `tables` under `filter`, unfiltered unless
+the caller gives one, every session running, with `charWidths` and a gap
+of 2. -/
+def everyListOf (tables : Array (String × Array AgentRecord))
+    (filter : Acp.Table.ListFilter := {}) : RichText × Array (Option Nat) :=
+  let rows := Acp.Table.everyRows defaultView filter tables fun _ => { running := true }
+  Acp.Table.renderEvery filter rows (charWidths rows) 2
+
+/-- `twoTables` with a session of each attention in each project: a
+finished, unread 8 in `example` and 9 in `other`, an idle 10 in `other`
+and an archived 11 in `example`. -/
+def everyAttention : Array (String × Array AgentRecord) :=
+  twoTables.mapIdx fun index (name, records) =>
+    if index == 0 then
+      (name,
+        records ++
+          #[{ agentAt "/work/example" 8 with unread := true },
+            { agentAt "/work/example" 11 with
+              ended := some "session stopped", archived := true }])
+    else
+      (name,
+        records ++
+          #[{ agentAt otherProjectRoot 9 with unread := true }, agentAt otherProjectRoot 10])
 
 /-- The fields of the segment `agent-waiting` in a window on a buffer that
 holds `locals`, as texts and faces. -/
@@ -166,6 +188,32 @@ def everyChecks : List Check :=
                 "    5 claude-code 5 claude-code example - nothing in flight", "  other",
                 "    4 claude-code 4 claude-code other - nothing in flight", "Idle", "  example",
                 "    2 claude-code 2 claude-code example -"])
+            s!"{lines}" },
+    { name :=
+        "phase 5 review: the every-project list's session rows are the order's sessions, one for one and in the order, across every attention of both projects, so its n and p step as } and { do; with all, the archived ones follow, by project then id"
+      run := do
+        let sessions (filter : Acp.Table.ListFilter) :=
+          (everyListOf everyAttention filter).2.filterMap id
+        let listed (filter : Acp.Table.ListFilter) :=
+          placedIds ((Acp.Table.everyListed everyAttention).filter (filter.keeps ·.record))
+        let ordered := placedIds (Acp.Table.everyOrder everyAttention)
+        saw
+            (sessions {} == ordered && ordered == #[1, 7, 3, 8, 9, 5, 4, 2, 10] &&
+              listed {} == ordered &&
+              sessions { all := true } == listed { all := true } &&
+              listed { all := true } == ordered ++ #[11, 6] &&
+              sessions { name := some "claude-code 1" } == #[1, 10])
+            s!"{sessions {}}; {ordered}; {sessions { all := true }}; {listed { all := true }}" },
+    { name :=
+        "phase 5 review: with all, the every-project list's archived sessions go last under Archived, grouped by project in the editor's order"
+      run := do
+        let lines := textRows (everyListOf everyAttention { all := true }).1
+        let tail := lines.extract (lines.size - 5) lines.size
+        saw
+            (lines[0]? == some "agents · every project · all" &&
+              tail ==
+                #["Archived", "  example", "    11 claude-code 11 claude-code example -", "  other",
+                  "    6 claude-code 6 claude-code other - ? permission"])
             s!"{lines}" },
     { name := "phase 5: two projects of one name each have their own row, never merged"
       run := do

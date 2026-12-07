@@ -33,17 +33,22 @@ so two projects of one name are never merged.
   typing filters by either, and its annotation `<group title> · <project>
   · <age>` (`Waiting · other · 1m`), the age in the list's words
   (`ageWords`), `-` when unknown.
-- **The every-project list** (`everyRows`, `renderEvery`): the header
-  `agents · every project` with the counts across every project
-  (`header`), then each attention group of the project's list (`groups`,
-  `groupTitle`, its fold keyed `groupKey` with the placeholder `<Title>
-  (<k>)`), and under each group a row `  <project>` for each project with
-  a session in it, in the editor's order, then that project's session rows
-  by id, each indented four (`rowCells`). A project with no session in a
-  group has no row there. The map of rows names a session row's agent and
-  is none on every other row, the project rows among them, so the list's
-  moves (`nextSession`, `previousSession`) skip them; one set of column
-  stops is shared by every session row.
+- **The every-project list** (`everyRows`, `renderEvery`): its session
+  rows are the sessions the list's filter keeps (`ListFilter.keeps`) in
+  the order (`everyListed`: `everyOrder`, then, shown only with `all`, the
+  archived sessions by project, then by id), so its moves (`nextSession`,
+  `previousSession`) step as the conversation's next and previous do. It
+  is laid out as a project's list is (`renderRows`, `Acp/Table/List.lean`):
+  the header `agents · every project` with the counts across every
+  project (`header`), then each attention group (`groups`, `groupTitle`,
+  its fold keyed `groupKey` with the placeholder `<Title> (<k>)`), and in
+  each group, before the first session of each project, a row `  <project>`
+  (the order puts a group's sessions of one project together, in the
+  editor's order of projects, by id within each), each session row
+  indented four (`rowCells`). A project with no session in a group has no
+  row there. The map of rows names a session row's agent and is none on
+  every other row, the project rows among them, so the list's moves skip
+  them; one set of column stops is shared by every session row.
 - **The segment `agent-waiting`** (`waitingSegment`): one field, `<n>
   waiting`, in `mode-line.secondary`, from the buffer value
   `agent-waiting` (`waitingName`), a count acp keeps on each agent REPL
@@ -77,13 +82,25 @@ def Placed.before (a b : Placed) : Bool :=
   rankA < rankB ||
     rankA == rankB && (a.project < b.project || a.project == b.project && a.record.id < b.record.id)
 
+/-- Every session of `tables`, each project's name and records in the
+editor's order, archived ones too, each placed by its project. -/
+def everyPlaced (tables : Array (String × Array AgentRecord)) : Array Placed :=
+  tables.zipIdx.flatMap fun ((projectName, records), project) =>
+    records.map fun record => { project, projectName, record }
+
 /-- Every session not archived of `tables`, each project's name and
 records in the editor's order, in the order (the module docs). -/
 def everyOrder (tables : Array (String × Array AgentRecord)) : Array Placed :=
-  let placed :=
-    tables.zipIdx.flatMap fun ((projectName, records), project) =>
-      records.map fun record => { project, projectName, record }
-  (placed.filter (!·.record.archived)).qsort Placed.before
+  ((everyPlaced tables).filter (!·.record.archived)).qsort Placed.before
+
+/-- Every session of `tables` in the every-project list's order (the module
+docs): the order (`everyOrder`), then the archived sessions by project,
+then by id. -/
+def everyListed (tables : Array (String × Array AgentRecord)) : Array Placed :=
+  let archived :=
+    ((everyPlaced tables).filter (·.record.archived)).qsort fun a b =>
+      a.project < b.project || a.project == b.project && a.record.id < b.record.id
+  everyOrder tables ++ archived
 
 /-- The session after the agent `id` in `order`, or before it when not
 `forward`: none past either end, or when `order` does not hold `id`. -/
@@ -125,60 +142,26 @@ def everyTitle : String :=
   "every project"
 
 /-- The rows of the sessions of every project of `tables` the list shows
-under `filter` (`visible`), as `view` lists each, `shown` saying what to
-show of it: each indented four and naming its project (the module
-docs). -/
+under `filter` (`ListFilter.keeps`), in its order (`everyListed`), as
+`view` lists each, `shown` saying what to show of it: each indented four
+and naming its project (the module docs). -/
 def everyRows (view : ConversationView) (filter : ListFilter)
     (tables : Array (String × Array AgentRecord)) (shown : AgentRecord → ListedShown) :
     Array ListedRow :=
-  tables.zipIdx.flatMap fun ((name, records), index) =>
-    (visible filter records).map fun record =>
-      { id := record.id, attention := record.attention, archived := record.archived
-        cells := rowCells (view.listed record (shown record)) (indent := "    ")
-        project := some (index, name) }
-
-/-- The projects `rows` name, each once, by their place. -/
-def projectsOf (rows : Array ListedRow) : Array (Nat × String) :=
-  ((rows.filterMap (·.project)).foldl
-        (fun held project => if held.any (·.1 == project.1) then held else held.push project)
-        #[]).insertionSort
-    fun a b => a.1 < b.1
+  ((everyListed tables).filter (filter.keeps ·.record)).map fun placed =>
+    let record := placed.record
+    { id := record.id, attention := record.attention, archived := record.archived
+      cells := rowCells (view.listed record (shown record)) (indent := "    ")
+      project := some (placed.project, placed.projectName) }
 
 /-- The description of the every-project list showing `rows` under
-`filter`, each cell `widths` wide (row by row, cell by cell) with `gap`
-points between columns, and for each row the id of the agent it shows, if
-any (the module docs). -/
+`filter`, in their order (`everyRows`), each cell `widths` wide (row by
+row, cell by cell) with `gap` points between columns, and for each row the
+id of the agent it shows, if any (the module docs): the list's layout
+(`renderRows`) under the header `agents · every project`. -/
 def renderEvery (filter : ListFilter) (rows : Array ListedRow) (widths : Array (Array Nat))
     (gap : Nat) : RichText × Array (Option Nat) :=
-  Id.run do
-    let starts := Editor.Columns.starts widths gap
-    let top := header everyTitle filter rows
-    let mut rich := ConversationView.lines top
-    let mut map : Array (Option Nat) := top.map fun _ => none
-    let live := rows.filter (!·.archived)
-    let sections :=
-      (groups.map fun attention =>
-            (groupTitle attention, groupKey attention, live.filter (·.attention == attention))).push
-        (archivedTitle, archivedKey, rows.filter (·.archived))
-    for (title, key, members) in sections do
-      if members.isEmpty then
-        continue
-      let start := rich.text.utf8ByteSize
-      rich := rich.append (ConversationView.lines #[title])
-      map := map.push none
-      for (index, name) in projectsOf members do
-        rich := rich.append (ConversationView.lines #[s!"  {name}"])
-        map := map.push none
-        let own :=
-          (members.filter fun row => (row.project.map (·.1)) == some index).insertionSort fun a b =>
-            a.id < b.id
-        for row in own do
-          rich := rich.append (rowRich row starts)
-          map := map.push (some row.id)
-      let fold : Editor.Foldable :=
-        { start, stop := rich.text.utf8ByteSize, key, text := s!"{title} ({members.size})" }
-      rich := { rich with folds := rich.folds.push fold }
-    return (rich, map)
+  renderRows (header everyTitle filter rows) rows widths gap
 
 /-- The name of the buffer value that holds a conversation's count of the
 other waiting sessions, and of the segment that draws it. -/
