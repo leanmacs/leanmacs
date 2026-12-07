@@ -1,0 +1,69 @@
+# The Lean project backend (repl-mode phase 9; docs/design/repl.md, "The
+# Lean project backend"): the REPL backend `lean-project`, which runs
+# leanprover-community/repl as `lake env repl` in the directory of the
+# nearest lakefile, as a streaming child of the process service, and speaks
+# its JSON commands and replies through the core's JSON reader
+# (`Editor.Json`).
+# A default package, a Lake package outside the core that the default
+# package set requires (../lakefile.toml; docs/design/packages.md, "The
+# package set and its build"). The gate's package steps build, test, lint
+# and format-check it, and run its linked test (tools/package-set.sh), and
+# review holds what it imports of the core to the rule in
+# `.agents/rules/structure.md`.
+#
+# - `ReplLeanProject` is the package's library: the repl's wire format
+#   (`ReplLeanProject/Protocol.lean`), finding the nearest lakefile
+#   (`ReplLeanProject/Lakefile.lean`), a session's pure rules
+#   (`ReplLeanProject/Session.lean`), the service that holds every session
+#   (`ReplLeanProject/Service.lean`), the job that owns a session's child
+#   (`ReplLeanProject/Child.lean`), the backend
+#   (`ReplLeanProject/Backend.lean`), `ReplLeanProject/Compiled.lean`, the
+#   `Package` value, and its entry module
+#   `ReplLeanProject/EditorPackage.lean`, which the package-set build reads.
+#   It imports nothing of `Lean`, which a default package would put into
+#   every config's base.
+# - `repl-lean-project-test` is its test driver (`lake test`): the tests
+#   that need no Rust library, rooted at `ReplLeanProjectTest/Model.lean`.
+#   It is no default target, as the core's `model-test` is not.
+# - `ReplLeanProjectTest` holds the test modules, and the root of its
+#   linked test (`ReplLeanProjectTest/Linked.lean`), which runs the backend
+#   on a stepped stage over the file and process fakes.
+#
+# Every Lean linter is on and a warning fails the build, as in the core,
+# and the build's own linters, the wait linters, are loaded as a Lean plugin
+# as the core's libraries load them (`plugins`; lean/Lint/Wait.lean).
+#
+# It is an implementation package (docs/design/extension-points.md, "Three
+# layers"): it declares no `keywords`, so no package may import its modules,
+# and the three-layer rule (.agents/rules/structure.md) holds it to that.
+#
+# After changing a `require`, run in lean/:
+#   lake -d ../packages/repl-lean-project update --keep-toolchain
+# then the same for every set that reaches this package (../, tests/packages), and commit each lake-manifest.json.
+name = "repl-lean-project"
+testDriver = "«repl-lean-project-test»"
+defaultTargets = ["ReplLeanProject", "ReplLeanProjectTest"]
+leanOptions = { linter.all = true, warningAsError = true }
+plugins = ["@editor-core/lintShared"]
+
+# The interface package this one is a backend of: the backend point, a
+# session's vocabulary, and the contract and fakes its tests run on.
+[[require]]
+name = "repl-api"
+path = "../repl-api"
+
+[[require]]
+name = "editor-core"
+path = "../../lean"
+
+[[lean_lib]]
+name = "ReplLeanProject"
+globs = ["ReplLeanProject.*"]
+
+[[lean_lib]]
+name = "ReplLeanProjectTest"
+globs = ["ReplLeanProjectTest.+"]
+
+[[lean_exe]]
+name = "repl-lean-project-test"
+root = "ReplLeanProjectTest.Model"

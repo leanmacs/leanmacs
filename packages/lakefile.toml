@@ -46,7 +46,8 @@
 # interface package kill-ring-api/, which it and evil/ require), and after
 # them the REPL (repl/, with its interface package repl-api/), and the
 # REPL's backend over the editor's own Lean environment
-# (repl-lean-editor/).
+# (repl-lean-editor/), and its backend over a Lake project's repl
+# (repl-lean-project/).
 # The core's Lake package
 # registers no package and has no entry module, since the ex line, the
 # last feature it held, moved out (features-as-packages phase 8). This is
@@ -437,3 +438,13 @@ path = "repl"
 [[require]]
 name = "repl-lean-editor"
 path = "repl-lean-editor"
+
+# The Lean project backend (repl-mode phase 9; docs/design/repl.md, "The
+# Lean project backend"): the backend `lean-project`, which runs
+# leanprover-community/repl as `lake env repl` in the directory of the
+# nearest lakefile, with its sessions in a package's Lean service. It
+# registers last, after the Lean editor backend, so no earlier package's
+# order moves.
+[[require]]
+name = "repl-lean-project"
+path = "repl-lean-project"
