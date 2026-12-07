@@ -584,7 +584,10 @@ conversation `n` keeps (`settingsLine`); `test-show-conversation <n>`, which sho
 focused buffer, or the buffer of that name, is read-only; `test-store`, which says the number of every conversation in the
 store, of every queue buffer in acp's queue store, of every agents list in its list
 store, the id of every agent whose stall watchdog is armed and the number of
-every agents list with a filter in its filter store; `test-table`, which says each record of the focused buffer's project's agent
+every agents list with a filter in its filter store, then the number of
+every agents list with its preview on (`Acp.Table.previewStore`) and the
+number of the preview's buffer held (`Acp.Table.previewBufferStore`);
+`test-table`, which says each record of the focused buffer's project's agent
 table (`recordLine`); `test-facts`, which says the facts the agents list
 reads of each of those records (`factsLine`); `test-rename <id> <name>` and
 `test-archive <id>`, which rename and archive an agent through
@@ -900,7 +903,7 @@ def probePackage : Package :=
       exCommand Acp.Conversation.showOutputName Acp.Conversation.showOutputName (takes := .text)
       commandWith storeName fun _ => do
           message
-              s!"store: {((← Acp.Conversation.conversations).map (·.number)).toList}, queues {(← Acp.Permissions.queueBuffers).toList}, lists {(← Acp.Table.listBuffers).toList}, armed {(← Acp.Table.armedIds).toList}, filters {((← editorState).workspaces.getUnscoped Acp.Table.filterStore).toList.map (·.1)}"
+              s!"store: {((← Acp.Conversation.conversations).map (·.number)).toList}, queues {(← Acp.Permissions.queueBuffers).toList}, lists {(← Acp.Table.listBuffers).toList}, armed {(← Acp.Table.armedIds).toList}, filters {((← editorState).workspaces.getUnscoped Acp.Table.filterStore).toList.map (·.1)}, previews {((← editorState).workspaces.getUnscoped Acp.Table.previewStore).toList.map (·.1)}, preview-buffer {(← editorState).workspaces.getUnscoped Acp.Table.previewBufferStore}"
       commandWith tableName fun call => do
           let some (_, project) := (← editorState).workspaceOf? call.target.window.buffer
             | message "table: none"
