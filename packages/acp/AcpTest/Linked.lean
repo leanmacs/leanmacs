@@ -40,12 +40,7 @@ pump, one pump a process, which only the wired groups use, and runs:
   `AcpTest/Linked/Acp/Conversation.lean`): AC1 to AC4 of the
   sessions-and-conversation phase, the commands' refusals, the agent's
   settings kept (`settingsChecks`, agent-model-control phase 1), the close
-  of a conversation buffer, the buffer written item by item, its messages
-  rendered as Markdown and its tool calls folded, cut, drawn and followed
-  (agent-chat-interface phases 1 to 3), and its turns and code blocks
-  moved between and a code block copied (`navigationChecks`, phase 4),
-  and its sent prompts walked from the input region (`historyChecks`,
-  phase 8), and a start request, `agents-api`'s start contract on acp's
+  of a chat's buffer, and a start request, `agents-api`'s start contract on acp's
   `agent-start` among its checks (`acpStartChecks`, agents-for-packages
   phase 2), handed
   `Acp.packages`, which only this root may import since they bring the
@@ -136,7 +131,6 @@ def AcpTest.Linked.checks : List (Editor.CheckGroup AcpTest.Linked.Context AcpTe
     .plain fun (context, _) => AcpTest.Linked.unlinkedChecks context Acp.packages,
     .plain fun (context, _) => AcpTest.Linked.untaggedRestartChecks context Acp.packages,
     .plain fun (context, _) => AcpTest.Linked.openerChecks context Acp.packages,
-    .plain fun (context, _) => AcpTest.Linked.oldBufferUnreachedChecks context Acp.packages,
     .plain fun _ => AcpTest.Linked.acpLoadChecks,
     .wired "AcpTest.Linked.Acp.Real.Contract" wiringSet.AcpTest.Linked.Acp.Real.Contract
       fun (_, services) => AcpTest.Linked.contractChecks services,

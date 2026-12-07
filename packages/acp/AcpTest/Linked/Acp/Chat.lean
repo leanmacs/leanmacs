@@ -70,16 +70,9 @@ backend's minor mode `agent-chat`, and draws nothing (repl-mode phase 6).
   `agent-start`, a package's `AgentsApi.start`, `agent-new`'s `RET` and
   `s` (on the launcher's stage, `withLauncher`) and `agent-visit`'s resume
   (after a restart, `withStateHost`) each make exactly one open request of
-  the open fake, for its opener, and leave no buffer in the old major mode
-  `agent-conversation` (`test-old-mode`); `agent-list`'s `o` shows the
-  REPL buffer.
-- **The old buffer is not reached** (`oldBufferUnreachedChecks`, AC8): one
-  REPL session driven end to end (start, a prompt whose reply streams, a
-  tool call shown whole, `agent-set-option` and the settings transient, a
-  permission's `agent-answer`, `agent-stop`, then the close) never starts
-  the job `agent-session`, the only poster of `agent-opened` and
-  `agent-events`, as the host's job lines say, and leaves no buffer in the
-  mode `agent-conversation`.
+  the open fake, for its opener; `agent-list`'s `o` shows the REPL buffer.
+  The old conversation buffer's mode, job and posts are not registered at
+  all (repl-mode phase 7, `AcpTest.claudeCodeChecks`).
 
 None is of the wiring set: the root runs them in a plain group.
 -/
@@ -279,25 +272,6 @@ def chatBufferOf (session : Session) : IO (Option Nat) := do
   session.ask [.run chatBufferName]
   let said ← session.echo
   return numberAfter said "chat buffer: (some "
-
-/-- Whether any buffer is in the old major mode `agent-conversation`. -/
-def oldModeName : String :=
-  "test-old-mode"
-
-/-- The package of `test-old-mode`. -/
-def oldModePackage : Package :=
-  { name := "test-old-mode"
-    setup := do
-      commandWith oldModeName fun _ => do
-          let old :=
-            (← editorState).buffers.any fun buffer =>
-              buffer.any (·.major == some Acp.Conversation.modeName)
-          message s!"old mode: {old}" }
-
-/-- What `test-old-mode` says. -/
-def oldModeOf (session : Session) : IO String := do
-  session.ask [.run oldModeName]
-  session.echo
 
 /-- The prompt of `spanScript` whose turn gives a call with more output than
 the view shows. -/
@@ -775,9 +749,9 @@ def unlinkedChecks (context : HostContext) (packages : Array Package) : List Che
 /-- The checks that every opener reaches the REPL (the module docs). -/
 def openerChecks (context : HostContext) (packages : Array Package) : List Check :=
   [{  name :=
-        "phase 6 AC8: a typed agent-start and a package's start each make one open request of claude-code's backend in the workspace, tagged with its record, and no old conversation buffer"
+        "phase 6 AC8: a typed agent-start and a package's start each make one open request of claude-code's backend in the workspace, tagged with its record"
       run :=
-        withConversation context packages workingAgent (extra := #[starterPackage, oldModePackage])
+        withConversation context packages workingAgent (extra := #[starterPackage])
           fun session _ _ => do
           unless ← started session do
             return false
@@ -785,71 +759,55 @@ def openerChecks (context : HostContext) (packages : Array Package) : List Check
           session.ask [.run startRequestName]
           session.step
           let both ← openFakeOf session
-          let old ← oldModeOf session
           saw
               (requestCount typed == 1 &&
                 says typed
                   s!"claude-code {root} none (some (1 claude-code)) (some (*agent: claude-code example@example*)) none true agent-start" &&
                 requestCount both == 2 &&
                 says both "(some (2 claude-code))" &&
-                says both s!"(some ({promptText}))" &&
-                says old "old mode: false")
-              s!"typed {typed}; both {both}; {old}" },
-    { name :=
-        "phase 6 AC8: agent-new's RET makes one open request of the REPL, shown, and no old conversation buffer"
+                says both s!"(some ({promptText}))")
+              s!"typed {typed}; both {both}" },
+    { name := "phase 6 AC8: agent-new's RET makes one open request of the REPL, shown"
       run :=
-        withLauncher context packages (extra := #[oldModePackage]) fun session _ _ => do
+        withLauncher context packages fun session _ _ => do
           inBothCheckouts session
           unless ← openLauncher session do
             return false
           toWorktree session
           pressKeys session "RET"
           let asked ← openFakeOf session
-          let old ← oldModeOf session
           unless ← stopped session do
             return false
-          saw
-              (requestCount asked == 1 && says asked " true agent-start]" &&
-                says old "old mode: false")
-              s!"open fake {asked}; {old}" },
-    { name :=
-        "phase 6 AC8: agent-new's s makes one open request of the REPL, unshown, and no old conversation buffer"
+          saw (requestCount asked == 1 && says asked " true agent-start]") s!"open fake {asked}" },
+    { name := "phase 6 AC8: agent-new's s makes one open request of the REPL, unshown"
       run :=
-        withLauncher context packages (extra := #[oldModePackage]) fun session _ _ => do
+        withLauncher context packages fun session _ _ => do
           inBothCheckouts session
           unless ← openLauncher session do
             return false
           toWorktree session
           pressKeys session "s"
           let asked ← openFakeOf session
-          let old ← oldModeOf session
-          saw
-              (requestCount asked == 1 && says asked " false agent-start]" &&
-                says old "old mode: false")
-              s!"open fake {asked}; {old}" },
+          saw (requestCount asked == 1 && says asked " false agent-start]") s!"open fake {asked}" },
     { name :=
-        "phase 6 AC8: agent-visit's resume after a restart makes one open request of the REPL, resuming, and no old conversation buffer"
+        "phase 6 AC8: agent-visit's resume after a restart makes one open request of the REPL, resuming"
       run := do
         let model ← IO.mkRef files
         unless ← beforeRestart context packages model false do
           return false
-        withStateHost context packages Fake.resumable model (extra := #[oldModePackage])
-            fun session _ _ => do
+        withStateHost context packages Fake.resumable model fun session _ _ => do
             restored session
             unless ← exStepped session s!"{Acp.Conversation.visitName} 1" do
               return false
             settledAfter session
             let asked ← openFakeOf session
-            let old ← oldModeOf session
             saw
                 (requestCount asked == 1 && says asked "(some sess-0001)" &&
-                  says asked " true agent-visit]" &&
-                  says old "old mode: false")
-                s!"open fake {asked}; {old}" },
+                  says asked " true agent-visit]")
+                s!"open fake {asked}" },
     { name := "phase 6 AC8: agent-list's o shows the agent's REPL buffer"
       run :=
-        withConversation context packages workingAgent (extra := #[oldModePackage])
-          fun session _ _ => do
+        withConversation context packages workingAgent fun session _ _ => do
           unless ← started session do
             return false
           unless ← exStepped session Acp.Conversation.listName do
@@ -858,50 +816,6 @@ def openerChecks (context : HostContext) (packages : Array Package) : List Check
             return false
           pressLocal session "o"
           let place ← ranProbe session placeProbe
-          let old ← oldModeOf session
-          saw
-              (says place "place: *agent: claude-code example@example*" &&
-                says old "old mode: false")
-              s!"{place}; {old}" }]
-
-/-- The check that no agent command reaches the old buffer (the module
-docs). -/
-def oldBufferUnreachedChecks (context : HostContext) (packages : Array Package) : List Check :=
-  [{  name :=
-        "phase 6 AC8: a REPL session driven end to end, its session run by acp's REPL pump, never starts agent-session, draws nothing of the old buffer and leaves no buffer in the mode agent-conversation"
-      run :=
-        withConversation context packages Fake.fixture (extra := #[oldModePackage])
-          fun session _ _ => do
-          let before := (← session.output.get).size
-          unless ← started session do
-            return false
-          unless ← exStepped session s!"{Acp.Conversation.promptName} {promptText}" do
-            return false
-          unless ← exStepped session s!"{Acp.Conversation.showOutputName} call-edit-1" do
-            return false
-          unless ← exStepped session s!"{Acp.Conversation.setOptionName} mode mode-ask" do
-            return false
-          pressLocal session "o"
-          unless ← exStepped session s!"{Acp.Conversation.promptName} ask" do
-            return false
-          unless ← exStepped session s!"{Acp.Conversation.answerName} 1 {Contract.allow}" do
-            return false
-          -- The old buffer's `agent-opened` and `agent-events` keep what
-          -- they drew in acp's extents record; the mirror keeps none.
-          let shown ← echoAfter session s!"{shownProbe} 1"
-          unless ← stopped session do
-            return false
-          session.ask [.run BuffersApi.closeName]
-          session.step
-          let lines := (← session.output.get).extract before (← session.output.get).size
-          let jobsNamed (name : String) :=
-            lines.filter fun line => line.startsWith "job " && says line s!" {name}:"
-          let old ← oldModeOf session
-          saw
-              ((jobsNamed Acp.Conversation.sessionJob).isEmpty &&
-                !(jobsNamed Acp.Repl.pumpJob).isEmpty &&
-                !says shown "wrote [" &&
-                says old "old mode: false")
-              s!"jobs {jobsNamed Acp.Conversation.sessionJob}; pumps {(jobsNamed Acp.Repl.pumpJob).size}; {shown}; {old}" }]
+          saw (says place "place: *agent: claude-code example@example*") s!"{place}" }]
 
 end AcpTest.Linked

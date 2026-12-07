@@ -15,9 +15,9 @@ runner's completions, and registers the conversation
 (`Acp.setup`, `Acp/Conversation.lean`): Claude Code's adapter at
 `AgentsApi.Agent`, the default view at `AgentsApi.ConversationView`, the
 default policy, which asks, at `AgentsApi.PermissionPolicy`, the session
-and queue commands, their jobs, the conversation buffer's and the queue
-buffer's modes, the closing hook and the ex names. A consumer reaches the service through
-`agents-api`'s job wrappers (`AgentsApi.Job`), by the service's name, and
+and queue commands, their jobs, the queue buffer's mode and the chat's
+minor mode, the closing hook and the ex names. A consumer reaches the
+service through `agents-api`'s job wrappers (`AgentsApi.Job`), by the service's name, and
 never imports this package (owner decision).
 
 The module imports the Rust-backed binding, `Acp.Real`, so that the editor

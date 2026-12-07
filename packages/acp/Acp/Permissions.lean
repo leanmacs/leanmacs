@@ -53,9 +53,8 @@ make of its directory: nothing saves over it, removes it or reads it.
 ## The policy
 
 `settle` is the one path a batch's requests take to the policy and the
-log, for a chat's conversation (`agent-events`) and for a REPL session of
-acp's REPL backend (`acp-repl-events`, `Acp/Repl.lean`), whose records name
-it `repl=<n>` (`Holder`): the chosen policy decides each request the batch
+log, for a REPL session of acp's REPL backend (`acp-repl-events`,
+`Acp/Repl.lean`), whose records name it `repl=<n>` (`Holder`): the chosen policy decides each request the batch
 leaves pending, the batch's records are audited, and the answers the
 policy chose are handed back for the caller to send with the origin
 `policy`.
@@ -188,7 +187,7 @@ def redrawQueues : EditorM Unit := do
   let view ← Acp.Conversation.chosenView
   for index in ← queueBuffers do
     if let some (project, found)← queueOf? ⟨index⟩ then
-      Generated.rewrite ⟨index⟩ (render view project found).1 (follow := false)
+      Generated.rewrite ⟨index⟩ (render view project found).1
 
 /-- Drops the buffer `id` from the queue buffers, if it is one. -/
 def closingQueue (id : BufferId) : EditorM Unit := do
@@ -233,8 +232,8 @@ def showQueue (asking : ViewId) (location : Location) (project : Project) (opene
 leaves pending in `conversation`, the conversation after it, held by
 `holder`, and audits the batch's records (`decisions`, `recordsOf`): the
 requests the policy answers, each with its option, for the caller to send
-with the origin `policy`. The one path of the chat's `agent-events` and of
-a REPL session's batches (the module docs). -/
+with the origin `policy`. The one path of a REPL session's batches (the
+module docs). -/
 def settle (conversation : Conversation) (batch : Batch) (holder : Holder := .conversation) :
     EditorM (Array (PermissionRequest × PermissionOption)) := do
   let policy ← PermissionPolicy.named

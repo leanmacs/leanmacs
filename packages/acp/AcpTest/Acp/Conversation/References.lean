@@ -4,10 +4,9 @@ import AcpTest.Check
 /-!
 # Model tests: `Acp/Conversation/References.lean`
 
-`referencesChecks`: every URL target of an agent's description made the
-open-url command with its destination and every other target kept
-(`guardUrls`); a tool output row's references resolved against the
-conversation's root at the row's offsets, a URL among them guarded, a
+`referencesChecks`: a URL target made the open-url command with its
+destination and every other target kept (`guarded`); a tool output row's
+references resolved against the conversation's root at the row's offsets, a URL among them guarded, a
 relative one unlinked with no root, and a bare `file:` URL not linked
 (`outputLinks`); and the confirmation's label and the answers that confirm
 (`openLabel`, `confirms`). Agent-chat-interface phase 6. The test driver's
@@ -22,27 +21,16 @@ open Acp.Conversation.References
 /-- The checks of `Acp/Conversation/References.lean`. -/
 def referencesChecks : List Check :=
   [{  name :=
-        "guardUrls makes every URL target the open-url command with that URL and leaves every other target as it is"
+        "guarded makes a URL target the open-url command with that URL and leaves every other target as it is"
       run := do
         let command : Invocation := { command := "agent-follow-call", arguments := [.str "c"] }
-        let rich : RichText :=
-          { text := "a url, a place, a ref and a command"
-            spans := #[{ start := 0, stop := 5, face := ⟨"text.link"⟩ }]
-            links :=
-              #[{ start := 2, stop := 5, target := .url "https://e.x/a" },
-                { start := 9, stop := 14, target := .location "/a/b.rs" 2 0 },
-                { start := 18, stop := 21, target := .reference "rdm" "task/x" },
-                { start := 28, stop := 35, target := .command command }] }
-        let guarded := guardUrls rich
+        let targets : Array LinkTarget :=
+          #[.url "https://e.x/a", .location "/a/b.rs" 2 0, .reference "rdm" "task/x",
+            .command command]
         let expected : Array LinkTarget :=
           #[.command { command := openUrlName, arguments := [.str "https://e.x/a"] },
             .location "/a/b.rs" 2 0, .reference "rdm" "task/x", .command command]
-        saw
-            (guarded.links.map (·.target) == expected &&
-              guarded.links.map (fun link => (link.start, link.stop)) ==
-                rich.links.map (fun link => (link.start, link.stop)) &&
-              { guarded with links := rich.links } == rich)
-            s!"{repr guarded.links}" },
+        saw (targets.map guarded == expected) s!"{repr (targets.map guarded)}" },
     { name :=
         "outputLinks gives each reference of an output row, resolved against the root, at the row's offsets, a URL guarded"
       run := do

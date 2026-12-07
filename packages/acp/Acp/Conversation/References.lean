@@ -11,7 +11,7 @@ wrote is guarded before it is opened (agent-chat-interface phase 6;
 - **One rule for a reference.** A tool call's output text is read for
   references by the core's `Markdown.references`
   (`Editor/Markdown/Target.lean`, "A reference in text"), the same rule the
-  rendered prompts and messages use: a bare `http(s)://` token, a
+  rendered Markdown items use: a bare `http(s)://` token, a
   `path:line[:column]` token, and the `path:line[:column]` that starts a
   `path:line:text` token (a grep or ripgrep `-n` line). Each shown row of
   an output text is read on its own (`outputLinks`), at the row's offsets.
@@ -27,9 +27,10 @@ wrote is guarded before it is opened (agent-chat-interface phase 6;
   `file:` token is not linked at all: it is neither a web URL nor a
   location by the reference rule.
 - **An agent's URL is shown and confirmed before it is opened.** Every
-  `.url` target of agent-derived text, a rendered prompt's or message's
-  description and a tool output's references, is made the command
-  `agent-open-url <url>` (`openUrlName`; `guarded`, `guardUrls`). Following
+  `.url` target of a tool output's references is made the command
+  `agent-open-url <url>` (`openUrlName`, `guarded`), and the REPL makes
+  every URL of a rendered Markdown item the same command, which acp's
+  backend names as its `urlCommand` (`Acp/Repl.lean`). Following
   it asks `Open <url>? (y or n) ` (`openLabel`) with the whole destination,
   whatever the link's text said; its continuation,
   `agent-open-url-confirm` (`confirmUrlName`), opens the URL on `y` or
@@ -60,11 +61,6 @@ def confirmUrlName : String :=
 def guarded : LinkTarget → LinkTarget
   | .url url => .command { command := openUrlName, arguments := [.str url] }
   | target => target
-
-/-- `rich` with every link's target guarded (`guarded`), its text, its
-ranges and every other part as they were. -/
-def guardUrls (rich : RichText) : RichText :=
-  { rich with links := rich.links.map fun link => { link with target := guarded link.target } }
 
 /-- The links of one shown row of a tool call's output, `row` with its
 indent (the module docs): each reference the core's rule finds in it, at

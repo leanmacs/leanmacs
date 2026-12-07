@@ -1,20 +1,14 @@
 import AcpTest.Acp.ClaudeCode
 import AcpTest.Acp.Codec
 import AcpTest.Acp.Conversation.Diff
-import AcpTest.Acp.Conversation.History
-import AcpTest.Acp.Conversation.Input
 import AcpTest.Acp.Conversation.Navigate
 import AcpTest.Acp.Conversation.OpenUrl
-import AcpTest.Acp.Conversation.Redraw
 import AcpTest.Acp.Conversation.References
-import AcpTest.Acp.Conversation.Render
-import AcpTest.Acp.Conversation.Rendered
 import AcpTest.Acp.Conversation.Settings
 import AcpTest.Acp.Conversation.SettingsMenu
 import AcpTest.Acp.Conversation.State
 import AcpTest.Acp.Conversation.View
 import AcpTest.Acp.Generated
-import AcpTest.Acp.Generated.Follow
 import AcpTest.Acp.Launcher
 import AcpTest.Acp.Permissions.Audit
 import AcpTest.Acp.Permissions.Outbox
@@ -62,14 +56,9 @@ test modules and runs their checks:
   records it is handed, and the start request its suffixes ask for
   (`Acp/Launcher.lean`);
 - `claudeCodeChecks`: Claude Code's adapter, with nothing of the editor's
-  in its environment, and what `Acp.setup` registers
+  in its environment, and what `Acp.setup` registers, the old
+  conversation buffer's mode, job and posts not among it
   (`Acp/ClaudeCode.lean`, `Acp/Conversation.lean`);
-- `renderChecks`: a conversation's description, its fold and its map of
-  rows, as the default view shows it, the conversation's root handed to a
-  tool call, a queued request's lines, and a config
-  view built from the default with its message field replaced, whose parts
-  land at the message's place (`Acp/Conversation/Render.lean`,
-  `Acp/Conversation/View.lean`; the view is `AcpTest/Support/View.lean`'s);
 - `defaultViewChecks`: the default view's faces, each header field's and a
   turn's end's, all in the core's vocabulary, and its Markdown: a message
   is the rendered description it is handed, and a prompt that description
@@ -77,31 +66,6 @@ test modules and runs their checks:
   truncated output and hidden-lines link, its location's link and its
   output's references, resolved against the root, a URL guarded; and a
   pending permission request's option links (`Acp/Conversation/View.lean`);
-- `redrawChecks`: the plan of a conversation buffer's redraw, item by item:
-  which items and whether the header each change writes, where, and that
-  the writes spliced in turn give exactly the whole render, parts and map
-  of rows with it, for the default view, the styled one and the default
-  handed rendered Markdown, the items each plan writes those `renders`
-  names, a rendered message's toggled fold kept across a chunk to the next
-  and a tool call's across its own rewrite,
-  and which map of rows and which item starts a command reads, the
-  record's or a fresh render's (`Acp/Conversation/Redraw.lean`);
-- `inputChecks`: the input region's pure rules: the marker, with no line
-  feed and one turn-marker span that stops at its end, the input area at
-  and after the transcript's end, and the prompt a region sends, trimmed,
-  its Markdown syntax kept, none for a blank region
-  (`Acp/Conversation/Input.lean`);
-- `historyChecks`: a session's history of sent prompts, its prompt items
-  oldest first with consecutive duplicates collapsed, and the walk through
-  it from the input region: previous, next, the draft put back past the
-  newest, the walk begun again after an edit, a send or a resent
-  duplicate, and its tree (`Acp/Conversation/History.lean`);
-- `generatedFollowChecks`: a generated buffer's views around a write:
-  each sorted by where its cursor is, in the region, on the trailer, on
-  the last line or kept on its row, from the cursor alone, the first three
-  following; a following view's scroll aimed at the later of its cursor
-  and the transcript's last byte and kept while the last row is shown
-  (`Acp/Generated/Follow.lean`);
 - `generatedChecks`: where a kept view's ends and top row go back to
   after a write, its row and column, clamped, the last line's kept on its
   row as every other is (`Acp/Generated.lean`);
@@ -109,17 +73,8 @@ test modules and runs their checks:
   code block at the cursor and its copy, line-wise without its fence
   lines, over block ranges given directly
   (`Acp/Conversation/Navigate.lean`);
-- `renderedChecks`: a conversation's prompts and messages rendered as
-  Markdown on the stepped loop over the models: which document a step
-  keeps, extends or renders, a streamed reply's document after each chunk
-  the core's chain's with its count of block renders, documents kept apart
-  by index, a refused parse dropping its document, a prompt and a message
-  of one text rendered alike, what `kept` reads, and an agent's `file:`
-  links made locations, never URLs for the system opener, and the
-  description handed the view holding no URL target, an `https` link the
-  guarded open-url command (`Acp/Conversation/Rendered.lean`);
-- `referencesChecks`: every URL target of an agent's description made the
-  open-url command with its destination, every other target kept; a tool
+- `referencesChecks`: a URL target made the open-url command with its
+  destination, every other target kept; a tool
   output row's references resolved against the root at the row's offsets,
   a URL guarded, a relative one unlinked with no root, a bare `file:` URL
   not linked; and the confirmation's label and the answers that confirm
@@ -177,15 +132,9 @@ def AcpTest.checks : List AcpTest.Check :=
     AcpTest.agentSettingsChecks ++
     AcpTest.settingsMenuChecks ++
     AcpTest.launcherChecks ++
-    AcpTest.renderChecks ++
     AcpTest.defaultViewChecks ++
-    AcpTest.redrawChecks ++
-    AcpTest.inputChecks ++
-    AcpTest.historyChecks ++
-    AcpTest.generatedFollowChecks ++
     AcpTest.generatedChecks ++
     AcpTest.navigateChecks ++
-    AcpTest.renderedChecks ++
     AcpTest.referencesChecks ++
     AcpTest.openUrlChecks ++
     AcpTest.claudeCodeChecks ++

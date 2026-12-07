@@ -1,5 +1,6 @@
-import Acp.Conversation.Render
+import Acp.Conversation.State
 import Acp.Permissions.Policy
+import AgentsApi.View
 
 /-!
 # The queue of a project's pending permission requests

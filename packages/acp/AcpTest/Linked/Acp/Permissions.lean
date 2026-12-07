@@ -87,7 +87,6 @@ handled and the session job parked again on `next`. -/
 def prompted (session : Session) : IO Bool := do
   unless ← exStepped session s!"{Acp.Conversation.promptName} {promptText}" do
     return false
-  session.clock.advance Acp.Conversation.batchPause
   session.step
   return true
 

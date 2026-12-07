@@ -45,8 +45,7 @@ transient implementation draws it and takes its keys.
   unset, or the empty root, which `agent-start` refuses, with none; the
   name trimmed, an empty or blank one none, so the session's name is
   derived from its title; no prompt; and `visit` as the suffix gives it,
-  `true` for `RET`, which shows the conversation with its cursor in the
-  input region, and `false` for `s`. Any other argument is ignored.
+  `true` for `RET`, which shows the chat, and `false` for `s`. Any other argument is ignored.
 
 Pinned by `AcpTest.launcherChecks`.
 -/

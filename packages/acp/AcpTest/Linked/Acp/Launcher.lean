@@ -25,7 +25,7 @@ the check's `test-agent` (`launcherPackage`).
   `AgentsApi.start` runs it. It kept one request, for the worktree, with
   no prompt and `visit` true; the service was asked to open a session
   there and sent no order; the focused view shows the conversation, its
-  cursor at the start of the input region; and the menu is closed.
+  cursor at the start of its buffer; and the menu is closed.
 - **AC3**: `s` starts a session with no prompt and `visit` false, and the
   focused buffer and its cursor's row are as they were before `agent-new`
   opened.
@@ -258,7 +258,7 @@ def launcherChecks (context : HostContext) (packages : Array Package) : List Che
                   "transient: agent-new [a Agent=claude-code, w Where=example@main, n Name=derived from the title]")
               s!"starts {starts}; offered {offered}; opening {opening}" },
     { name :=
-        "AC2: RET starts a session in the chosen workspace through AgentsApi.start, with no prompt sent, the REPL asked to open and show its buffer, the cursor at the start of the new conversation's input region and the menu closed"
+        "AC2: RET starts a session in the chosen workspace through AgentsApi.start, with no prompt sent, the REPL asked to open and show its buffer, the cursor at the start of the new conversation's buffer and the menu closed"
       run :=
         withLauncher context packages fun session fake _ => do
           inBothCheckouts session
@@ -268,7 +268,7 @@ def launcherChecks (context : HostContext) (packages : Array Package) : List Che
           pressKeys session "RET"
           let starts ← startsOf session
           let place ← placeOf session
-          let input ← inputOf session
+          let head ← headOf session
           let menu ← transientOf session
           let openedAt ← openedIn fake
           let orders ← ordersOf fake
@@ -282,11 +282,11 @@ def launcherChecks (context : HostContext) (packages : Array Package) : List Che
                 says asked
                   "requests [claude-code /work/example-wt none (some (1 claude-code)) (some (*agent: claude-code example@feature*)) none true agent-start]" &&
                 says place "place: *agent: claude-code example@feature*" &&
-                says input "head 0," &&
+                head == some 0 &&
                 says menu "transient: none" &&
                 openedAt == #[worktreeRoot] &&
                 orders.isEmpty)
-              s!"starts {starts}; place {place}; input {input}; menu {menu}; opened {openedAt}; orders {repr orders}; open fake {asked}" },
+              s!"starts {starts}; place {place}; head {head}; menu {menu}; opened {openedAt}; orders {repr orders}; open fake {asked}" },
     { name :=
         "AC3: s starts a session in the chosen workspace with no prompt, the REPL asked to open its buffer unshown, leaving the focused buffer and its cursor where they were"
       run :=
@@ -329,7 +329,6 @@ def launcherChecks (context : HostContext) (packages : Array Package) : List Che
           let header ← conversationLines session
           unless ← exStepped session s!"{Acp.Conversation.promptName} {promptText}" do
             return false
-          session.clock.advance Acp.Conversation.batchPause
           session.step
           let titled ← conversationLines session
           unless ← exStepped session Acp.Conversation.listName do

@@ -40,12 +40,8 @@ every wait is a step to rest.
   when it is first visited, with its history shown; a second visit loads
   nothing, and the resumed session is live: working while its new
   process's turn 1 is in flight, though turn 1 ended before the restart,
-  and stalled at the stall timeout. A session resumed into a new buffer
-  ends with an empty editable input region after its marker, as a started
-  one does (agent-chat-interface phase 7's criterion 1, on resume), the
-  view's cursor at the region's start (phase 9, `agent-start`'s placement
-  on resume). A session started on an item shows the item's label in its
-  header once resumed. A resumed session prompted again, whose agent reuses
+  and stalled at the stall timeout. A session started on an item shows
+  the item's label in its header once resumed. A resumed session prompted again, whose agent reuses
   the replayed reply's message id, shows the new reply once, after its
   prompt, and the replayed one unchanged (repl-mode phase 5's AC7, the
   turn-scoped message id).
@@ -151,7 +147,7 @@ def stallChecks (context : HostContext) (packages : Array Package) : List Check 
             return false
           unless ← promptedWith session "done" do
             return false
-          advanced session Acp.Conversation.batchPause
+          session.step
           advanced session (10 * AgentRecord.stallTimeout)
           let line ← tableText session
           unless ← exStepped session Acp.Conversation.listName do
@@ -717,7 +713,7 @@ def dashboardChecks (context : HostContext) (packages : Array Package) : List Ch
             return false
           unless ← promptedWith session "done" do
             return false
-          advanced session Acp.Conversation.batchPause
+          session.step
           unless ← exStepped session Acp.Conversation.listName do
             return false
           let shown ← listLines session

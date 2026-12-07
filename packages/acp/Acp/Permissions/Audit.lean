@@ -168,9 +168,9 @@ its decision by the policy `policy` when `decided` holds one, each
 withdrawal's `withdrawn`, and, when the batch holds the session's end, a
 `closed` record for each ticket it leaves pending. A conversation's pending
 tickets are closed once, by whatever ends it first: the batch that holds
-the session's end, here, or `agent-stop`, the buffer's close or the
-session job's own end (`closeTickets`, `Acp/Conversation.lean`), which
-skip a conversation already ended. -/
+the session's end, here, or a stop, the buffer's close or the pump's lost
+session (`Acp/Repl.lean`), which close the tickets still pending and skip
+a conversation already ended. -/
 def recordsOf (project : String) (conversation : Conversation) (batch : Batch) (policy : String)
     (decided : Array (PermissionRequest × Option PermissionOption)) : Array Record :=
   batch.events.flatMap fun event =>

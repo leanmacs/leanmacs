@@ -12,9 +12,9 @@ store today's chat reads) is as `repl-api`'s items and events
 
 - **Item ids** (`itemId?`), scoped by turn and agent id. A conversation's
   turn ordinal at an item is the number of prompts and replayed user's
-  messages at or before it, as `Acp/Conversation/Navigate.lean` counts
-  turns. A message is `<t>/message/<agent message id>`, a replayed user's
-  message `<t>/user/<agent message id>`, and one with no id
+  messages at or before it (`Conversation.startsTurn`). A message is
+  `<t>/message/<agent message id>`, a replayed user's message
+  `<t>/user/<agent message id>`, and one with no id
   `<t>/message/#<item index>` (`<t>/user/#<item index>`); a tool call is
   `call/<call id>`, and `replayed/call/<call id>` before the first prompt,
   so a live call never updates a replayed one, while a background call's

@@ -4,7 +4,7 @@ import AgentsApi.Policy
 /-!
 # The permission policy, as acp applies it
 
-When a batch of a session's events is applied (`agent-events`), each
+When a batch of a session's events is applied (`acp-repl-events`), each
 permission request of the batch still pending after it is handed to the
 policy chosen at `AgentsApi.PermissionPolicy` (`docs/design/agent-hosting.md`,
 "Permissions, as built"), and its decision taken (`decisions`):

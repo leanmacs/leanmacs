@@ -95,17 +95,16 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
   sends exactly the model; and `s` refuses, under `agent-settings-apply`
   and sending nothing, a session not open yet, a session that offers no
   settings and an ended conversation.
-- **Retired with the old buffer** (repl-mode phase 6, its D16): the
-  checks of the old conversation buffer's own drawing and keys, its writes
-  item by item, its Markdown, its tool calls, moving around it, following
-  its references and links, its input region, its prompt history, its
-  autoscroll and a selection across a write, are gone: since the chat is a
-  REPL buffer nothing reaches that buffer (`AcpTest.oldBufferUnreachedChecks`).
-  The REPL's own checks pin its buffer's drawing, input, history, scroll
-  and selection; acp's drawing of an item, its spans and folds,
-  `AcpTest.replRenderChecks`; the chat's keys over those folds, with
-  their refusals (`agent-follow-call` off a call, at a relative path and
-  naming no file, the code keys at either end and off a block) and the
+- **The old buffer is gone** (repl-mode phase 7): the old conversation
+  buffer, its mode `agent-conversation`, its job `agent-session` and its
+  posts were deleted, and their checks with them; the chat is a REPL
+  buffer (docs/design/repl.md, "What moved from acp, and where it is
+  pinned"). `AcpTest.claudeCodeChecks` pins that none of them is
+  registered. The REPL's own checks pin its buffer's drawing, input,
+  history, scroll and selection; acp's drawing of an item, its spans and
+  folds, `AcpTest.replRenderChecks`; the chat's keys over those folds,
+  with their refusals (`agent-follow-call` off a call, at a relative path
+  and naming no file, the code keys at either end and off a block) and the
   reveal of a folded block, `AcpTest.chatKeyChecks`.
 - **A start request** (`acpStartChecks`, agents-for-packages phase 2):
   `agents-api`'s start contract (`AgentsApiTest/Linked/StartContract.lean`)
@@ -313,7 +312,6 @@ def settingsChecks (context : HostContext) (packages : Array Package) : List Che
           let opening ← echoAfter session s!"{settingsProbe} 1"
           unless ← exStepped session s!"{Acp.Conversation.promptName} {promptText}" do
             return false
-          session.clock.advance Acp.Conversation.batchPause
           session.step
           let switched ← echoAfter session s!"{settingsProbe} 1"
           let requests := (← fake.log).map (·.1)
@@ -426,7 +424,6 @@ def setOptionChecks (context : HostContext) (packages : Array Package) : List Ch
           let opening ← modeLineOf session
           unless ← exStepped session s!"{Acp.Conversation.promptName} {promptText}" do
             return false
-          session.clock.advance Acp.Conversation.batchPause
           session.step
           let switched ← modeLineOf session
           unless ← stopped session do
@@ -444,7 +441,6 @@ def setOptionChecks (context : HostContext) (packages : Array Package) : List Ch
           unless ← exStepped session s!"{setOption} model model-plain" do
             return false
           let asked ← candidatesOf session
-          session.clock.advance Acp.Conversation.batchPause
           session.step
           let shown ← modeLineOf session
           let sets ← setsOf fake
@@ -612,7 +608,6 @@ def settingsMenuChecks (context : HostContext) (packages : Array Package) : List
                 return false
               unless ← exStepped session s!"{Acp.Conversation.setOptionName} model model-plain" do
                 return false
-              session.clock.advance Acp.Conversation.batchPause
               session.step
               pressLocal session "o"
               let shown ← transientOf session
@@ -646,7 +641,6 @@ def settingsMenuChecks (context : HostContext) (packages : Array Package) : List
           pressKeys session "s"
           let sets ← setsOf fake
           let orders ← ordersOf fake
-          session.clock.advance Acp.Conversation.batchPause
           session.step
           let shown ← modeLineOf session
           unless ← stopped session do
@@ -737,7 +731,6 @@ def settingsMenuChecks (context : HostContext) (packages : Array Package) : List
                   (.settings
                     (Fake.openingSettings.map fun setting =>
                       if setting.id == "mode" then Fake.modeSetting "default" else setting))]
-          session.clock.advance Acp.Conversation.batchPause
           session.step
           pressKeys session "m"
           unless ← answerOver session "model-small" do
@@ -792,7 +785,6 @@ def settingsMenuChecks (context : HostContext) (packages : Array Package) : List
               unless ← started session do
                 return false
               fake.agentSends 1 [.exit 0]
-              session.clock.advance Acp.Conversation.batchPause
               session.step
               pressLocal session "o"
               pressKeys session "s"
@@ -859,36 +851,11 @@ def placeOf (session : Session) : IO String := do
   session.ask [.run placeProbe]
   session.echo
 
-/-- Whether the focused buffer's text revision is still `revision` and the
-extents record of conversation 1 still says `shown`: nothing was written. -/
-def unchanged (session : Session) (revision : Nat) (shown : String) : IO Bool := do
-  let now ← revisionOf session
-  let record ← echoAfter session s!"{shownProbe} 1"
-  return now == revision && record == shown
-
 /-- The byte the focused view's cursor's head is at, as `test-probe-head`
 says it. -/
 def headOf (session : Session) : IO (Option Nat) := do
   session.ask [.run headProbe]
   return numberAfter (← session.echo) "head: "
-
-/-- One step of a walk: the keys `press` pressed, then where the cursor's
-head is and what the echo area says. -/
-def walked (session : Session) (press : IO Unit) : IO (Option Nat × String) := do
-  press
-  let echo ← session.echo
-  return (← headOf session, echo)
-
-/-- The focused buffer's input region, as `test-probe-input` says it. -/
-def inputOf (session : Session) : IO String := do
-  session.ask [.run inputProbe]
-  session.echo
-
-/-- The frame the autoscroll checks size the stage to, in pixels: forty of
-the recorder's cells across and twelve rows down, so the conversation's
-view shows a few rows and its transcript has more. -/
-def autoscrollFrame : Nat × Nat :=
-  (320, 192)
 
 /-- The name of the check's command that asks, with `AgentsApi.start`, for a
 session of the default agent in `root` whose first prompt is `promptText`. -/
@@ -1411,7 +1378,6 @@ def conversationChecks (context : HostContext) (packages : Array Package) : List
               return false
             unless ← exStepped session s!"{Acp.Conversation.promptName} {promptText}" do
               return false
-            session.clock.advance Acp.Conversation.batchPause
             session.step
             let lines ← conversationLines session
             session.ask [.run openFakeProbe]
@@ -1443,7 +1409,6 @@ def conversationChecks (context : HostContext) (packages : Array Package) : List
             let before ← conversationLines session
             unless ← exStepped session s!"{Acp.Conversation.promptName} {promptText}" do
               return false
-            session.clock.advance Acp.Conversation.batchPause
             session.step
             let after ← conversationLines session
             let requests := (← fake.log).map (·.1)
@@ -1493,7 +1458,6 @@ def conversationChecks (context : HostContext) (packages : Array Package) : List
             unless ← session.handled do
               return false
             session.step
-            session.clock.advance Acp.Conversation.batchPause
             session.step
             let orders ← ordersOf fake
             let sentOrder :=

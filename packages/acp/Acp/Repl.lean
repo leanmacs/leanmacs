@@ -67,8 +67,8 @@ REPL backend, as built"). Every decision is pure (`Acp/Repl/State.lean`,
 - **The policy and the audit log** are the chat's (`Acp/Permissions.lean`):
   **`acp-repl-events <n> <time> <batch> [permit]`** applies the batch to the
   session's mirror (`Acp.Repl.onEvents`) and hands its permit
-  (`Acp/Repl/Permit.lean`) to `Acp.Permissions.settle`, the one path of
-  the chat's `agent-events` too, which has the chosen policy decide each
+  (`Acp/Repl/Permit.lean`) to `Acp.Permissions.settle`, the one path to
+  the policy and the log, which has the chosen policy decide each
   request the batch leaves pending and audits the batch's records, its
   requests named `repl=<n>`; each answer the policy chose is sent by
   `acp-repl-answer` with the origin `policy`.
@@ -478,8 +478,8 @@ def stopCommand (call : Call) : EditorM Unit := do
 
 /-- `acp-repl-events <n> <time> <batch> [permit]`: the batch of REPL session
 `n`, taken at `time`, applied to its mirror (`onEvents`), and its permit,
-if any, handed to the policy and the audit log, as the chat's
-`agent-events` hands its batch (`Acp.Permissions.settle`), and each answer
+if any, handed to the policy and the audit log
+(`Acp.Permissions.settle`), and each answer
 the policy chose sent by `acp-repl-answer` with the origin `policy`. -/
 def eventsCommand (call : Call) : EditorM Unit := do
   let some (session, time, batch, permit?) := eventsArguments? call.arguments | return

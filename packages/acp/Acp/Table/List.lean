@@ -1,4 +1,4 @@
-import Acp.Conversation.Render
+import Acp.Conversation.State
 import AgentsApi.Table
 import AgentsApi.View
 import Editor.Columns

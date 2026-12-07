@@ -284,7 +284,7 @@ def listed? (buffer : BufferId) : EditorM (Option (Array AgentRecord × Array (O
 def redrawLists : EditorM Unit := do
   for index in ← listBuffers do
     if let some (project, held)← listOf? ⟨index⟩ then
-      Generated.rewrite ⟨index⟩ (← drawn project held (← filterOf ⟨index⟩)).1 (follow := false)
+      Generated.rewrite ⟨index⟩ (← drawn project held (← filterOf ⟨index⟩)).1
 
 /-- Starts the list's clock, to tick at `deadline`, or at once with none,
 in place of a clock that runs. -/

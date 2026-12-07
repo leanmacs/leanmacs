@@ -178,8 +178,7 @@ def noted (conversation : Conversation) (text : String) : Conversation :=
   conversation.push (.note text)
 
 /-- Whether `item` starts a turn: a prompt, or a replayed user's message,
-which opens a replayed turn, as `Acp/Conversation/Navigate.lean` counts
-turns. -/
+which opens a replayed turn. -/
 def startsTurn : Item → Bool
   | .prompt .. | .userMessage .. => true
   | _ => false

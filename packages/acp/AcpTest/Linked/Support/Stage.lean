@@ -1,6 +1,5 @@
 import Acp.ClaudeCode
 import Acp.Conversation
-import Acp.Generated.Follow
 import Acp.Permissions
 import Acp.Table
 import AcpTest.Check
@@ -56,12 +55,20 @@ then the check's own package (`probePackage`). It imports no implementation
 package.
 
 A conversation's transcript (`conversationLines`) is its mirror's in acp's
-store, rendered by the chosen view (`test-probe-mirror`): the open fake
-draws nothing in the REPL buffer. The file fake's model (`files`) holds the
-workspace's marker, `notes.txt`, the file the scripted edit touches,
-`src/v.rs`, which the reference checks' message and output name, and the
-marker of a worktree at `/work/example-wt`, which the launcher's checks
-open as a second workspace of the project with an attach of their own.
+store, described by the chosen view (`test-probe-mirror`, `mirrorRich`):
+the open fake draws nothing in the REPL buffer.
+
+No job of the stage pauses between batches: the open fake's session job
+and acp's pump each take the next batch as soon as one is posted, so a
+check steps to apply a batch and moves no clock for it. The pause between
+a REPL session's posts is the REPL's (`Repl.batchPause`, `repl`'s own
+checks), which this stage does not run (repl-mode phase 7).
+
+The file fake's model (`files`) holds the workspace's marker, `notes.txt`,
+the file the scripted edit touches, `src/v.rs`, which the reference
+checks' message and output name, and the marker of a worktree at
+`/work/example-wt`, which the launcher's checks open as a second workspace
+of the project with an attach of their own.
 -/
 
 namespace AcpTest.Linked
@@ -89,11 +96,6 @@ command the session job starts, paused for ever, as an agent lives until it
 is ended. -/
 def agentChild : Process.StreamScript :=
   { command := Acp.claudeCode.command root, steps := #[.pause 1000000000] }
-
-/-- The name of the check's command that puts the focused view's cursor on
-the first row of the tool call its words name, `call-edit-1` with none. -/
-def cursorToCall : String :=
-  "test-cursor-to-call"
 
 /-- The name of the check's command that says, in the echo area, the
 focused buffer's foldable ranges: `folds: [<key> <start>-<stop>
@@ -227,21 +229,12 @@ the first row of the agent its words name, in the focused agents list. -/
 def cursorToAgent : String :=
   "test-cursor-to-agent"
 
-/-- The name of the check's command that says, in the echo area, what acp's
-extents record says the conversation its words name shows, or the focused
-buffer's with none: `shown: conversation <n>, wrote [<i>, …], header
-<bool>, items <k>`; for a chat's mirror (repl-mode phase 6) whose REPL
-buffer is the focused one, `shown: conversation <n>, its REPL buffer`;
-otherwise `shown: none`. -/
+/-- The name of the check's command that says, in the echo area, whether
+the focused buffer is the REPL buffer of the conversation its words name,
+or of the focused buffer's with none: `shown: conversation <n>, its REPL
+buffer`, or `shown: none`. -/
 def shownProbe : String :=
   "test-probe-shown"
-
-/-- The name of the check's command that says, in the echo area, the edits
-of the focused buffer's text since the revision its words name, each its
-old span and its new: `changes: [<old start>-<old stop>><new start>-<new
-stop>, …]`. -/
-def changesProbe : String :=
-  "test-probe-changes"
 
 /-- The name of the check's command that says, in the echo area, the
 focused buffer's text revision: `revision: <n>`. -/
@@ -249,51 +242,9 @@ def revisionProbe : String :=
   "test-probe-revision"
 
 /-- The name of the check's command that puts the focused view's cursor at
-the start of the row its words name; for `end`, of the transcript's last
-line, the row before the input region's marker in a conversation buffer
-(the last row in any other); for `input`, at the text's end, the input
-region's; for `input <n>`, `n` bytes into the region; for `marker`, on the
-marker's last byte, one before the region. -/
+the start of the row its words name. -/
 def cursorToRow : String :=
   "test-cursor-to-row"
-
-/-- The name of the check's command that says, in the echo area, the
-focused view's scroll: `scroll: top <row>:<column>, rows <k>, end shown
-<true|false>, cursor <row>`. `top` is its scroll anchor's point, `k` the
-number of rows the view shows from it, `end shown` whether the
-transcript's last row, the row that holds its last byte, is one of them
-(`Acp.Generated.Follow.shown` of their starts), and `cursor` its cursor's
-row; `scroll: not laid out` for a view that is not. -/
-def scrollProbe : String :=
-  "test-probe-scroll"
-
-/-- The name of the check's command that places the focused view's scroll
-anchor at the start of the row its words name, or, for `marker`, at the
-input region's marker's start (`Target.scrollTo`), its cursor left where
-it is. -/
-def scrollTo : String :=
-  "test-scroll-to"
-
-/-- The name of the check's command that says, in the echo area, the
-focused buffer's input region: `input: from <generated part's end>, length
-<text's byte length>, text <the region, `regionText`>, head <bytes into the
-region, or before <bytes before it>>, parts <k>`, `k` the count of the
-buffer's spans, links, folds, stops and indents that reach past the
-region's start. -/
-def inputProbe : String :=
-  "test-probe-input"
-
-/-- The name of the check's command that replaces the bytes of the focused
-buffer's text its first two words name with the rest of its words, joined
-by spaces, through the text port, as a command's edit: so the core's
-read-only guard looks at it (`Editor/Command/Dispatch.lean`). -/
-def editName : String :=
-  "test-edit"
-
-/-- The name of the check's command that drops the extents record of the
-focused buffer's conversation, so its next redraw writes it whole. -/
-def dropShownName : String :=
-  "test-drop-shown"
 
 /-- The name of the check's command that says, in the echo area, the
 focused view's cursor row: `cursor: <row>`. -/
@@ -305,49 +256,11 @@ the focused view's cursor's head is at: `head: <offset>`. -/
 def headProbe : String :=
   "test-probe-head"
 
-/-- The name of the check's command that sets the focused view's selection
-to one range, from the byte its first word names, the anchor, to the byte
-its second names, the head, its shape kept: what `v` and a motion leave
-under the Vim scheme, which the stage does not run. -/
-def selectName : String :=
-  "test-select"
-
-/-- The name of the check's command that says, in the echo area, the
-focused view's selection's primary range and the text between its ends,
-the head's byte included, as a yank of a visual selection takes it:
-`selection: <anchor>-<head> [<text>]`, each line feed written ` | `, or
-`selection: none`. -/
-def selectionProbe : String :=
-  "test-probe-selection"
-
 /-- The name of the check's command that says, in the echo area, the
 unnamed register (`Register.unnamedName`): `register: <linewise|charwise>
 <its text>`, each line feed written ` | `, or `register: none`. -/
 def registerProbe : String :=
   "test-probe-register"
-
-/-- The name of the check's command that says, in the echo area, the
-focused buffer's spans, links and folds, each `<start>-<stop>`:
-`parts: spans [...], links [...], folds [...]`; with a face's name for its
-words, the spans of that face alone. -/
-def partsProbe : String :=
-  "test-probe-parts"
-
-/-- An input region's text as `test-probe-input` says it: in brackets, each
-line feed written ` | `. -/
-def regionText (region : String) : String :=
-  s!"[{" | ".intercalate (region.splitOn "\n")}]"
-
-/-- Ranges as a probe says them: `<start>-<stop>`, `, ` between two. -/
-def rangesText (ranges : Array (Nat × Nat)) : String :=
-  s!"[{", ".intercalate (ranges.toList.map fun (start, stop) => s!"{start}-{stop}")}]"
-
-/-- The name of the check's command that says, in the echo area, how many
-block renders the document kept for the item its second word names, of the
-conversation its first names, has had (`Doc.rendered`): `rendered: <k>`,
-or `rendered: none` when its buffer keeps none. -/
-def renderedProbe : String :=
-  "test-probe-rendered"
 
 /-- The name of the check's command that moves the focused view one step
 back through its window's jump list (`Jumps.move view (-1)`), the core
@@ -413,38 +326,6 @@ def sourcePath : String :=
 def sourceText : String :=
   "one\ntwo\nthree\nfour\nfive\n"
 
-/-- The name of the check's command that says, in the echo area, whether
-the buffer's parts over the extent of the item its second word names, of
-the conversation its first names, are exactly the document its buffer
-keeps for it, as the view is handed it (`Rendered.described`: lowered,
-its URLs guarded), its fold keys scoped by the item
-and moved to the item's first byte (`Redraw.Shown.starts`); then the
-item's link targets and its count of stops: `item-parts: <bool>, links
-[<target>, …], stops <k>`, or `item-parts: none`. -/
-def itemPartsProbe : String :=
-  "test-probe-item-parts"
-
-/-- A link's target as a probe says it: `url <url>`, `location <path>`, or
-`command <name> <first string argument>`. -/
-def targetText : LinkTarget → String
-  | .url url => s!"url {url}"
-  | .location path _ _ => s!"location {path}"
-  | .command invocation =>
-    match invocation.arguments with
-    | .str first :: _ => s!"command {invocation.command} {first}"
-    | _ => s!"command {invocation.command}"
-  | _ => "other"
-
-/-- The parts of `rich` that lie in the bytes `start` to `stop`, the text
-left out. -/
-def partsWithin (rich : RichText) (start stop : Nat) : RichText :=
-  let within (first last : Nat) : Bool := start ≤ first && last ≤ stop
-  { spans := rich.spans.filter fun span => within span.start span.stop
-    stops := rich.stops.filter fun at_ => start ≤ at_.offset && at_.offset < stop
-    links := rich.links.filter fun link => within link.start link.stop
-    folds := rich.folds.filter fun fold => within fold.start fold.stop
-    indents := rich.indents.filter fun indent => within indent.start indent.stop }
-
 /-- A record as `test-table` says it:
 `<id>|<sessionId>|<name>|<agent>|<root>|<attention>|<activity>|<ended>`, with
 `-` for none, the attention's word and the activity `nothing`, `unknown`
@@ -476,118 +357,87 @@ def wordsOf (call : Call) : List String :=
   | .str text :: _ => (text.splitOn " ").filter fun (word : String) => !word.isEmpty
   | _ => []
 
-/-- The conversation, its buffer and the item index the words of `call`
-name: `<conversation> <index>`. -/
-def itemOf? (call : Call) : EditorM (Option (Acp.Conversation × BufferId × Nat)) := do
-  let some [number, index] := (wordsOf call).mapM String.toNat? | return none
-  let some conversation ← Acp.Conversation.conversation? number | return none
-  let some buffer := conversation.buffer | return none
-  return some (conversation, ⟨buffer⟩, index)
+/-- The text of `conversation` as `view` describes it, each item's
+description handed its prompts and messages as plain lines, as the old
+buffer's whole render was with no rendered Markdown: the header, an empty
+row, then each item, each terminated (`ConversationView.terminated`). What
+the transcript probes read, the open fake drawing nothing in the REPL
+buffer (the module docs). -/
+def mirrorRich (view : ConversationView) (conversation : Acp.Conversation) : RichText :=
+  Id.run do
+    let plain (text : String) := ConversationView.lines #[text]
+    let mut rich :=
+      (ConversationView.terminated (view.header conversation.header)).append
+        (ConversationView.lines #[""])
+    for item in conversation.items do
+      let shown :=
+        match item with
+        | .prompt text _ => view.prompt text (plain text)
+        | .message _ text => view.message text (plain text)
+        | .userMessage _ text => view.prompt text (plain text)
+        | .toolCall call =>
+          view.toolCall call
+            { limit := if conversation.whole.contains call.id then none else some view.outputLines
+              root := conversation.location.root? }
+        | .permission ticket _ call options state => view.permission ticket call options state
+        | .turnEnded turn stopReason => view.turnEnded turn stopReason
+        | .note text => view.note text
+      rich := rich.append (ConversationView.terminated shown)
+    return rich
 
-/-- The rendered Markdown the buffer of `conversation` keeps for it
-(`Acp.Conversation.Rendered.kept`), or none when it has no buffer. -/
-def keptOf (conversation : Acp.Conversation) : EditorM Acp.Conversation.Rendered := do
-  match conversation.buffer with
-  | some index =>
-    Acp.Conversation.Rendered.kept ⟨index⟩ conversation
-  | none =>
-    return Acp.Conversation.Rendered.none
-
-/-- What `test-probe-item-parts` says of the item at `index` of
-`conversation`, shown in the buffer `id` (`itemPartsProbe`). -/
-def itemPartsText (conversation : Acp.Conversation) (id : BufferId) (index : Nat) :
-    EditorM String := do
-  let some shown ← Acp.Conversation.shown? conversation.number | return "item-parts: none"
-  let some start := shown.starts[index]? | return "item-parts: none"
-  let some extent := shown.items[index]? | return "item-parts: none"
-  let some doc ← id.document? (Acp.Conversation.itemKey index) | return "item-parts: none"
-  let some buffer := (← editorState).buffer? id | return "item-parts: none"
-  let held : RichText :=
-    { spans := buffer.spans, stops := buffer.stops, links := buffer.links, folds := buffer.folds
-      indents := buffer.indents }
-  let within := partsWithin held start (start + extent.bytes)
-  let expected :=
-    {
-      (ConversationView.scope (Acp.Conversation.itemKey index)
-            (Acp.Conversation.Rendered.described doc)).shift
-        start with
-      text := "" }
-  let targets := within.links.toList.map (targetText ·.target)
-  return s!"item-parts: {within == expected}, links [{", ".intercalate targets}], stops {within.stops.size}"
-
-/-- The check's own package: `test-cursor-to-call [id]`, which reads the
-conversation from acp's store and the row of the call `id`, `call-edit-1`
-with none, from the map of rows `agent-follow-call` reads
-(`Acp.Conversation.Redraw.rowMapFor`: the extents
-record of its buffer, or its render when the record is missing or
-stale), and places the cursor there
-as compile places its followers; `test-probe-folds`, which says the
-focused buffer's foldable ranges, each with its key, its range and whether
-it is folded; `test-probe-place`, which says the focused view's file, or
-its buffer's name, and its cursor's row; `test-probe-jumps`, which says
-the focused window's jump list's last entry, its buffer's name and the row
-its marker is on now (`Marks.offsetOf`); `test-probe-shown [n]`, which says the
-extents record of the conversation `n`, or the focused buffer's;
-`test-probe-revision` and `test-probe-changes <revision>`, which say the
-focused buffer's text revision and its edits since a revision;
-`test-cursor-to-row <row|end|input [n]|marker>` and `test-probe-cursor`,
-which place the focused view's cursor on a row, the transcript's last line,
-into the input region or on the marker's last byte, and say its row;
-`test-probe-scroll` and `test-scroll-to <row|marker>`, which say the focused
-view's scroll anchor, how many rows it shows and whether the transcript's
-last row is among them, and place the anchor on a row or at the marker's
-start, the cursor left as it is; `test-probe-head`, which
-says the byte its cursor's head is at; `test-select <anchor> <head>` and
-`test-probe-selection`, which set the focused view's selection to one
-range and say its ends and the text between them, the head's byte
-included; `test-probe-register`, which says
-the unnamed register, line-wise or not, and its text; `test-probe-parts [face]`,
-which says the focused buffer's spans, or those of one face, links and
-folds; `test-probe-rendered <n> <index>`, which says how many block
-renders the document kept for an item of the conversation `n` has had;
-`test-probe-item-parts <n> <index>`, which says whether the buffer's parts
-over that item's extent are its kept document's, scoped and moved to its
-place, with its link targets and its count of stops; `test-cursor-to-request <conversation> <ticket>`, which reads
-the focused queue's entries from acp's store and the request's row from its
-render (`Acp.Permissions.rowOf`), and places the cursor there likewise;
-`test-probe`, which says the pending tickets, the turn in flight,
-whether the buffer is read-only and the ids of the tool calls the
+/-- The check's own package: `test-probe-folds`, which says the focused
+buffer's foldable ranges, each with its key, its range and whether it is
+folded; `test-probe-place`, which says the focused view's file, or its
+buffer's name, and its cursor's row; `test-probe-jumps`, which says the
+focused window's jump list's last entry, its buffer's name and the row its
+marker is on now (`Marks.offsetOf`); `test-probe-shown [n]`, which says
+whether the focused buffer is the REPL buffer of the conversation `n`, or
+of the focused buffer's; `test-probe-revision`, which says the focused
+buffer's text revision; `test-cursor-to-row <row>` and
+`test-probe-cursor`, which place the focused view's cursor on a row and
+say its row; `test-probe-head`, which says the byte its cursor's head is
+at; `test-probe-register`, which says the unnamed register, line-wise or
+not, and its text; `test-cursor-to-request <conversation> <ticket>`,
+which reads the focused queue's entries from acp's store and the
+request's row from its render (`Acp.Permissions.rowOf`), and places the
+cursor there; `test-probe`, which says the pending tickets, the turn in
+flight, whether the buffer is read-only and the ids of the tool calls the
 conversation keeps shown whole (`Conversation.whole`); an ex name for
-acp's `agent-show-output`, which acp gives none since a span runs it, so a
-check types it with any id or none; `test-probe-conversation <n>`, which says
-the text of the conversation `n` as acp's store holds it, so a check reads a
-conversation that no view shows and tells two conversations of one header
-apart; `test-probe-settings <n>`, which says the agent's settings the
-conversation `n` keeps (`settingsLine`); `test-show-conversation <n>`, which shows the buffer of the conversation
+acp's `agent-show-output`, which acp gives none since a span runs it, so
+a check types it with any id or none; `test-probe-conversation <n>` and
+`test-probe-mirror`, which say the text of the conversation `n`, or of the
+focused buffer's mirror or the newest, as acp's store holds it
+(`mirrorRich`), so a check reads a conversation that no view shows and
+tells two conversations of one header apart; `test-probe-open-fake`,
+which says what the open fake took; `test-probe-settings <n>`, which says
+the agent's settings the conversation `n` keeps (`settingsLine`);
+`test-show-conversation <n>`, which shows the buffer of the conversation
 `n` in the focused view; `test-read-only`, which says whether the focused
-buffer is read-only; `test-store`, which says the number of every conversation in the
-store, of every queue buffer in acp's queue store, of every agents list in its list
-store, the id of every agent whose stall watchdog is armed and the number of
-every agents list with a filter in its filter store; `test-table`, which says each record of the focused buffer's project's agent
-table (`recordLine`); `test-facts`, which says the facts the agents list
-reads of each of those records (`factsLine`); `test-rename <id> <name>` and
-`test-archive <id>`, which rename and archive an agent through
-`Acp.Table.change` directly, which phase 2's restart check keeps; `test-cursor-to-agent <id>`, which places the cursor on the
-agent's first row of the focused agents list, as it is drawn with its
-own filter (`Acp.Table.listed?`, `Acp.Table.rowOf`); and
-`test-to-reachable`, which gives the focused buffer a workspace
-where commands cannot run; `test-jump-back`, which moves the focused view
-one step back through its jump list (`Jumps.move view (-1)`), the core
-call the Vim scheme's `C-o` (evil's `jump-backward`) makes, since the test
+buffer is read-only; `test-store`, which says the number of every
+conversation in the store, of every queue buffer in acp's queue store, of
+every agents list in its list store, the id of every agent whose stall
+watchdog is armed and the number of every agents list with a filter in its
+filter store; `test-table`, which says each record of the focused
+buffer's project's agent table (`recordLine`); `test-facts`, which says
+the facts the agents list reads of each of those records (`factsLine`);
+`test-rename <id> <name>` and `test-archive <id>`, which rename and
+archive an agent through `Acp.Table.change` directly, which phase 2's
+restart check keeps; `test-cursor-to-agent <id>`, which places the cursor
+on the agent's first row of the focused agents list, as it is drawn with
+its own filter (`Acp.Table.listed?`, `Acp.Table.rowOf`);
+`test-to-reachable`, which gives the focused buffer a workspace where
+commands cannot run; `test-jump-back`, which moves the focused view one
+step back through its jump list (`Jumps.move view (-1)`), the core call
+the Vim scheme's `C-o` (evil's `jump-backward`) makes, since the test
 scheme binds no jump key; `test-probe-prompt`, which says the open
 prompt's label; `test-probe-prompt-text`, which says the open prompt's
-label and the text its minibuffer holds; `test-probe-candidates`, which says the open prompt's label
-and its candidates, each `text=label`; `test-probe-mode-line`, which says
-the texts of the fields `acp`'s segment `agent-settings` gives for the
-focused buffer; `test-probe-transient`, which says the transient open
-under `transient-api`'s fake, each row's key, description and what it
-shows, an inactive row marked (`transientLine`); `test-probe-input`, which
-says the focused buffer's input
-region, where the cursor's head is against it and how many parts reach
-into it; `test-edit <start> <stop> <text>`, which replaces a range of the
-focused buffer's text as a command's edit, so the core's read-only guard
-looks at it; and `test-drop-shown`, which drops the focused conversation's
-extents record, so its next redraw is whole. -/
+label and the text its minibuffer holds; `test-probe-candidates`, which
+says the open prompt's label and its candidates, each `text=label`;
+`test-probe-mode-line`, which says the texts of the fields `acp`'s segment
+`agent-settings` gives for the focused buffer; and
+`test-probe-transient`, which says the transient open under
+`transient-api`'s fake, each row's key, description and what it shows, an
+inactive row marked (`transientLine`). -/
 def probePackage : Package :=
   { name := "acp-test"
     setup := do
@@ -603,20 +453,14 @@ def probePackage : Package :=
           let some [number] := (wordsOf call).mapM String.toNat? | message "conversation: none"
           let some conversation ←
             Acp.Conversation.conversation? number | message "conversation: none"
-          let text :=
-            AcpTest.textRows
-              (Acp.Conversation.render (← Acp.Conversation.chosenView) (← keptOf conversation)
-                  conversation).1
+          let text := AcpTest.textRows (mirrorRich (← Acp.Conversation.chosenView) conversation)
           message s!"conversation: {" | ".intercalate text.toList}"
       exCommand conversationProbe conversationProbe (takes := .text)
       commandWith mirrorProbe fun call => do
           let shown ← Acp.Conversation.ofBuffer? call.target.window.buffer
           let newest := (← Acp.Conversation.conversations).back?
           let some conversation := shown.orElse fun _ => newest | message "mirror: none"
-          let text :=
-            AcpTest.textRows
-              (Acp.Conversation.render (← Acp.Conversation.chosenView) (← keptOf conversation)
-                  conversation).1
+          let text := AcpTest.textRows (mirrorRich (← Acp.Conversation.chosenView) conversation)
           message s!"mirror: {" | ".intercalate text.toList}"
       commandWith openFakeProbe fun _ => do
           let requests :=
@@ -645,20 +489,6 @@ def probePackage : Package :=
       commandWith readOnlyProbe fun call => do
           let readOnly := ((← editorState).buffer? call.target.window.buffer).any (·.readOnly)
           message s!"read-only {readOnly}"
-      commandWith cursorToCall fun call => do
-          let some conversation ← Acp.Conversation.ofBuffer? call.target.window.buffer | return
-          let id :=
-            match wordsOf call with
-            | [id] => id
-            | _ => "call-edit-1"
-          let view ← Acp.Conversation.chosenView
-          let map :=
-            Acp.Conversation.Redraw.rowMapFor view (← keptOf conversation) conversation
-              (← Acp.Conversation.shown? conversation.number)
-          let some row := map.findIdx? (· == some id) | return
-          let offset ← call.target.buffer.text.offsetOf ⟨row, 0⟩
-          Jumps.placeCursor call.target.window.id offset
-      exCommand cursorToCall cursorToCall (takes := .text)
       commandWith foldsProbe fun call => do
           let some buffer := (← editorState).buffer? call.target.window.buffer
             | message "folds: none"
@@ -693,135 +523,30 @@ def probePackage : Package :=
             | _ =>
               pure ((← Acp.Conversation.ofBuffer? call.target.window.buffer).map (·.number))
           let some number := number? | message "shown: none"
-          let some shown ← Acp.Conversation.shown? number |
-            -- A chat's conversation is a mirror: its buffer is the REPL's,
-            -- and nothing of the old renderer is kept for it.
-            match ← Acp.Conversation.conversation? number with
-            | some conversation =>
-              if
-                  conversation.repl.isSome &&
-                    conversation.buffer == some call.target.window.buffer.index then
-                message s!"shown: conversation {number}, its REPL buffer"
-              else
-                message "shown: none"
-            | none =>
+          match ← Acp.Conversation.conversation? number with
+          | some conversation =>
+            if
+                conversation.repl.isSome &&
+                  conversation.buffer == some call.target.window.buffer.index then
+              message s!"shown: conversation {number}, its REPL buffer"
+            else
               message "shown: none"
-          message
-              s!"shown: conversation {number}, wrote {shown.wrote.toList}, header {shown.wroteHeader}, items {shown.items.size}"
+          | none =>
+            message "shown: none"
       exCommand shownProbe shownProbe (takes := .text)
       commandWith revisionProbe fun call => do
           message s!"revision: {← call.target.buffer.text.revision}"
-      commandWith changesProbe fun call => do
-          let some [revision] := (wordsOf call).mapM String.toNat? | message "changes: none"
-          let patch ← call.target.buffer.text.changesSince revision
-          let edits :=
-            patch.edits.toList.map fun edit =>
-              s!"{edit.old.start}-{edit.old.stop}>{edit.new.start}-{edit.new.stop}"
-          message s!"changes: [{", ".intercalate edits}]"
-      exCommand changesProbe changesProbe (takes := .text)
       commandWith cursorToRow fun call => do
-          let id := call.target.window.buffer
-          let text := call.target.buffer.text
-          let offset ←
-            match wordsOf call with
-            | ["end"] =>
-              let (count, _) ←
-                Acp.Generated.followedLines id text Acp.Conversation.Input.markerBytes
-              text.offsetOf ⟨count - 1, 0⟩
-            | ["input"] =>
-              text.byteLength
-            | ["input", bytes] =>
-              pure ((← id.generatedEnd text) + bytes.toNat?.getD 0)
-            | ["marker"] =>
-              pure ((← id.generatedEnd text) - 1)
-            | [word] =>
-              text.offsetOf ⟨word.toNat?.getD 0, 0⟩
-            | _ =>
-              return
+          let some [row] := (wordsOf call).mapM String.toNat? | return
+          let offset ← call.target.buffer.text.offsetOf ⟨row, 0⟩
           Jumps.placeCursor call.target.window.id offset
       exCommand cursorToRow cursorToRow (takes := .text)
-      commandWith scrollProbe fun call => do
-          let id := call.target.window.buffer
-          let text := call.target.buffer.text
-          let (_, transcriptEnd) ←
-            Acp.Generated.followedLines id text Acp.Conversation.Input.markerBytes
-          let last := (transcriptEnd.getD (← text.byteLength)) - 1
-          let anchor ← call.target.anchor
-          let top ← text.pointOf anchor.offset
-          let row ← Acp.Generated.cursorRow call.target.window.id text
-          let said ←
-            call.target.onArea fun area => do
-                let rows ← area.rows anchor.offset
-                let lastStart ← area.rowStart last
-                let shown := Acp.Generated.Follow.shown (rows.map (·.start)) lastStart
-                return s!"scroll: top {top.row}:{top.column}, rows {rows.size}, end shown {shown}, cursor {(row.map toString).getD "none"}"
-          message (said.getD "scroll: not laid out")
-      commandWith scrollTo fun call => do
-          let id := call.target.window.buffer
-          let text := call.target.buffer.text
-          let offset ←
-            match wordsOf call with
-            | ["marker"] =>
-              pure ((← id.generatedEnd text) - Acp.Conversation.Input.markerBytes)
-            | [word] =>
-              text.offsetOf ⟨word.toNat?.getD 0, 0⟩
-            | _ =>
-              return
-          call.target.scrollTo offset
-      exCommand scrollTo scrollTo (takes := .text)
-      commandWith inputProbe fun call => do
-          let id := call.target.window.buffer
-          let text := call.target.buffer.text
-          let some buffer := (← editorState).buffer? id | message "input: none"
-          let start ← id.generatedEnd text
-          let length ← text.byteLength
-          let region ← text.slice start length
-          let head ←
-            match ← Links.headOf call with
-            | some head =>
-              pure (if start ≤ head then s!"{head - start}" else s!"before {start - head}")
-            | none =>
-              pure "none"
-          let past (stop : Nat) : Bool := start < stop
-          let parts :=
-            (buffer.spans.filter (past ·.stop)).size + (buffer.links.filter (past ·.stop)).size +
-              (buffer.folds.filter (past ·.stop)).size +
-              (buffer.stops.filter (start ≤ ·.offset)).size +
-              (buffer.indents.filter (past ·.stop)).size
-          message
-              s!"input: from {start}, length {length}, text {regionText region}, head {head}, parts {parts}"
-      commandWith editName fun call => do
-          let start :: stop :: rest := wordsOf call | return
-          let some start := start.toNat? | return
-          let some stop := stop.toNat? | return
-          call.target.buffer.text.replaceRange start stop (" ".intercalate rest)
-      exCommand editName editName (takes := .text)
-      commandWith dropShownName fun call => do
-          let some conversation ← Acp.Conversation.ofBuffer? call.target.window.buffer | return
-          Acp.Conversation.dropShown conversation.number
       commandWith cursorProbe fun call => do
           let row ← Acp.Generated.cursorRow call.target.window.id call.target.buffer.text
           message s!"cursor: {(row.map toString).getD "none"}"
       commandWith headProbe fun call => do
           let head ← Links.headOf call
           message s!"head: {(head.map toString).getD "none"}"
-      commandWith selectName fun call => do
-          let some [anchor, head] := (wordsOf call).mapM String.toNat? | return
-          let view := call.target.window.id
-          if let .ok selection← view.selection then
-            discard <|
-                view.select
-                  { selection with
-                    ranges := #[⟨anchor, head⟩], primary := 0 }
-      exCommand selectName selectName (takes := .text)
-      commandWith selectionProbe fun call => do
-          let text := call.target.buffer.text
-          let .ok selection ← call.target.window.id.selection | message "selection: none"
-          let some range := selection.ranges[selection.primary]? | message "selection: none"
-          let stop := min (← text.byteLength) (max range.anchor range.head + 1)
-          let covered ← text.slice (min range.anchor range.head) stop
-          message
-              s!"selection: {range.anchor}-{range.head} [{" | ".intercalate (covered.splitOn "\n")}]"
       commandWith registerProbe fun _ => do
           match (← editorState).register? Register.unnamedName with
           | some register =>
@@ -829,28 +554,6 @@ def probePackage : Package :=
                 s!"register: {if register.linewise then "linewise" else "charwise"} {" | ".intercalate (register.text.splitOn "\n")}"
           | none =>
             message "register: none"
-      commandWith partsProbe fun call => do
-          let some buffer := (← editorState).buffer? call.target.window.buffer
-            | message "parts: none"
-          let spans : Array Decoration :=
-            match wordsOf call with
-            | [face] => buffer.spans.filter fun (span : Decoration) => span.face == ⟨face⟩
-            | _ => buffer.spans
-          message
-              s!"parts: spans {rangesText (spans.map fun span => (span.start, span.stop))}, links {rangesText (buffer.links.map fun link => (link.start, link.stop))}, folds {rangesText (buffer.folds.map fun fold => (fold.start, fold.stop))}"
-      exCommand partsProbe partsProbe (takes := .text)
-      commandWith renderedProbe fun call => do
-          let some (_, id, index) ← itemOf? call | message "rendered: none"
-          match ← id.document? (Acp.Conversation.itemKey index) with
-          | some doc =>
-            message s!"rendered: {doc.rendered}"
-          | none =>
-            message "rendered: none"
-      exCommand renderedProbe renderedProbe (takes := .text)
-      commandWith itemPartsProbe fun call => do
-          let some (conversation, id, index) ← itemOf? call | message "item-parts: none"
-          message (← itemPartsText conversation id index)
-      exCommand itemPartsProbe itemPartsProbe (takes := .text)
       commandWith probeName fun call => do
           let some conversation ←
             Acp.Conversation.ofBuffer? call.target.window.buffer | message "probe: none"
@@ -1051,16 +754,6 @@ def bufferLines (session : Session) (start : String) : IO (Array String) := do
             return ((text.splitOn "\n").toArray.popWhile (·.isEmpty))
   return #[]
 
-/-- The rows of `lines` before the last that starts with the input region's
-marker, and the rows from it on; all of `lines` and none when no row
-starts with it. -/
-def splitAtMarker (lines : Array String) : Array String × Array String :=
-  let marker := Acp.Conversation.Input.marker.text
-  let rows := (List.range lines.size).filter fun row => (lines[row]?.getD "").startsWith marker
-  match rows.getLast? with
-  | some row => (lines.extract 0 row, lines.extract row lines.size)
-  | none => (lines, #[])
-
 /-- The transcript of the focused buffer's conversation, a line a row: its
 mirror in acp's store, as the chosen view renders it (`test-probe-mirror`,
 the module docs), or the newest conversation's when the focused buffer is
@@ -1074,12 +767,6 @@ def conversationLines (session : Session) : IO (Array String) := do
     return (rows.toString.splitOn " | ").toArray
   | none =>
     return #[]
-
-/-- The input area the scene shows in a view of the conversation buffer, a
-line a row: the marker's row, the region's first, then the region's
-others. -/
-def inputLines (session : Session) : IO (Array String) := do
-  return (splitAtMarker (← bufferLines session s!"{Acp.defaultAgent} in ")).2
 
 /-- Opens the marker file, starts a session and steps to rest: the session
 open and its job parked on `next`. -/
@@ -1160,23 +847,11 @@ def pressLocal (session : Session) (suffix : String) : IO Unit := do
   discard <| session.handled
   session.step
 
-/-- The ranges `test-probe-parts` says the focused buffer's links cover, as
-it says them in `echo`. -/
-def linkRanges (echo : String) : Array (Nat × Nat) :=
-  match echo.splitOn "links [" with
-  | _ :: rest :: _ =>
-    let inside := (rest.splitOn "]").headD ""
-    ((inside.splitOn ", ").filterMap fun range =>
-        match range.splitOn "-" with
-        | [start, stop] => do
-          return (← start.toNat?, ← stop.toNat?)
-        | _ => none).toArray
-  | _ => #[]
-
-/-- Steps the session to rest, moves the clock a pause, and steps again. -/
+/-- Steps the session to rest, and steps again: a batch the first step's
+work posted is applied by the second. No clock moves: no job of the stage
+pauses between batches (the module docs). -/
 def settledAfter (session : Session) : IO Unit := do
   session.step
-  session.clock.advance Acp.Conversation.batchPause
   session.step
 
 /-- The echo area's text after `test-store`. -/

@@ -1,11 +1,7 @@
 import Acp.Chat
 import Acp.ClaudeCode
-import Acp.Conversation.History
-import Acp.Conversation.Input
 import Acp.Conversation.Navigate
 import Acp.Conversation.OpenUrl
-import Acp.Conversation.Redraw
-import Acp.Conversation.Rendered
 import Acp.Conversation.Settings
 import Acp.Conversation.SettingsMenu
 import Acp.Conversation.State
@@ -27,19 +23,21 @@ import ReplApi.Open
 import TransientApi
 
 /-!
-# Sessions and the conversation buffer
+# Sessions and the chat's commands
 
-A session with an agent in one of the current project's workspaces, and
-the conversation buffer that shows it (`docs/design/agent-hosting.md`,
-"Sessions and the conversation, as built"). Written over the editor API
-and `agents-api` alone: the service is reached through `AgentsApi.Job`, by
-its name, so this module imports nothing of the crate's binding
-(`Acp.Real`), and `acp`'s tests run it with no Rust.
+A session with an agent in one of the current project's workspaces, shown
+in a REPL buffer on acp's backend, and the commands that act on it
+(`docs/design/agent-hosting.md`, "Sessions and the conversation, as
+built", "The chat on the REPL, as built"). The buffer itself, its input
+region, its history, its redraw item by item, its Markdown and its follow
+rule are the REPL's (`docs/design/repl.md`); acp keeps a mirror of each
+session in its store (`Acp/Chat.lean`), which the commands, the queue, the
+agents list and the settings read. Written over the editor API and
+`agents-api` alone: the service is reached through `AgentsApi.Job`, by its
+name, so this module imports nothing of the crate's binding (`Acp.Real`),
+and `acp`'s tests run it with no Rust.
 
-## The chat is a REPL buffer (repl-mode phase 6)
-
-An agent's chat is a REPL buffer on acp's backend (`Acp/Repl.lean`;
-docs/design/agent-hosting.md, "The chat on the REPL, as built"):
+## The chat is a REPL buffer
 
 - **`agent-start`** resolves the workspace, the agent and the first prompt
   as below, mints the agent table's record's id, then asks the REPL to
@@ -56,14 +54,13 @@ docs/design/agent-hosting.md, "The chat on the REPL, as built"):
   opener `agent-visit`: always a new REPL buffer, its fresh mirror saved
   and its record marked resuming only once the buffer is made, a refusal
   said under `agent-visit` and the record left as it was.
-- **A REPL buffer's mirror** is marked so (`chat`) as soon as the REPL has
-  made its buffer, before its session's open is posted and linked, and
-  every command below dispatches on that mark, never on the link: in the
-  window before the link the aliases run the REPL's commands (a prompt is
-  queued by the REPL until its session starts), and `agent-stop` ends the
-  mirror at once, the session its open then names stopped, never run
-  (`Acp.Repl.relink`).
-- **The commands the REPL owns** are aliases in a REPL buffer of a mirror:
+- **A REPL buffer's mirror** is saved as soon as the REPL has made its
+  buffer, before its session's open is posted and linked, and the commands
+  below find it in its buffer, never by the link: in the window before the
+  link the aliases run the REPL's commands (a prompt is queued by the REPL
+  until its session starts), and `agent-stop` ends the mirror at once, the
+  session its open then names stopped, never run (`Acp.Repl.relink`).
+- **The commands the REPL owns** are aliases in the mirror's REPL buffer:
   `agent-prompt [text]` runs `repl-send <text>`, so a prompt sent mid-turn
   is queued, and asks `Prompt: ` with no text; `agent-send-input` runs
   `repl-send`; `agent-cancel` `repl-interrupt`; `agent-previous-prompt` and
@@ -78,15 +75,10 @@ docs/design/agent-hosting.md, "The chat on the REPL, as built"):
   starts `acp-repl-show-output`; an answer of a mirror's request goes
   through `Acp.Repl.answer`; and `agent-stop` starts `acp-repl-halt`, the
   backend's own stop, so the REPL shows the session's end and the buffer
-  stays. Settings, the settings transient and URLs work over the mirror as
-  over the chat's conversation.
+  stays. Settings, the settings transient and URLs work over the mirror.
 - **Closing** a REPL buffer orders the stop through the REPL, which ends
   the pump and its child and audits the stop's tickets; acp's hook only
   drops the mirror and records the record stopped, `buffer closed`.
-
-The buffer `agent-conversation` the sections below describe, its job
-`agent-session` and its posts `agent-opened` and `agent-events` stay in the
-tree and registered until phase 7, and no command reaches them (D16).
 
 ## The commands
 
@@ -95,24 +87,23 @@ tree and registered until phase 7, and no command reaches them (D16).
   own with none. It refuses a buffer with no workspace, a workspace whose
   location cannot run commands, and an agent name nobody registered
   (`Acp.defaultAgent`, `claude-code`, unless config replaced it). Otherwise
-  it makes the conversation and its buffer, shows it where the display
-  rules say for the opener `agent-start`, its cursor at the start of the
-  input region, and starts the job `agent-session` keyed
-  `agent-session <n>`. A package runs it with a start request
+  it asks the REPL to open the chat's buffer, as above, shown where the
+  display rules say for the opener `agent-start`. A package runs it with a
+  start request
   (`AgentsApi.start`, `agents-api`'s `AgentsApi/Start.lean`), whose
   arguments name the root, the agent and a first prompt: the session is
   that agent's, in the workspace of the calling buffer's project at that
-  root, and the first prompt is sent once the session has opened, through
-  `agent-prompt`'s path (`sendPrompt`), and never before. A blank first
+  root, and the first prompt is the open's first input, which the REPL
+  sends once the session has started, and never before. A blank first
   prompt is refused. The workspace is resolved, and every refusal said, by
   `agents-api` (`AgentsApi.startingWorkspace`, `StartRefusal.describe`),
   typed or requested, so the words are one function's. A request that
   names an item (`AgentsApi.SessionItem`) has it kept in the session's
-  record and its conversation, whose header shows its label; a typed
+  record and its conversation, and the agents list shows its label; a typed
   `agent-start` names none. A request may give no first prompt, which
   sends none; may name the session, a name kept as its record's user's
-  name (`AgentRecord.userName`) and in its conversation, whose header
-  shows it and which the agents list shows as its name; and may ask that
+  name (`AgentRecord.userName`) and in its conversation, which the agents
+  list shows as its name; and may ask that
   the conversation not be shown (`visit` false), so its buffer is made
   and the focused view and its cursor are left where they were. A typed
   `agent-start` gives no prompt and no name, and is shown.
@@ -125,33 +116,14 @@ tree and registered until phase 7, and no command reaches them (D16).
   **`agent-new-start-background`** (`s`) ask for the session the values
   they are handed describe with `AgentsApi.start` (`launch`), never
   through `agent-start` directly, so the launcher is a front end to the
-  start request: `RET` shows the conversation, its cursor at the start of
-  the input region, and `s` shows nothing. Neither sends a prompt, and
+  start request: `RET` shows the chat, and `s` shows nothing. Neither sends a prompt, and
   neither has an ex name.
-- **`agent-prompt [text]`**, in a conversation buffer: sends the text as a
-  prompt, or asks `Prompt: ` for one. It refuses before the session is
-  open, and while a prompt is on its way or a turn is in flight. The prompt
-  is shown at once, and labelled with its turn by the service's reply.
-- **`agent-send-input`** (localleader `s`), in a conversation buffer: sends
-  the input region's text, trimmed of surrounding whitespace, as
-  `agent-prompt` sends a prompt (`sendPrompt`, one path), so its refusals
-  are `agent-prompt`'s, word for word; once the order started, the region
-  is emptied. A blank region says there is no prompt. On any refusal the
-  region is left as it was (`Acp/Conversation/Input.lean`).
-- **`agent-previous-prompt`** and **`agent-next-prompt`** (localleader
-  `P` and `N`, agent-chat-interface phase 8), in a conversation buffer:
-  walk the input region through the conversation's history of sent
-  prompts, its prompt items with consecutive duplicates collapsed
-  (`Acp/Conversation/History.lean`). The first puts the prompt sent before
-  the one shown in the region, the newest first; the second the next newer
-  one, and past the newest the text the region held before the walk
-  began. Each puts the cursor at the region's end and sends nothing. At
-  either end each says there is no earlier or no newer prompt and leaves
-  the region as it was. A send, or an edit in the region, ends the walk.
-- **`agent-activate`**, the mode's `activate`: with the cursor in the input
-  area, the marker's row or the region, it runs `agent-send-input`;
-  anywhere else `agent-follow-call`, whose messages it keeps. It has no ex
-  name.
+- **`agent-prompt [text]`**, **`agent-send-input`** (localleader `s` of
+  the REPL), **`agent-previous-prompt`** and **`agent-next-prompt`**, in a
+  conversation's buffer: the REPL's aliases above. `agent-prompt` with no
+  text asks `Prompt: ` for one.
+- **`agent-activate`**, the minor mode's `activate`, as above. It has no
+  ex name.
 - **`agent-answer <ticket> <option-id>`**: answers a pending permission
   request with one of the options it offered, and refuses anything else
   without sending; once the service took the answer the ticket is shown
@@ -161,11 +133,11 @@ tree and registered until phase 7, and no command reaches them (D16).
   not split; typed, its one text is split at spaces. A REPL item's option
   spans run it with a third argument, the REPL session's number, which
   answers that session's request instead (`Acp/Repl.lean`).
-- **`agent-cancel`**: cancels the turn in flight, or says there is none.
-- **`agent-stop`**: cancels the session's job by its key, which ends its
-  child, and notes `session stopped`.
-- **`agent-follow-call`**, which the mode's `activate` runs off the input
-  area: follows the location of
+- **`agent-cancel`**: runs `repl-interrupt`, as above.
+- **`agent-stop`**: stops the session through the backend's own stop, as
+  above, and notes `session stopped`.
+- **`agent-follow-call`**, which `agent-activate` runs on a tool call's
+  row: follows the location of
   the tool call on the cursor's row as its span does (`callTarget`,
   through `Links.followTarget`), so the place it leaves goes on the jump
   list and the file is visited in the editor. It is how `RET` follows a
@@ -173,23 +145,23 @@ tree and registered until phase 7, and no command reaches them (D16).
   is no tool call on the line; on a call with no location, that it names
   no file; and on one whose first location's path is relative, that the
   path is not absolute and so cannot be opened.
-- **`agent-show-output <id>`**, run by a tool call's hidden-lines span:
-  shows the call `id` of the buffer's conversation whole, for good
-  (`Conversation.shownWhole`), rewriting that call's item alone; it
-  refuses an id that is no tool call of the conversation.
-- **`agent-next-turn`** and **`agent-previous-turn`**, the mode's
-  `nextItem` and `previousItem`: put the cursor on the first byte of the
-  next turn, or of the one before it, a turn starting at a prompt or a
-  replayed user's message; **`agent-next-code`** and
-  **`agent-previous-code`** (localleader `]` and `[`): the same over code
-  blocks, the fenced blocks of the prompts and messages, revealing the
-  landing; **`agent-copy-code`** (localleader `y`): sets the unnamed
+- **`agent-show-output <id> [n]`**, run by a tool call's hidden-lines
+  span with the REPL session `n`: shows the call `id` whole, for good,
+  through `acp-repl-show-output`, which replaces that call's item; typed
+  with the id alone, of the buffer's mirror's session, it says the session
+  is not open yet when it has none, and refuses an id that is no tool call
+  of the conversation.
+- **`agent-next-turn`** and **`agent-previous-turn`**: the REPL's turn
+  keys, as above; **`agent-next-code`** and **`agent-previous-code`**
+  (localleader `]` and `[`): put the cursor on the first byte of the next
+  code block, or of the one before it, the code folds of the buffer's
+  Markdown items, revealing the landing; **`agent-copy-code`** (localleader
+  `y`): sets the unnamed
   register (`Register.unnamedName`) to the code block on the cursor's row,
   without its fence lines, line-wise, so `p` puts it. None wraps; at
-  either end each says there is no turn or code block after or before the
+  either end each says there is no code block after or before the
   cursor, and off a block the copy says there is none at the cursor. A
-  move is no jump. Where they are is read as `agent-follow-call` reads
-  rows (`Acp/Conversation/Navigate.lean`, `Redraw.startsFor`).
+  move is no jump (`Acp/Conversation/Navigate.lean`).
 - **`agent-open-url <url>`** and its continuation
   **`agent-open-url-confirm <answer> <url>`**, run by a guarded URL link
   of an agent's text (agent-chat-interface phase 6;
@@ -246,8 +218,8 @@ changes no text and writes nothing.
 Only `agent-set-option` and `agent-settings-apply` send a configuration
 option, and only `agent-settings-apply` sends a mode, each on the user's
 order: the session keeps the mode and the settings the user's Claude
-settings give it until the user sets one, and the buffer shows the mode the
-session reports. Each order's `agent-send` carries the name of the command
+settings give it until the user sets one, and the REPL's status shows the
+mode the session reports. Each order's `agent-send` carries the name of the command
 that sent it, under which a refused set of a setting or of the mode is said
 (`Settings.refused?`).
 
@@ -260,80 +232,17 @@ once the conversation has ended, or while a resumed one has no session
 yet. The package registers the mode-line segment `agent-settings`, which
 draws them (`Settings.segment`), and the core's default listing names it.
 
-## The jobs, and one post a batch
+## The orders
 
-The session job (`agent-session`, registered over `AgentsApi.Agent` so its
-work sees the registered agents) opens the session, or loads it given a
-session id, posts `agent-opened` with whether it loaded and with the first
-prompt a start request gave it, if any, which it carries in its arguments
-and hands the editor thread only in that post, once the service answered
-the open (`agent-opened` then sends it; a refused open posts no opening,
-so no prompt goes out), and loops on
-`next`: each batch, everything the service held when it was taken,
-becomes **one** post of `agent-events`, stamped with the job clock's time
-for the stall watchdog, so one turn of the loop and one scene; after each post it waits `batchPause` on the job clock (`sleep`,
-the fake clock on a stepped host), so a session posts at most about twenty
-times a second, each post carrying everything since the last take. It
-ends on the session's end or a refusal, noting how. Each order goes out
-from a job of its own (`agent-send`), whose reply is applied by its
-command.
+A setting's set and a mode go out from a job of their own (`agent-send`),
+whose reply is applied by its command; a prompt, a cancel and an answer of
+a REPL session go through the REPL and acp's backend (`Acp/Repl.lean`).
 
-## The buffer
+## The stores
 
-Read-only, named `*agent: <agent> <label>*` or the first free name of it,
-in the session's workspace, in the major mode `agent-conversation`. Its
-text is the conversation rendered by the view chosen at
-`AgentsApi.ConversationView` (`Acp/Conversation/Render.lean`), each item's
-rich-text description in turn. It is written whole once, when the buffer
-is made or a session is resumed into it, and after that spliced item by
-item (`Acp/Conversation/Redraw.lean`, `Acp.Generated.splice`): each change
-rewrites only what changed between the conversation before and after it,
-so a chunk rewrites its message, a tool call or a request for its full
-output its item, a usage, title or mode event the header, and a new item
-is appended at the end; folding a call writes nothing, and a rewritten
-call keeps its fold's state by its key.
-What the buffer shows is recorded as extents, the bytes and rows of the
-header and of each item (`shownStore`), which the next redraw plans from
-and `agent-follow-call` reads its map of rows from (`Redraw.rowMapFor`, a fresh
-render's when the record is missing or stale), and the turn and code-block
-commands their items' starts (`Redraw.startsFor`); a record that disagrees with
-the buffer is written whole again. Its prompts and messages are their
-rendered Markdown (`Acp/Conversation/Rendered.lean`): before each write the
-items it writes (`Redraw.renders`) are rendered through the core's
-rendered-markdown view, each item's document kept on the buffer under
-`item <i>` and extended on a chunk, so a streamed reply renders only its
-tail's blocks; a refused parse shows the text as it is.
-
-The transcript is followed by the input region's marker, `-- prompt: `,
-with no line feed, the last of the generated part, and the buffer's
-editable tail starts at the marker's end (`makeBuffer` gives it a tail from
-0, which the first write moves there): the input region is whatever the
-user types after the marker (agent-chat-interface phase 7;
-`Acp/Conversation/Input.lean`). The transcript is planned over the
-generated part's end (`BufferId.generatedEnd`), new items inserted before
-the marker, so no write reaches the region, and the region keeps its text
-across every write. It is never rendered as Markdown and holds no part.
-The prompts sent from it, and with `agent-prompt`, are its history, which
-`P` and `N` walk it through (phase 8): the walk is kept in `walkStore` by
-the conversation's number, and closing the buffer drops it too.
-
-Around each write, a view whose cursor is on the transcript's last line
-follows the transcript's end; one in the input area, on the marker's row
-or in the region, stays where it was against the region; every other keeps
-its cursor's row, clamped to the transcript (`Acp.Generated.keepingCursors`,
-its `trailer` the marker). A view that follows, on the last line or in the
-input area, also has its scroll placed so that the transcript's newest row
-is shown, and every other keeps its top row (agent-chat-interface phase 9,
-`Acp.Generated`'s "What a view shows"). `agent-start` (unless a start request asks not to visit), and a resume
-into a new buffer, put the cursor of the view that shows the buffer at
-the start of the input region (`displayInRegion`), so it follows from the session's
-first output. Closing it cancels the session's job and drops
-its conversation and its record (`BuffersApi.Closing`); the region's
-unsent text goes with it.
-
-The conversations and their records are kept in unscoped stores (`store`,
-`shownStore`, `Acp/Conversation/Store.lean`), so they survive a reload of
-config.
+The conversations, each a REPL session's mirror, are kept in an unscoped
+store (`store`, `Acp/Conversation/Store.lean`), so they survive a reload
+of config.
 
 ## The agent table, the list and resume
 
@@ -427,13 +336,13 @@ agents list` elsewhere.
   (`answerTicket`), by the conversation and the ticket together.
 - **The policy** chosen at `AgentsApi.PermissionPolicy` decides each
   request a batch leaves pending, once, as the batch is applied
-  (`agent-events`; `Acp/Permissions/Policy.lean`): to ask, which sends
-  nothing, or one of the request's own options, sent by `agent-send` with
-  the origin `policy`. A batch with no request decides nothing.
+  (`acp-repl-events`; `Acp/Permissions/Policy.lean`): to ask, which sends
+  nothing, or one of the request's own options, sent by `acp-repl-answer`
+  with the origin `policy`. A batch with no request decides nothing.
 - **The audit log**: each request is recorded `asked` and `decided` as its
-  batch is applied, `withdrawn` by a cancel, `answered` or `refused` by
-  `agent-send`'s reply with who answered, and `closed` when its conversation
-  ends with it pending (`Acp/Permissions/Audit.lean`, written by
+  batch is applied, `withdrawn` by a cancel, `answered` or `refused` by the
+  answer's reply (`acp-repl-sent`) with who answered, and `closed` when its
+  session ends with it pending (`Acp/Permissions/Audit.lean`, written by
   `Acp.Permissions.audit`).
 -/
 
@@ -477,18 +386,6 @@ def cancelName : String :=
 /-- The name of the command that stops the session. -/
 def stopName : String :=
   "agent-stop"
-
-/-- The name of the command the session job posts its opened session to. -/
-def openedName : String :=
-  "agent-opened"
-
-/-- The name of the command the session job posts each batch to. -/
-def eventsName : String :=
-  "agent-events"
-
-/-- The name of the job that runs a session. -/
-def sessionJob : String :=
-  "agent-session"
 
 /-- The name of the job that sends a session an order. -/
 def sendJob : String :=
@@ -552,10 +449,6 @@ restarts their clock. -/
 def listRefreshName : String :=
   "agent-list-refresh"
 
-/-- The name of the conversation buffer's major mode. -/
-def modeName : String :=
-  "agent-conversation"
-
 /-- The name of the command that sets one of the session's settings. -/
 def setOptionName : String :=
   "agent-set-option"
@@ -572,91 +465,6 @@ def settingLabel : String :=
 def promptLabel : String :=
   "Prompt: "
 
-/-- How long the session job waits after posting a batch before it takes the
-next, in milliseconds: so it takes at most once a pause. -/
-def batchPause : Nat :=
-  50
-
-/-- The most batches a session takes: more than any session lives for. -/
-def takeLimit : Nat :=
-  1000000000
-
-/-- The key the session job of the conversation `number` runs under. -/
-def sessionKey (number : Nat) : String :=
-  s!"{sessionJob} {number}"
-
-/-! ## The conversations and their buffers -/
-
-/-- Writes `conversation`'s buffer again (the module docs): what changed
-since `previous`, as the buffer's record says it shows it
-(`Redraw.plan`), or the whole of it with no `previous` or no record
-(`Redraw.whole`), and keeps the record of what it then shows. The prompts
-and messages it writes (`Redraw.renders`) are rendered as Markdown first,
-each from the document the buffer keeps for it
-(`Acp/Conversation/Rendered.lean`). Its plan is over the generated part,
-the transcript then the input region's marker, so the region is never
-written. A view whose cursor is on the transcript's last line follows its
-end, one in the input area stays where it was against the region, and
-every other keeps its cursor's row, clamped to the transcript. A view that
-follows, on the last line or in the input area, also has its scroll placed
-so that the transcript's newest row is shown, and every other keeps its
-top row. -/
-def redraw (previous : Option Conversation) (conversation : Conversation) : EditorM Unit := do
-  let some index := conversation.buffer | return
-  let id : BufferId := ⟨index⟩
-  let .ok text ← id.text | return
-  let generatedLength ← id.generatedEnd text
-  let view ← chosenView
-  let record ← shown? conversation.number
-  let rendered ←
-    Rendered.renderItems id conversation
-        (Redraw.renders previous record conversation generatedLength)
-  let made :=
-    match previous, record with
-    | some before, some shown => Redraw.plan view rendered before shown conversation generatedLength
-    | _, _ => Redraw.whole view rendered conversation generatedLength
-  Generated.splice id (made.writes.map fun write => (write.start, write.stop, write.piece))
-      (follow := true) (trailer := Input.markerBytes)
-  saveShown made.shown
-
-/-- Makes a conversation buffer called `name` in `workspace` (the module
-docs): read-only, with an editable tail from 0, which its first write moves
-to the input region's marker's end, and in the mode `agent-conversation`.
-None when the buffer could not be made. -/
-def makeBuffer (name : String) (workspace : Workspace) : EditorM (Option BufferId) := do
-  let .ok id ← createBuffer name "" | return none
-  discard <| id.setReadOnly true
-  discard <| id.setEditableFrom (some 0)
-  Workspace.setBufferWorkspace id workspace.location
-  discard <| id.setMajorMode modeName
-  return some id
-
-/-- The input region of the buffer `id` (`Acp/Conversation/Input.lean`):
-the byte it starts at, the generated part's end, and its text; none for a
-buffer with no editable tail. -/
-def Input.regionOf (id : BufferId) : EditorM (Option (Nat × String)) := do
-  let some buffer := (← editorState).buffer? id | return none
-  if buffer.editableFrom.isNone then
-    return none
-  let start ← id.generatedEnd buffer.text
-  return some (start, ← buffer.text.slice start (← buffer.text.byteLength))
-
-/-- Replaces the input region of the buffer `id` with `text`, as a
-command's edit, which starts at the boundary and so is the tail's; nothing
-for a buffer with no editable tail. -/
-def Input.replaceRegion (id : BufferId) (text : String) : EditorM Unit := do
-  let some (start, _) ← Input.regionOf id | return
-  let .ok held ← id.text | return
-  held.replaceRange start (← held.byteLength) text
-
-/-- Records in the audit log that `conversation`'s pending tickets are
-closed, for `reason`, unless it has ended already: whoever ends a
-conversation closes its tickets, once. Its session's end that comes as a
-batch closes them as the batch is audited (`Permissions.recordsOf`). -/
-def closeTickets (conversation : Conversation) (reason : String) : EditorM Unit := do
-  if conversation.ended.isNone then
-    Permissions.audit (Permissions.closedRecords conversation reason)
-
 /-! ## The jobs and the commands they hand the loop -/
 
 /-- The arguments `agent-send` is started with: the conversation, the
@@ -665,88 +473,6 @@ order. -/
 def sendArguments (number session : Nat) (origin : Permissions.Origin) (sender : String)
     (order : Order) : List Argument :=
   [.nat number, .nat session, .str origin.word, .str sender] ++ Request.orderArguments order
-
-/-- The command a finished session job hands the loop: how the session
-ended is kept and noted, and its pending tickets audited closed unless the
-conversation has ended already (`closeTickets`): the batch of its end, or
-`agent-stop`, closed them. -/
-def endedCommand (number : Nat) (how : String) : EditorM Unit := do
-  if let some conversation← conversation? number then
-    closeTickets conversation (Permissions.endedReason how)
-  Acp.Table.change number #[.stopped how]
-  update number fun conversation =>
-      { conversation.closePending with
-            ended := conversation.ended.orElse fun _ => some how, turn := none }.noted
-        s!"session ended: {how}"
-
-/-- The ending of the session's end, if `batch` holds it. -/
-def endingOf (batch : Batch) : Option Ending :=
-  batch.events.findSome? fun event =>
-    match event with
-    | .ended how => some how
-    | _ => none
-
-/-- The session job's arguments: the conversation `number`, the agent's name,
-the root, the session id to load, if any, and the first prompt, if any. -/
-def sessionArguments (number : Nat) (agent root : String)
-    (sessionId? firstPrompt? : Option String) : List Argument :=
-  [.nat number, .str agent, .str root] ++ Arguments.optionalString sessionId? ++
-    Arguments.optionalString firstPrompt?
-
-/-- The session job's arguments read back (`sessionArguments`). -/
-def sessionArguments? :
-    List Argument → Option (Nat × String × String × Option String × Option String)
-  | .nat number :: .str agent :: .str root :: rest => do
-    let (sessionId?, rest) ← Arguments.optionalString? rest
-    let (firstPrompt?, rest) ← Arguments.optionalString? rest
-    if rest.isEmpty then
-      some (number, agent, root, sessionId?, firstPrompt?)
-    else
-      none
-  | _ => none
-
-/-- The session job (the module docs): opens the session of the agent named
-in its arguments among `agents`, in its root, or, given a session id, loads
-that session from the agent's own store; posts it, with its first prompt,
-if it has one, and posts each batch, waiting `batchPause` on the job clock
-after each. The first prompt goes to the editor thread only in the post of
-the opened session, so it is sent after the open and once. -/
-def sessionWork (agents : Array Agent) (arguments : List Argument) : Work := fun _ => do
-  let some (number, name, root, sessionId?, firstPrompt?) := sessionArguments? arguments
-    |
-    throw
-        s!"{sessionJob}: its arguments are not a conversation, an agent, a root, maybe a session and maybe a first prompt"
-  let some agent := Agent.choose agents name
-    | return endedCommand number s!"no agent named {name}"
-  let reply ←
-    match sessionId? with
-    | none =>
-      AgentsApi.Job.open agent root
-    | some sessionId =>
-      AgentsApi.Job.load agent root sessionId
-  match reply with
-  | .error refusal =>
-    let failed :=
-      if sessionId?.isSome then "the session did not resume" else "the session did not open"
-    return endedCommand number s!"{failed}: {refusal.describe}"
-  | .ok opened =>
-    post
-        { command := openedName,
-          arguments :=
-            .nat number ::
-              .bool sessionId?.isSome ::
-              (Arguments.optionalString firstPrompt? ++ opened.toArguments) }
-    for _ in [0:takeLimit] do
-      match ← AgentsApi.Job.next opened.session with
-      | .error refusal =>
-        return endedCommand number refusal.describe
-      | .ok batch =>
-        post
-            { command := eventsName, arguments := .nat number :: .nat (← now) :: batch.toArguments }
-        if let some how := endingOf batch then
-          return endedCommand number how.describe
-        sleep batchPause
-    return endedCommand number s!"no end after {takeLimit} batches"
 
 /-- The command a finished `agent-send` hands the loop: the reply to `order`,
 given by `origin` and sent by the command `sender`, applied to the
@@ -808,21 +534,6 @@ def sendOrder (name : String) (conversation : Conversation) (order : Order)
   | .ok () =>
     return true
 
-/-- `agent-events`: the conversation and a batch of its session's events,
-applied; each request it leaves pending decided by the policy and audited,
-and a chosen answer sent (the module docs). -/
-def eventsCommand (call : Call) : EditorM Unit := do
-  let .nat number :: .nat time :: rest := call.arguments | return
-  let some batch := Batch.ofArguments? rest | return
-  update number (·.applyBatch batch)
-  Acp.Table.change number (#[.heardAt time] ++ batch.events.map .event)
-  let some conversation ← conversation? number | return
-  for (request, option) in ← Permissions.settle conversation batch do
-    discard <| sendOrder answerName conversation (.answer request.ticket option.id) .policy
-  -- Closed once audited: `recordsOf` read them pending.
-  if (endingOf batch).isSome then
-    update number (·.closePending)
-
 /-! ## The user's commands -/
 
 /-- What `agent-start` was asked by `call`, as a start request
@@ -839,16 +550,6 @@ def startAsked (call : Call) : Option String × Start :=
       | .str text :: _ => if text.trimAscii.isEmpty then none else some text.trimAscii.toString
       | _ => none
     (named, { root := named.getD "" })
-
-/-- Displays the new conversation buffer `id` for the command `opener` acting
-on the view `asking` (`BufferId.display`), with the cursor of the view it is
-shown in at the start of the input region, so that view follows the
-session's output from its first and the user can type at once (the module
-docs, "The buffer"). -/
-def displayInRegion (id : BufferId) (asking : ViewId) (opener : String) : EditorM Unit := do
-  let .ok view ← id.display asking opener | return
-  let .ok text ← id.text | return
-  Jumps.placeCursor view (← id.generatedEnd text)
 
 /-- The REPL backend a session of the agent `agent` runs on: the one named
 after it, when one is registered, else Claude Code's, which acp always
@@ -921,39 +622,6 @@ def ofCall? (name : String) (call : Call) : EditorM (Option Conversation) := do
     message s!"{name}: {call.target.buffer.name} is not a conversation buffer"
     return none
 
-/-- Sends `text` as `conversation`'s prompt, or says under `agent-prompt`
-why it may not be: the session is not open yet, or a turn is in flight.
-Once its order started, the prompt is shown. Whether it started: the one
-path of `agent-prompt` and `agent-send-input`. -/
-def sendPrompt (conversation : Conversation) (text : String) : EditorM Bool := do
-  if conversation.session.isNone then
-    message s!"{promptName}: the session is not open yet"
-    return false
-  if conversation.busy then
-    message s!"{promptName}: a turn is in flight"
-    return false
-  if ← sendOrder promptName conversation (.prompt text) then
-    update conversation.number (·.prompted text)
-    Acp.Table.change conversation.number #[.prompted]
-    return true
-  return false
-
-/-- `agent-opened`: the conversation, the first prompt the session was
-started with, if any, and its opened session. The opening is applied, and
-then a first prompt is sent through `sendPrompt`, the one path of
-`agent-prompt`: it is carried nowhere else, so it goes out once, and only
-now that the session is open. A loaded session is sent none. -/
-def openedCommand (call : Call) : EditorM Unit := do
-  let .nat number :: .bool loaded :: rest := call.arguments | return
-  let some (firstPrompt?, rest) := Arguments.optionalString? rest | return
-  let some opened := Opened.ofArguments? rest | return
-  update number (·.opened opened loaded)
-  Acp.Table.change number #[if loaded then .resumed opened.sessionId else .opened opened.sessionId]
-  if let some text := firstPrompt? then
-    unless loaded do
-      if let some conversation← conversation? number then
-        discard <| sendPrompt conversation text
-
 /-- Runs the REPL's command `name` with `arguments` on `call`'s target: an
 alias of the chat's command in a REPL buffer (the module docs). -/
 def replAlias (name : String) (arguments : List Argument) (call : Call) : EditorM Unit :=
@@ -962,14 +630,11 @@ def replAlias (name : String) (arguments : List Argument) (call : Call) : Editor
 /-- `agent-prompt` (the module docs): the text is its first argument; an
 answer of its prompt comes back with `true` after it. -/
 def promptCommand (call : Call) : EditorM Unit := do
-  let some conversation ← ofCall? promptName call | return
+  let some _ ← ofCall? promptName call | return
   match call.arguments with
   | .str text :: rest =>
     if !text.trimAscii.isEmpty then
-      if conversation.chat then
-        replAlias ReplApi.sendName [.str text] call
-      else
-        discard <| sendPrompt conversation text
+      replAlias ReplApi.sendName [.str text] call
     else
       if rest matches .bool true :: _ then
         message s!"{promptName}: no prompt"
@@ -983,62 +648,28 @@ where
   ask : EditorM Unit :=
     discard <| prompt promptLabel { command := promptName, arguments := [.bool true] }
 
-/-- `agent-send-input` (the module docs): sends the input region's text,
-trimmed (`Input.promptOf?`), as `agent-prompt` sends a prompt, its
-refusals `agent-prompt`'s, and once the order started empties the region.
-A blank region says there is no prompt; on any refusal the region is left
-as it was. -/
+/-- `agent-send-input` (the module docs): runs `repl-send`, which sends the
+REPL's input region. -/
 def sendInputCommand (call : Call) : EditorM Unit := do
-  let some conversation ← ofCall? sendInputName call | return
-  if conversation.chat then
-    replAlias ReplApi.sendName [] call
-    return
-  let id := call.target.window.buffer
-  let some (_, region) ← Input.regionOf id | message s!"{promptName}: no prompt"
-  let some text := Input.promptOf? region | message s!"{promptName}: no prompt"
-  if ← sendPrompt conversation text then
-    Input.replaceRegion id ""
+  let some _ ← ofCall? sendInputName call | return
+  replAlias ReplApi.sendName [] call
 
-/-- One press of the prompt history's walk under `name`: `step` decides
-from the conversation's items, the walk it holds and the region's text
-(`Acp/Conversation/History.lean`); a shown text replaces the region, the
-cursor goes to the region's end and the walk is kept, or dropped once it
-ended; a refusal leaves the region, the cursor and the walk as they are. -/
-def walkHistory (name : String) (step : Conversation → Option History.Walk → String → History.Step)
-    (call : Call) : EditorM Unit := do
-  let some conversation ← ofCall? name call | return
-  if conversation.chat then
-    replAlias
-        (if name == previousPromptName then ReplApi.previousInputName else ReplApi.nextInputName) []
-        call
-    return
-  let id := call.target.window.buffer
-  let some (start, region) ← Input.regionOf id | message s!"{name}: no input region"
-  match step conversation (← walk? conversation.number) region with
-  | .show text walk =>
-    Input.replaceRegion id text
-    Jumps.placeCursor call.target.window.id (start + text.utf8ByteSize)
-    match walk with
-    | some walk =>
-      saveWalk walk
-    | none =>
-      dropWalk conversation.number
-  | .noEarlier =>
-    message s!"{name}: no earlier prompt"
-  | .noNewer =>
-    message s!"{name}: no newer prompt"
+/-- One press of the prompt history's walk under `name`: runs the REPL's
+`alias`, which walks its input region through its history. -/
+def walkHistory (name alias : String) (call : Call) : EditorM Unit := do
+  let some _ ← ofCall? name call | return
+  replAlias alias [] call
 
 /-- `agent-previous-prompt` (localleader `P`, the module docs): puts the
 prompt sent before the one shown in the input region, the newest first. -/
 def previousPromptCommand (call : Call) : EditorM Unit :=
-  walkHistory previousPromptName
-    (fun conversation => History.previous conversation.number conversation.items) call
+  walkHistory previousPromptName ReplApi.previousInputName call
 
 /-- `agent-next-prompt` (localleader `N`, the module docs): puts the next
 newer sent prompt in the input region, and past the newest the text it held
 before the walk began. -/
 def nextPromptCommand (call : Call) : EditorM Unit :=
-  walkHistory nextPromptName (fun conversation => History.next conversation.items) call
+  walkHistory nextPromptName ReplApi.nextInputName call
 
 /-- Answers the permission request `ticket` of `conversation` with the
 option `optionId`, the user's answer, or says under `name` why not: the
@@ -1396,21 +1027,13 @@ def settingsApplyCommand (call : Call) : EditorM Unit := do
 
 /-- `agent-cancel` (the module docs). -/
 def cancelCommand (call : Call) : EditorM Unit := do
-  let some conversation ← ofCall? cancelName call | return
-  if conversation.chat then
-    replAlias ReplApi.interruptName [] call
-    return
-  if conversation.turn.isSome then
-    discard <| sendOrder cancelName conversation .cancel
-  else
-    message s!"{cancelName}: no turn in flight"
+  let some _ ← ofCall? cancelName call | return
+  replAlias ReplApi.interruptName [] call
 
 /-- Stops the session of `conversation`: a REPL session's by the backend's
-own stop (`acp-repl-halt`), so the REPL shows its end; a REPL buffer's
-mirror no session of which is linked yet is ended now, and its session
-is stopped when its open is posted (`Acp.Repl.relink`); otherwise cancels
-its job by its key, which ends its child, closes its pending tickets and
-notes `session stopped`. The one path of `agent-stop` and
+own stop (`acp-repl-halt`), so the REPL shows its end; a mirror no session
+of which is linked yet is ended now, and its session is stopped when its
+open is posted (`Acp.Repl.relink`). The one path of `agent-stop` and
 `agent-list-stop`. -/
 def stopConversation (conversation : Conversation) : EditorM Unit := do
   if let some session := conversation.repl then
@@ -1420,20 +1043,10 @@ def stopConversation (conversation : Conversation) : EditorM Unit := do
     | .ok () =>
       pure ()
     return
-  if conversation.chat then
-    if let some (after, changes) :=
-        Acp.Repl.onStoppedUnlinked conversation Permissions.stoppedReason then
-      update conversation.number fun _ => after
-      Acp.Table.change conversation.number changes
-    return
-  cancelJob (sessionKey conversation.number)
-  closeTickets conversation Permissions.stoppedReason
-  Acp.Table.change conversation.number #[.stopped "session stopped"]
-  update conversation.number fun conversation =>
-      { conversation.closePending with
-            ended := conversation.ended.orElse fun _ => some "stopped", turn := none
-            awaiting := false }.noted
-        "session stopped"
+  if let some (after, changes) :=
+      Acp.Repl.onStoppedUnlinked conversation Permissions.stoppedReason then
+    update conversation.number fun _ => after
+    Acp.Table.change conversation.number changes
 
 /-- `agent-stop` (the module docs). -/
 def stopCommand (call : Call) : EditorM Unit := do
@@ -1587,30 +1200,13 @@ def callNamed? (conversation : Conversation) (id : String) : Option ToolCall :=
     | _ => none
 
 /-- The conversation of `call`'s buffer and the tool call on its cursor's
-row: in a REPL buffer, the call of a fold covering the row
-(`Acp.Repl.callAt`); otherwise read from the map of rows of what the buffer
-shows (`Redraw.rowMapFor`); or none, and what `name` says, off a call. -/
+row, the call of a fold covering the row (`Acp.Repl.callAt`); or none, and
+what `name` says, off a call. -/
 def callAtCursor (name : String) (call : Call) : EditorM (Option (Conversation × ToolCall)) := do
   let some conversation ← ofCall? name call | return none
   let row ← Generated.cursorRow call.target.window.id call.target.buffer.text
-  if conversation.chat then
-    let covered ← call.target.window.buffer.foldsCovered
-    match (row.bind (Acp.Repl.callAt covered ·)).bind (callNamed? conversation) with
-    | some held =>
-      return some (conversation, held)
-    | none =>
-      message s!"{name}: no tool call on this line"
-      return none
-  -- A fresh render's rows are the buffer's: its prompts and messages as
-  -- the documents its buffer keeps describe them.
-  let kept ←
-    match conversation.buffer with
-    | some index =>
-      Rendered.kept ⟨index⟩ conversation
-    | none =>
-      pure Rendered.none
-  let map := Redraw.rowMapFor (← chosenView) kept conversation (← shown? conversation.number)
-  match (row.bind (map[·]?)).join.bind (callNamed? conversation) with
+  let covered ← call.target.window.buffer.foldsCovered
+  match (row.bind (Acp.Repl.callAt covered ·)).bind (callNamed? conversation) with
   | some held =>
     return some (conversation, held)
   | none =>
@@ -1633,39 +1229,27 @@ def followCallCommand (call : Call) : EditorM Unit := do
   | none, none =>
     message s!"{followCallName}: the tool call names no file"
 
-/-- `agent-activate`, the activate of the minor mode `agent-chat` and of the
-conversation mode (the module docs): in a REPL buffer, follows the tool
-call on the cursor's row (`agent-follow-call`), and anywhere else runs
-`repl-activate`, so the REPL's region still sends. In the old buffer:
-with the cursor's head in the input area, at or after the transcript's end
-(`Input.inInput`), sends the region (`sendInputCommand`); anywhere else
-follows the tool call on its row (`followCallCommand`), so its messages are
-`agent-follow-call`'s. -/
+/-- `agent-activate`, the activate of the minor mode `agent-chat` (the
+module docs): follows the tool call on the cursor's row
+(`agent-follow-call`), and anywhere else runs `repl-activate`, so the
+REPL's region still sends; in a buffer that is no conversation's it says
+so, as `agent-follow-call` does. -/
 def activateCommand (call : Call) : EditorM Unit := do
-  if let some conversation← ofBuffer? call.target.window.buffer then
-    if conversation.chat then
-      let row ← Generated.cursorRow call.target.window.id call.target.buffer.text
-      let covered ← call.target.window.buffer.foldsCovered
-      if (row.bind (Acp.Repl.callAt covered ·)).isSome then
-        followCallCommand call
-      else
-        replAlias ReplApi.activateName [] call
-      return
-  let text := call.target.buffer.text
-  let (_, transcriptEnd?) ← Generated.followedLines call.target.window.buffer text Input.markerBytes
-  match ← Links.headOf call, transcriptEnd? with
-  | some head, some transcriptEnd =>
-    if Input.inInput head transcriptEnd then
-      sendInputCommand call
-    else
-      followCallCommand call
-  | _, _ =>
+  if (← ofBuffer? call.target.window.buffer).isNone then
+    -- No conversation's: `agent-follow-call` says so.
     followCallCommand call
+    return
+  let row ← Generated.cursorRow call.target.window.id call.target.buffer.text
+  let covered ← call.target.window.buffer.foldsCovered
+  if (row.bind (Acp.Repl.callAt covered ·)).isSome then
+    followCallCommand call
+  else
+    replAlias ReplApi.activateName [] call
 
 /-- `agent-show-output <id> [n]` (the module docs): shows the tool call `id`
 of REPL session `n` whole, as the REPL item's span runs it; typed with only
-the id, of the conversation of the call's buffer, a REPL buffer's by its
-session. -/
+the id, of the REPL session of the call's buffer's mirror, or says the
+session is not open yet when it has none. -/
 def showOutputCommand (call : Call) : EditorM Unit := do
   if let [.str id, .nat session] := call.arguments then
     showWhole session id
@@ -1680,7 +1264,7 @@ def showOutputCommand (call : Call) : EditorM Unit := do
     | some session =>
       showWhole session id
     | none =>
-      update conversation.number (·.shownWhole id)
+      message s!"{showOutputName}: the session is not open yet"
   else
     message s!"{showOutputName}: no tool call {id}"
 where
@@ -1717,37 +1301,12 @@ def previousCodeName : String :=
 def copyCodeName : String :=
   "agent-copy-code"
 
-/-- Where the turns and the code blocks of the conversation of `call`'s
-buffer are (`Acp/Conversation/Navigate.lean`): the byte each turn starts
-at and each code block's range, read from the record of what the buffer
-shows, or a fresh render's (`Redraw.startsFor`), and the documents the
-buffer keeps; or none, and what `name` says, in a buffer that is no
-conversation's. -/
-def landmarks (name : String) (call : Call) : EditorM (Option (Array Nat × Array (Nat × Nat))) := do
-  let some conversation ← ofCall? name call | return none
-  let kept ←
-    match conversation.buffer with
-    | some index =>
-      Rendered.kept ⟨index⟩ conversation
-    | none =>
-      pure Rendered.none
-  let view ← chosenView
-  let starts := Redraw.startsFor view kept conversation (← shown? conversation.number)
-  return some
-      (Navigate.turnStarts conversation starts, Navigate.codeBlocks view kept conversation starts)
-
-/-- Whether `call`'s buffer is a REPL buffer of a mirror. -/
-def inRepl (call : Call) : EditorM Bool := do
-  return (← ofBuffer? call.target.window.buffer).any (·.chat)
-
-/-- The code blocks of `call`'s buffer: a REPL buffer's from its folds
-(`Acp.Repl.codeBlocks`), the old buffer's from its landmarks; or none, and
-what `name` says, in a buffer that is no conversation's. -/
+/-- The code blocks of `call`'s buffer, read from its folds
+(`Acp.Repl.codeBlocks`); or none, and what `name` says, in a buffer that is
+no conversation's. -/
 def codeBlocksOf (name : String) (call : Call) : EditorM (Option (Array (Nat × Nat))) := do
-  let some conversation ← ofCall? name call | return none
-  if conversation.chat then
-    return some (Acp.Repl.codeBlocks (← call.target.window.buffer.foldsCovered))
-  return (← landmarks name call).map (·.2)
+  let some _ ← ofCall? name call | return none
+  return some (Acp.Repl.codeBlocks (← call.target.window.buffer.foldsCovered))
 
 /-- Moves the cursor of `call`'s view to `target`, the first byte of a turn
 or a code block, or says under `name` that there is no `what` `side` the
@@ -1763,25 +1322,17 @@ def moveTo (name what side : String) (reveal : Bool) (call : Call) (target : Opt
   | none =>
     message s!"{name}: no {what} {side} the cursor"
 
-/-- `agent-next-turn`, the mode's `nextItem`: puts the cursor on the first
-byte of the next turn, or says there is none; it never wraps. -/
+/-- `agent-next-turn`: runs the REPL's `repl-next-turn`, which puts the
+cursor on the next turn's input row, or says there is none. -/
 def nextTurnCommand (call : Call) : EditorM Unit := do
-  if ← inRepl call then
-    replAlias ReplApi.nextTurnName [] call
-    return
-  let some (turns, _) ← landmarks nextTurnName call | return
-  let some head ← Links.headOf call | return
-  moveTo nextTurnName "turn" "after" false call (Navigate.after turns head)
+  let some _ ← ofCall? nextTurnName call | return
+  replAlias ReplApi.nextTurnName [] call
 
-/-- `agent-previous-turn`, the mode's `previousItem`: puts the cursor on the
-first byte of the turn before it, or says there is none. -/
+/-- `agent-previous-turn`: runs the REPL's `repl-previous-turn`, which puts
+the cursor on the previous turn's input row, or says there is none. -/
 def previousTurnCommand (call : Call) : EditorM Unit := do
-  if ← inRepl call then
-    replAlias ReplApi.previousTurnName [] call
-    return
-  let some (turns, _) ← landmarks previousTurnName call | return
-  let some head ← Links.headOf call | return
-  moveTo previousTurnName "turn" "before" false call (Navigate.before turns head)
+  let some _ ← ofCall? previousTurnName call | return
+  replAlias ReplApi.previousTurnName [] call
 
 /-- `agent-next-code`: puts the cursor on the first byte of the next code
 block, shown, or says there is none. -/
@@ -1822,59 +1373,17 @@ def copyCodeCommand (call : Call) : EditorM Unit := do
     message s!"{copyCodeName}: no code block at the cursor"
 
 /-- What closing a buffer does: a queue buffer is dropped from the queue
-store; a REPL buffer's mirror is dropped and its record stopped `buffer
-closed`, the REPL's close stopping the session; an old conversation
-buffer's session's job is cancelled, which ends its child, its pending
-tickets audited closed, and its conversation dropped. -/
+store and an agents list from the list store; a REPL buffer's mirror is
+dropped and its record stopped `buffer closed`, the REPL's close stopping
+the session, which ends the pump and audits the stop's tickets. -/
 def closing (id : BufferId) : EditorM Unit := do
   Permissions.closingQueue id
   Acp.Table.closingList id
   let some conversation ← ofBuffer? id | return
-  if conversation.chat then
-    -- The REPL's own close orders the stop, which ends the pump and audits
-    -- the stop's tickets: only the mirror is dropped here.
-    Workspace.setUnscoped store ((← conversations).filter (·.number != conversation.number))
-    dropOpening conversation.number
-    Acp.Table.change conversation.number #[.stopped "buffer closed"]
-    Permissions.redrawQueues
-    return
-  cancelJob (sessionKey conversation.number)
-  closeTickets conversation "buffer closed"
   Workspace.setUnscoped store ((← conversations).filter (·.number != conversation.number))
-  dropShown conversation.number
-  dropWalk conversation.number
   dropOpening conversation.number
   Acp.Table.change conversation.number #[.stopped "buffer closed"]
   Permissions.redrawQueues
-
-/-- The conversation buffer's major mode: `activate` sends the input region
-in the input area and elsewhere follows the location of the tool call on
-the cursor's row (`agent-activate`), `nextItem` and `previousItem` move to
-the next and previous turn, the localleader's `p`, `s`, `c` and `k`
-prompt, send the input region, cancel and stop, its `P` and `N` walk the
-input region back and forward through the sent prompts, its `]`, `[` and `y`
-move to the next and previous code block and copy the one at the cursor, and
-its `o` opens the transient `agent-settings`.
-Its tool calls are folded and unfolded by the core's folds mode, whose
-`toggle` goes before this mode's keymaps in a buffer with foldable
-ranges. -/
-def conversationMode : Editor.Mode :=
-  { name := modeName
-    roles :=
-      [(Role.activate, activateName), (Role.nextItem, nextTurnName),
-        (Role.previousItem, previousTurnName)]
-    locals :=
-      [("p", promptName), ("s", sendInputName), ("P", previousPromptName), ("N", nextPromptName),
-        ("c", cancelName), ("k", stopName), ("]", nextCodeName), ("[", previousCodeName),
-        ("y", copyCodeName), ("o", SettingsMenu.name)]
-    roleDescs :=
-      [(Role.activate, "send the input region, or follow the tool call's location"),
-        (Role.nextItem, "next turn"), (Role.previousItem, "previous turn")]
-    localDescs :=
-      [("p", "prompt the agent"), ("s", "send the input region"), ("P", "previous sent prompt"),
-        ("N", "next sent prompt"), ("c", "cancel the turn"), ("k", "stop the session"),
-        ("]", "next code block"), ("[", "previous code block"), ("y", "copy the code block"),
-        ("o", "agent settings")] }
 
 /-- The agents list's major mode: `activate` and the localleader's `o`
 visit the agent on the cursor's row, `refresh` and `g` write the lists
@@ -1938,8 +1447,6 @@ def setup : SetupM Unit := do
   commandWith nextCodeName nextCodeCommand
   commandWith previousCodeName previousCodeCommand
   commandWith copyCodeName copyCodeCommand
-  commandWith openedName openedCommand
-  commandWith eventsName eventsCommand
   commandWith queueName queueCommand
   commandWith queueAnswerName queueAnswerCommand
   commandWith listName listCommand
@@ -1962,13 +1469,11 @@ def setup : SetupM Unit := do
   TransientApi.define Launcher.transient (provider := some launcherProvider)
   commandWith Launcher.startName (launch true)
   commandWith Launcher.backgroundName (launch false)
-  Extension.workJob AgentsApi.Agent sessionJob sessionWork
   workJob sendJob sendWork
   workJob Permissions.auditJob Permissions.auditWork
   workJob Acp.Table.stallJob Acp.Table.stallWork
   workJob Acp.Table.clockJob Acp.Table.clockWork
   AgentsApi.Table.store.keptAcrossRestart (keep := AgentsApi.Table.keep)
-  defineMode conversationMode
   defineMode Acp.Repl.chatMode
   defineMode permissionsMode
   defineMode listMode

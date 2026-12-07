@@ -36,10 +36,10 @@ that builds the library.
   so a rebuilt library needs no relink.
 - `Acp` is the package's library: the codec of the crate's text
   (`Acp.Codec`), the service over a binding (`Acp.Service`), Claude Code's
-  adapter (`Acp.ClaudeCode`), the sessions and the conversation buffer
+  adapter (`Acp.ClaudeCode`), the sessions and the chat's commands
   (`Acp.Conversation` and the modules under it), the rewrite of a buffer
-  whose text it generates and where its views go around a write
-  (`Acp.Generated` and the module under it), the launcher's transient,
+  whose text it generates, each of its views kept (`Acp.Generated`), the
+  launcher's transient,
   pure (`Acp.Launcher`), the queue of permission
   requests, the policy's application and the audit log (`Acp.Permissions`
   and the modules under it), the agent table, its agents lists, the stall
@@ -48,8 +48,8 @@ that builds the library.
   on the editor thread (`Acp.Chat`), its list of
   packages and its entry module. It requires `repl-api` for the point
   `ReplApi.Backend` it registers a backend at, `buffers-api` for the hook
-  `BuffersApi.Closing`, at which a closed conversation buffer stops its
-  session, and `transient-api` for the transient `agent-settings`, the
+  `BuffersApi.Closing`, at which a closed chat's buffer drops its
+  mirror, and `transient-api` for the transient `agent-settings`, the
   conversation's settings menu, and the transient `agent-new`, the
   launcher (`Acp.Launcher`). `AcpReal` is the Rust-backed binding alone,
   whose `moreLinkObjs` is the glue, so the glue is linked into exactly the
@@ -87,7 +87,7 @@ protocol's model and the contract. -/
 require «repl-api» from ".." / "repl-api"
 
 /-- The interface package of the buffer commands: the hook `BuffersApi.Closing`,
-at which closing a conversation buffer stops its session. -/
+at which closing a chat's buffer drops its mirror. -/
 require «buffers-api» from ".." / "buffers-api"
 
 /-- The interface package of transients: the point the transients
@@ -223,7 +223,7 @@ of the package but its tests and the binding. -/
 @[default_target] lean_lib Acp where
   globs :=
   #[.one `Acp.Codec, .one `Acp.Service, .one `Acp.ClaudeCode, .andSubmodules `Acp.Conversation,
-    .andSubmodules `Acp.Generated, .one `Acp.Launcher, .andSubmodules `Acp.Permissions,
+    .one `Acp.Generated, .one `Acp.Launcher, .andSubmodules `Acp.Permissions,
     .andSubmodules `Acp.Table, .andSubmodules `Acp.Repl, .one `Acp.Chat, .one `Acp.Packages,
     .one `Acp.EditorPackage]
   plugins := lintPlugin
