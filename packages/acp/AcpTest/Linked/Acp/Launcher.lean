@@ -145,12 +145,12 @@ def launcherPackage : Package :=
           message s!"launcher: {rows}" }
 
 /-- Runs `check` over a conversation stage of `Fake.conversation` whose
-project has both checkouts, with `transient-api`'s fake and the check's
-package. -/
+project has both checkouts, with `transient-api`'s fake, the check's
+package and `extra`. -/
 def withLauncher (context : HostContext) (packages : Array Package)
-    (check : Session → Fake → Stage.Fakes → IO Bool) : IO Bool :=
+    (check : Session → Fake → Stage.Fakes → IO Bool) (extra : Array Package := #[]) : IO Bool :=
   withConversation context packages Fake.conversation check (extra :=
-    #[TransientApiTest.fake, launcherPackage]) (attach := launcherAttach) (children :=
+    #[TransientApiTest.fake, launcherPackage] ++ extra) (attach := launcherAttach) (children :=
     launcherChildren)
 
 /-- Runs `check` as `withLauncher` does, with the other project's
