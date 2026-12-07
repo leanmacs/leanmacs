@@ -89,6 +89,7 @@ doubles = { select = [
   "mod:Editor.Completion.StyleContract!",
   "mod:Editor.Config.Elaborator.Contract!",
   "mod:Editor.Display.Contract!",
+  "mod:Editor.Evaluation.Contract!",
   "mod:Editor.Fuzzy.Contract!",
   "mod:Editor.Headless.Journal.Contract!",
   "mod:Editor.Headless.Queue.Contract!",

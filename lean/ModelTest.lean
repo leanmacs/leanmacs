@@ -45,6 +45,7 @@ import ModelTest.Editor.Config.Stores
 import ModelTest.Editor.Display.Contract
 import ModelTest.Editor.Display.Model
 import ModelTest.Editor.DisplayRules
+import ModelTest.Editor.Evaluation.Contract
 import ModelTest.Editor.Evaluation.Model
 import ModelTest.Editor.Event
 import ModelTest.Editor.Ex.Line
@@ -1184,7 +1185,9 @@ moves neither clock and registers no wait. Its evaluation properties
 the runner given a handler over the same model, each with the contract's
 config installed; `evaluationWaitChecks` pins that an evaluation request
 moves neither clock and registers no wait. The evaluation model's own
-language and slots are `evaluationModelChecks`.
+language and slots are `evaluationModelChecks`, and the port's contract
+(`Editor/Evaluation/Contract.lean`) held of the model is
+`evaluationContractChecks`.
 
 The cases that cross the text port and the job port
 (`Editor/File/Cases.lean`) are played here on the two models
@@ -2071,6 +2074,7 @@ def checks : List Check :=
     urlOpenerWaitChecks ++
     evaluationWaitChecks ++
     evaluationModelChecks ++
+    evaluationContractChecks ++
     protocolChecks ++
     waitChecks ++
     activityChecks ++
