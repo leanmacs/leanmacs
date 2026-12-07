@@ -70,8 +70,14 @@ every wait is a step to rest.
   `agent-list!` shows `*agents: every project*`, both projects' sessions
   under `Waiting`, `Working` and `Idle`, each grouped by project in the
   editor's order (criterion 3); `agent-list` with no prefix from the other
-  project's file still lists that project alone; and `o` on the other
-  project's row of the every-project list visits its session.
+  project's file still lists that project alone; `o` on the other
+  project's row of the every-project list visits its session; the list
+  buffer's life: a second `agent-list!` while it is open makes no other
+  list buffer, closing it drops it from the list store, and `agent-list!`
+  then makes a fresh `*agents: every project*` with the same rows; and
+  answering session 3's permission from the open list (`a`) moves row 3
+  from `Waiting` to `Finished, unread`, the list written again over every
+  project (`ListScope.every`).
 - **Supporting**: a load the agent refuses is recorded and tried again by
   the next visit; a resume the REPL refuses (a set with no REPL) is said
   under `agent-visit` and keeps no mirror, the record left as it was; closing a list buffer drops it; `agent-list` refuses a
@@ -792,6 +798,12 @@ def filterChecks (context : HostContext) (packages : Array Package) : List Check
                 reopened == rows)
               s!"rows {rows}; narrowed {narrowed}; held {held}; changed {changed}; refreshed {refreshed}; again {again}; all {all}; not all {notAll}; store {store}; reopened {reopened}" }]
 
+/-- The list buffers' numbers `test-store` says in `said`, as it writes
+them. -/
+def listsOf (said : String) : Array String :=
+  let inside := (((said.splitOn "lists [").getD 1 "").splitOn "]").headD ""
+  if inside.isEmpty then #[] else (inside.splitOn ", ").toArray
+
 /-- The checks of the every-project list (agent-launcher-and-list phase 5,
 the module docs), each over `twoProjectSessions`. -/
 def everyListChecks (context : HostContext) (packages : Array Package) : List Check :=
@@ -852,7 +864,66 @@ def everyListChecks (context : HostContext) (packages : Array Package) : List Ch
             return false
           pressLocal session "o"
           let shown ← echoAfter session shownProbe
-          saw (says shown "shown: conversation 3, its REPL buffer") shown }]
+          saw (says shown "shown: conversation 3, its REPL buffer") shown },
+    { name :=
+        "phase 5 review: a second agent-list! while the every-project list is open makes no other list buffer; closing it drops it from the list store, and agent-list! then makes a fresh *agents: every project* buffer with both projects' rows"
+      run :=
+        withTwoProjects context packages fun session _ _ => do
+          unless ← twoProjectSessions session do
+            return false
+          session.ask [.open opened]
+          session.step
+          unless ← exStepped session Acp.Conversation.listEveryExName do
+            return false
+          let first ← bufferLines session "agents · every project"
+          let held ← storeProbe session
+          unless ← exStepped session Acp.Conversation.listEveryExName do
+            return false
+          let again ← storeProbe session
+          session.ask [.run BuffersApi.closeName]
+          session.step
+          let dropped ← storeProbe session
+          unless ← exStepped session Acp.Conversation.listEveryExName do
+            return false
+          let lines ← bufferLines session "agents · every project"
+          let reopened ← storeProbe session
+          session.ask [.run placeProbe]
+          let place ← session.echo
+          saw
+              ((listsOf held).size == 1 && listsOf again == listsOf held &&
+                (listsOf dropped).isEmpty &&
+                (listsOf reopened).size == 1 &&
+                !first.isEmpty &&
+                lines == first &&
+                says place "place: *agents: every project* ")
+              s!"first {first}; held {held}; again {again}; dropped {dropped}; lines {lines}; reopened {reopened}; place {place}" },
+    { name :=
+        "phase 5 review: answering session 3's permission from the open every-project list moves its row out of Waiting into Finished, unread, the list written again over every project"
+      run :=
+        withTwoProjects context packages fun session _ _ => do
+          unless ← twoProjectSessions session do
+            return false
+          session.ask [.open opened]
+          session.step
+          unless ← exStepped session Acp.Conversation.listEveryExName do
+            return false
+          unless ← exStepped session s!"{cursorToAgent} 3" do
+            return false
+          unless ← exStepped session s!"{Acp.Conversation.listAnswerName} allow-once" do
+            return false
+          settledAfter session
+          let lines ← bufferLines session "agents · every project"
+          saw
+              (lines.extract 0 6 ==
+                  #["agents · every project", "1 waiting · 1 working · 1 idle", "", "Waiting",
+                    "  example", "    1 claude-code 1 claude-code main 1m ? Edit notes.txt"] &&
+                lines.extract 6 9 ==
+                  #["Finished, unread", "  other", "    3 claude-code 3 claude-code main now"] &&
+                lines.extract 9 lines.size ==
+                  #["Working", "  other",
+                    "    4 claude-code 4 claude-code main now 1 in flight (Run the tests)", "Idle",
+                    "  example", "    2 claude-code 2 claude-code main -"])
+              s!"{lines}" }]
 
 /-- Every check of the agent table, list and resume. -/
 def tableChecks (context : HostContext) (packages : Array Package) : List Check :=
