@@ -1,4 +1,4 @@
-import ReplLeanEditor.Session
+import ReplLeanEditor.Service
 
 /-!
 # The Lean editor backend
@@ -9,5 +9,7 @@ in force, inside the editor's own interpreter, through the core's
 evaluation port (`Editor/Evaluation.lean`; docs/design/repl.md, "The Lean
 editor backend"). Its modules:
 
-- `ReplLeanEditor/Session.lean`: a session's pure rules.
+- `ReplLeanEditor/Session.lean`: a session's pure rules;
+- `ReplLeanEditor/Service.lean`: the service `repl-lean-editor`, which
+  holds every session behind one reference.
 -/

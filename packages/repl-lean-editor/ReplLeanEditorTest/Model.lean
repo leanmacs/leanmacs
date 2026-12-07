@@ -1,4 +1,5 @@
 import ReplLeanEditorTest.Check
+import ReplLeanEditorTest.ReplLeanEditor.Service
 import ReplLeanEditorTest.ReplLeanEditor.Session
 
 /-!
@@ -8,12 +9,15 @@ import ReplLeanEditorTest.ReplLeanEditor.Session
 `tools/package-set.sh test`). It links no glue and no Rust archive. It only
 imports the test modules and runs their checks:
 
-- `sessionChecks`: a session's pure rules (`ReplLeanEditor/Session.lean`).
+- `sessionChecks`: a session's pure rules (`ReplLeanEditor/Session.lean`);
+- `serviceChecks`: the service `repl-lean-editor` that holds the sessions
+  (`ReplLeanEditor/Service.lean`): its codec, its waits, and the job
+  port's package contract over the stepped runner's pump.
 -/
 
 /-- Every check of the test driver, in the order they run. -/
 def ReplLeanEditorTest.checks : List ReplLeanEditorTest.Check :=
-  ReplLeanEditorTest.sessionChecks
+  ReplLeanEditorTest.sessionChecks ++ ReplLeanEditorTest.serviceChecks
 
 /-- Runs the checks and prints each that failed; the exit status is 1 when
 one did. -/
