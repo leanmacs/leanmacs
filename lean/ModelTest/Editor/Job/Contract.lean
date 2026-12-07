@@ -1,4 +1,6 @@
 import Editor.Command
+import Editor.Evaluation
+import Editor.Evaluation.Model
 import Editor.File.Model
 import Editor.FileWatch
 import Editor.FileWatch.Model
@@ -24,7 +26,8 @@ import ModelTest.Check
 
 The model tests of `Editor/Job/Contract.lean`: `jobRunnerFailures`,
 `postFailures`, `snapshotJobFailures`, `fuzzyJobFailures`, `urlOpenerJobFailures`,
-`urlOpenerWaitChecks`, `grammarJobFailures`, `fileFailures`,
+`urlOpenerWaitChecks`, `evaluationJobFailures`, `evaluationWaitChecks`,
+`grammarJobFailures`, `fileFailures`,
 `processFailures`, `fileWatchFailures`, `jobModelFailures` and
 `snapshotReadChecks`. The job port's contract is run here against the job model
 and against the runner over its fakes. The root module `ModelTest` runs them;
@@ -186,6 +189,66 @@ against the job model and the runner over the fake clock (`JobContract`,
 "The URL opener", `Editor/Job/Contract.lean`). -/
 def urlOpenerWaitChecks : List Check :=
   [jobModelUrlOpenerWaitCheck]
+
+-- inferred-waits W99: stays (the rig's count and fake clock are the check's own, and the stepped driver moves the clock at its idle)
+set_option linter.inferredWait false in
+/-- The names of the job port's evaluation properties that do not hold of
+the job model given the evaluation model with the contract's config
+installed (`JobContract.evaluationModel`), and of those that do not hold of
+the runner over the fake clock given a handler over the same model
+(`EvaluationModel.handlerOver`). -/
+def evaluationJobFailures : IO (List String) := do
+  let onModel ←
+    JobContract.failures
+        (fun job => pure (job.runModel { evaluation := JobContract.evaluationModel }).1)
+        JobContract.evaluationProperties
+  let onFake ←
+    JobContract.failures
+        (fun job => do
+          let rig ← Rig.new
+          let cell ← IO.mkRef JobContract.evaluationModel
+          runOnFake job
+              (some
+                { rig with
+                  services :=
+                    { rig.services with evaluation := EvaluationModel.handlerOver cell } }))
+        JobContract.evaluationProperties
+  return onModel.map (s!"the job model: {·}") ++
+      onFake.map (s!"the job runner over the fake clock: {·}")
+
+-- inferred-waits W100: stays (the rig's count and fake clock are the check's own, and the stepped driver moves the clock at its idle)
+set_option linter.inferredWait false in
+/-- A check of `evaluationWaitChecks`, a declaration of its own so that the
+allow above it covers it alone. -/
+def jobModelEvaluationWaitCheck : Check :=
+  { name :=
+      "in the job model, an evaluation request leaves the clock where it was; on the runner over the fake clock it registers no wait and starts none on the clock"
+    run := do
+      let job : JobM (Nat × Nat) := do
+        let before ← now
+        discard <| Evaluation.start
+        return (before, ← now)
+      let onModel := modelled job { now := 7, evaluation := JobContract.evaluationModel }
+      let rig ← Rig.new
+      let cell ← IO.mkRef JobContract.evaluationModel
+      let outcome ←
+        runOnFake
+            (do
+              return JobContract.answered (· == JobContract.evaluationGeneration)
+                  (← Evaluation.generation))
+            (some
+              { rig with
+                services := { rig.services with evaluation := EvaluationModel.handlerOver cell } })
+      let state ← rig.clock.state.get
+      return onModel == (.finished (7, 7), 7) && outcome == .finished true &&
+          state.started.isEmpty &&
+          (← rig.services.completions.waiting) == 0 }
+
+/-- The checks of the job port's evaluation request that need equality,
+against the job model and the runner over the fake clock (`JobContract`,
+"Evaluation", `Editor/Job/Contract.lean`). -/
+def evaluationWaitChecks : List Check :=
+  [jobModelEvaluationWaitCheck]
 
 /-- The fixture grammar library as the model's runs name it: a path they
 never read from disk, described by its table

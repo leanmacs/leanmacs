@@ -1,3 +1,4 @@
+import Editor.Evaluation.Model
 import Editor.File.Model
 import Editor.Fuzzy.Contract
 import Editor.Grep.Model
@@ -51,6 +52,11 @@ The URL opener request has one too, `urlOpenerProperties`, before the
 grammar registration's: against the model's opener, against the runner over
 the fake clock given the opener's model, and against the runner given the
 library's recording and failing openers, each read back for what it took.
+The evaluation request has one too, `evaluationProperties`, after the URL
+opener's: against the job model and against the runner over the fake clock
+given a handler over the evaluation model, each with the contract's config
+installed (`evaluationModel`). It reads no language: what Lean makes of an
+input is the evaluation port's own contract (`Editor/Evaluation/Contract.lean`).
 The fuzzy request has one too, `fuzzyProperties`, after them: against the
 model, against the runner over the fake clock given the fuzzy model's
 handler, and against the runner given the library's binding. What needs
@@ -1919,6 +1925,59 @@ def urlOpenerFailures (run : Option String → JobM Bool → IO (Option Bool × 
       return none
     else
       return some s!"{property.name} (held {repr held}, opened {repr opened})"
+
+/-! ## Evaluation
+
+A property of the evaluation request (`JobRequest.evaluation`) is a job
+that asks the port and returns whether it was answered as it should be.
+Whoever runs the list gives the runner a service with the contract's config
+installed (`evaluationModel`: the generation `evaluationGeneration`), and
+the properties ask only what any implementation answers alike: the
+generation, a start, a run of the empty input, which says nothing, and
+releases. -/
+
+/-- The generation of the config the properties' service has installed. -/
+def evaluationGeneration : Nat :=
+  3
+
+/-- The evaluation model with the contract's config installed: the
+generation `evaluationGeneration`, declaring `fromConfig`. -/
+def evaluationModel : EvaluationModel :=
+  EvaluationModel.installed evaluationGeneration #["fromConfig"] {}
+
+/-- Whether a reply was a value `holds` accepts. -/
+def answered {α : Type} (holds : α → Bool) : Except String α → Bool
+  | .ok value => holds value
+  | .error _ => false
+
+/-- The properties every implementation of the job port's evaluation
+request has. -/
+def evaluationProperties : List Property :=
+  [{  name :=
+        "an evaluation request from a job is answered by the service the runner was given: the generation in force, and a start of that generation's environment"
+      holds := do
+        let generation ← Evaluation.generation
+        let started ← Evaluation.start
+        return answered (· == evaluationGeneration) generation &&
+            answered (·.generation == evaluationGeneration) started },
+    { name :=
+        "a run in a job is answered with a fresh slot after it, which the job can release, and a slot released is refused when named again"
+      holds := do
+        let .ok started ← Evaluation.start | return false
+        let .ok outcome ← Evaluation.run started.slot "" | return false
+        let first ← Evaluation.release outcome.after
+        let again ← Evaluation.release outcome.after
+        let kept ← Evaluation.release started.slot
+        return outcome.after != started.slot && outcome.messages.isEmpty &&
+            answered (fun _ => true) first &&
+            !answered (fun _ => true) again &&
+            answered (fun _ => true) kept },
+    { name :=
+        "an evaluation request is answered without a wait on the job clock: the job goes on, and the clock has not gone back across it"
+      holds := do
+        let before ← now
+        let started ← Evaluation.start
+        return before ≤ (← now) && answered (fun _ => true) started }]
 
 /-! ## Grammar registrations
 

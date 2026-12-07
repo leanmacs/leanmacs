@@ -1,5 +1,6 @@
 import Editor.Command
 import Editor.Diff
+import Editor.Evaluation
 import Editor.File
 import Editor.FileWatch
 import Editor.Grep
@@ -269,6 +270,19 @@ the window mode gives the library's binding over the desktop's opener
 (`UrlOpener.Real.system`), and the headless mode none. Its contract is
 `JobContract.urlOpenerProperties`.
 
+Lean's elaborator on the environment of the config in force is one more,
+asked from a job alone, since an elaboration may take as long as Lean
+takes: `JobRequest.evaluation`, whose requests are `EvaluationRequest`s
+(`Editor/Evaluation.lean`), with the operations `Evaluation.generation`,
+`Evaluation.start`, `Evaluation.run` and `Evaluation.release`. Its model is
+`JobModel.evaluation`, an `EvaluationModel`, which answers at once and moves
+no clock; the runner's service is an `EvaluationHandler`
+(`Job.Services.evaluation`), answered on the job's own thread, which is
+`Evaluation.absent` unless the runner is given one: a host over the real
+elaborator gives the adapter its config elaborator hands each install's
+environment to (`Editor/Config/Evaluate.lean`). Its contract is
+`JobContract.evaluationProperties`.
+
 ## The pieces
 
 - the port, here: the requests, the reply to each, the operations a job is
@@ -288,6 +302,8 @@ the window mode gives the library's binding over the desktop's opener
   and the pure model of the registry, `Editor/SyntaxTree/Registration/Model.lean`;
 - the URL opener's requests as data, `Editor/UrlOpener.lean`, and its pure
   model, `Editor/UrlOpener/Model.lean`;
+- the evaluation requests as data, `Editor/Evaluation.lean`, and their pure
+  model, `Editor/Evaluation/Model.lean`;
 - its pure model, `Editor/Job/Model.lean`, which tests run against;
 - its contract, `Editor/Job/Contract.lean`: three lists of properties, of
   the clock, of the file requests and of the process requests, run against
@@ -350,6 +366,10 @@ inductive JobRequest where
   /-- Ask the system's URL opener (`Editor/UrlOpener.lean`): answered on the
   job's own thread once the system has taken the URL or refused it. -/
   | urlOpener (request : UrlOpenerRequest)
+  /-- Ask Lean's elaborator on the environment of the config in force
+  (`Editor/Evaluation.lean`): answered on the job's own thread once the
+  elaboration has ended, or with a refusal. -/
+  | evaluation (request : EvaluationRequest)
   deriving DecidableEq, Repr
 
 /-- The type of the reply to each request: the clock's reading for `now`,
@@ -370,6 +390,7 @@ def JobRequest.Reply : JobRequest → Type
   | .package _ => PackageReply
   | .grammar request => request.Reply
   | .urlOpener request => request.Reply
+  | .evaluation request => request.Reply
 
 /-- The job port: `JobRequest` and the reply to each request. -/
 abbrev jobPort : Port :=
@@ -435,6 +456,28 @@ def readSnapshot (id : SnapshotId) : JobM (Option String) :=
 the system has the request, which is why it is a job's. -/
 def Job.openUrl (url : String) : JobM (Except String Unit) :=
   ExceptT.lift (Program.request (port := jobPort) (.urlOpener (.openUrl url)))
+
+/-- The generation of the config in force (`Editor/Evaluation.lean`): 0
+before any install, or the refusal of a runner with no evaluation. -/
+def Evaluation.generation : JobM (Except String Nat) :=
+  ExceptT.lift (Program.request (port := jobPort) (.evaluation .generation))
+
+/-- A fresh slot holding the environment of the config in force, with that
+config's generation, or why there is none (`Editor/Evaluation.lean`). -/
+def Evaluation.start : JobM (Except String Evaluation.Started) :=
+  ExceptT.lift (Program.request (port := jobPort) (.evaluation .start))
+
+/-- Elaborates `input` on the environment of `slot`, on the job's own thread
+(`Editor/Evaluation.lean`): its messages, a fresh slot holding the
+environment after it, and the program of an `EditorM` term; or the refusal.
+It may take as long as Lean takes, which is why it is a job's. -/
+def Evaluation.run (slot : Evaluation.Slot) (input : String) :
+    JobM (Except String Evaluation.Outcome) :=
+  ExceptT.lift (Program.request (port := jobPort) (.evaluation (.run slot input)))
+
+/-- Lets `slot` go (`Editor/Evaluation.lean`), or the refusal. -/
+def Evaluation.release (slot : Evaluation.Slot) : JobM (Except String Unit) :=
+  ExceptT.lift (Program.request (port := jobPort) (.evaluation (.release slot)))
 
 /-- `program`, a program over the fuzzy port, as one over the job port that
 ends with its value or with the error a fuzzy request was answered: each

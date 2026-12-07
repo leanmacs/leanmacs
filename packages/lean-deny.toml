@@ -69,6 +69,7 @@ doubles = { select = [
   "mod:Editor.Command.Model",
   "mod:Editor.Config.Elaborator.Model",
   "mod:Editor.Diff.Model",
+  "mod:Editor.Evaluation.Model",
   "mod:Editor.Display.Model",
   "mod:Editor.File.Model",
   "mod:Editor.FileWatch.Model",

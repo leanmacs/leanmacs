@@ -355,6 +355,9 @@ has `Fuzzy.absent`, which throws, so a fuzzy request there is answered an
 error, and never a model's order as if it were a library's.
 One that is given no URL opener has `UrlOpener.absent`, which refuses every
 URL, so a host with no window launches nothing.
+One that is given no evaluation service has `Evaluation.absent`, which
+refuses every request, so only a host over the real elaborator evaluates
+Lean (`Editor/Evaluation.lean`).
 
 A snapshot read is answered by `snapshots`, a function from a snapshot's id
 to its text, at once and with no wait. One that is given none answers
@@ -910,6 +913,10 @@ structure Services where
   /-- The system's URL opener. A runner that is given none has
   `UrlOpener.absent`, which refuses every URL. -/
   urlOpener : UrlOpenerHandler := UrlOpener.absent
+  /-- Lean's elaborator on the environment of the config in force. A runner
+  that is given none has `Evaluation.absent`, which refuses every
+  request. -/
+  evaluation : EvaluationHandler := Evaluation.absent
   /-- The text of a snapshot a command took, as the published table holds
   it now (`JobRequest.snapshot`); `none` for an id that names nothing or
   was released. A runner that is given none answers `none` for every id. -/
@@ -1436,6 +1443,14 @@ def answer (handle : Handle) : (request : JobRequest) → BaseIO (Answer request
     -- The opener answers on the job's thread, and may block until the system
     -- has the request; what it throws is a refusal, as a value.
     match ← (handle.services.urlOpener request).toBaseIO with
+    | .ok reply =>
+      return .now reply
+    | .error error =>
+      return .now (request.thrown s!"{error}")
+  | .evaluation request => do
+    -- The elaborator answers on the job's thread, for as long as Lean
+    -- takes; what it throws is a refusal, as a value.
+    match ← (handle.services.evaluation request).toBaseIO with
     | .ok reply =>
       return .now reply
     | .error error =>

@@ -1,3 +1,4 @@
+import Editor.Evaluation.Model
 import Editor.File.Model
 import Editor.FileWatch.Model
 import Editor.Fuzzy.Model
@@ -78,6 +79,10 @@ here.
   the model of the opener (`JobModel.urlOpener`, a `UrlOpenerModel`), which
   records each URL it takes, or refuses every one with the reason a test
   sets.
+- An evaluation request is answered at once, without moving the clock, by
+  the model of Lean's elaborator (`JobModel.evaluation`, an
+  `EvaluationModel`, `Editor/Evaluation/Model.lean`), in which a test
+  installs a config.
 - A package request is answered at once, without moving the clock, by the
   model of package services (`JobModel.packages`, a `PackageModel`): its
   reply, or `noSuchService` for a service it does not know, which by
@@ -138,6 +143,10 @@ structure JobModel where
   /-- The system's URL opener (`Editor/UrlOpener/Model.lean`): what it took,
   and whether it refuses. By default it takes every URL. -/
   urlOpener : UrlOpenerModel := {}
+  /-- Lean's elaborator on the environment of the config in force
+  (`Editor/Evaluation/Model.lean`): the config, and the slots held. By
+  default no config is in force, so a start is refused. -/
+  evaluation : EvaluationModel := {}
 
 namespace JobModel
 
@@ -186,6 +195,9 @@ def handle : (request : JobRequest) → JobModel → request.Reply × JobModel
   | .urlOpener request, model =>
     let (reply, urlOpener) := model.urlOpener.handle request
     (reply, { model with urlOpener })
+  | .evaluation request, model =>
+    let (reply, evaluation) := model.evaluation.handle request
+    (reply, { model with evaluation })
 
 /-- The model once the job has ended: every streaming child it started is
 ended (`ProcessModel.endAll`), as the runner cancels them, every watch
