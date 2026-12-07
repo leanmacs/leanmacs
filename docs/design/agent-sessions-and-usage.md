@@ -375,8 +375,22 @@ Idle
   session not archived, by attention, then by its project's place in the
   editor's order of projects, then by id (`Acp.Table.everyOrder`,
   `packages/acp/Acp/Table/Every.lean`). Restricted to one project it is
-  that project's list order. It is read again at each press, so a visit
-  that marks a finished session seen moves it before the next press.
+  that project's list order. It is read again at each press. A visit
+  marks a finished session seen, which makes it idle and moves it to the
+  order's end, so `}` read over the order as it now stands would skip
+  every session after it (with 1 waiting, 5 finished, 4 working and 2
+  idle, `}` from 1 visits 5, and `}` in 5 would find no next session).
+  *As built* (phase 5 review): `}` and `{` step as a run
+  (`Acp.Table.step`, pure, pinned in acp-test's `everyChecks`). A run
+  holds the session its last step visited and the sessions its steps
+  found finished; while such a session stays idle, a step of the run
+  ranks it as finished, so the run walks the order as it stood: `}` from
+  1 visits 5, 4 and 2, and `{` from 2 visits 4, 5 and 1. A press in a
+  conversation the run's last step did not visit (one reached by
+  `agent-visit`, `w`, `agent-switch` or the buffer list) starts a new run
+  over the order as it stands. A marked session that runs or waits again
+  ranks by its attention. The list itself, `agent-switch` and `w` read
+  the order as it stands.
 - **Where a session is shown.** `agent-switch`, `}`, `{` and `w` show the
   session's REPL buffer in the asking window when no display rule matches
   (the fallback `.focused`), as switching buffers does, so stepping

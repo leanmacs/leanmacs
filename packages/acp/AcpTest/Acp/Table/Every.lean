@@ -18,6 +18,12 @@ phase 5).
 - **Next and previous** (`neighbour`): the sessions either side of one in
   the order, none past either end and none for an id the order does not
   hold.
+- **A run of steps** (`step`, `stepOrder`): over waiting 1, finished 5,
+  working 4 and idle 2, each step marking its session seen as a visit
+  does, `}` from 1 walks 5, 4, 2 and stops, and `{` from 2 walks back 4,
+  5, 1; a press outside the run (none held, or its last step visited
+  another session) ranks 5 as idle; a session the run marked seen that
+  runs again ranks as working.
 - **The waiting sessions** (`firstWaiting`, `otherWaiting`): the first
   waiting session in the order, skipping the one pressed in, none when only
   that one waits, and the count of the others across both projects,
@@ -103,6 +109,43 @@ def everyAttention : Array (String × Array AgentRecord) :=
         records ++
           #[{ agentAt otherProjectRoot 9 with unread := true }, agentAt otherProjectRoot 10])
 
+/-- One project's table holding waiting 1, finished 5, working 4 and idle
+2: the order 1, 5, 4, 2. -/
+def stepTable : Array (String × Array AgentRecord) :=
+  #[("example",
+      #[{ agentAt "/work/example" 1 with pending := #[1] },
+        { agentAt "/work/example" 5 with unread := true },
+        { agentAt "/work/example" 4 with awaiting := true }, agentAt "/work/example" 2])]
+
+/-- `tables` with the record of the agent `id` changed by `change`. -/
+def changedIn (tables : Array (String × Array AgentRecord)) (id : Nat)
+    (change : AgentRecord → AgentRecord) : Array (String × Array AgentRecord) :=
+  tables.map fun (name, records) =>
+    (name, records.map fun record => if record.id == id then change record else record)
+
+/-- The sessions `presses` steps from the agent `start` visit, after or
+before it, with `run` held at the first, each visit marking its session
+seen as `agent-visit` does, stopping at the first press that finds none;
+then the tables and the run after the last. -/
+def stepWalk (tables : Array (String × Array AgentRecord)) (run : Option Acp.Table.Stepping)
+    (start : Nat) (forward : Bool) (presses : Nat) :
+    Array Nat × Array (String × Array AgentRecord) × Option Acp.Table.Stepping :=
+  Id.run do
+    let mut tables := tables
+    let mut run := run
+    let mut current := start
+    let mut visited := #[]
+    for _ in [0:presses] do
+      match Acp.Table.step tables run current forward with
+      | some (placed, next) =>
+        tables := changedIn tables placed.record.id fun record => { record with unread := false }
+        run := some next
+        current := placed.record.id
+        visited := visited.push current
+      | none =>
+        break
+    return (visited, tables, run)
+
 /-- The fields of the segment `agent-waiting` in a window on a buffer that
 holds `locals`, as texts and faces. -/
 def waitingTexts (locals : Array (String × Value)) : Array (String × String) :=
@@ -143,6 +186,28 @@ def everyChecks : List Check :=
               step 6 true == none &&
               step 99 false == none)
             s!"{step 3 true} {step 3 false} {step 2 true} {step 1 false} {step 6 true}" },
+    { name :=
+        "phase 5 review: a run of steps walks every session in the order though a visit marks a finished one seen: } from 1 visits 5, 4, 2 and stops; { from 2 visits 4, 5, 1"
+      run := do
+        let (forward, seen, run) := stepWalk stepTable none 1 true 4
+        let (back, _, _) := stepWalk seen run 2 false 4
+        let fresh := (Acp.Table.step seen none 5 true).map (·.1.record.id)
+        let elsewhere :=
+          (Acp.Table.step seen (some { visited := 4, seen := #[5] }) 5 true).map (·.1.record.id)
+        let restarted := changedIn seen 5 fun record => { record with awaiting := true }
+        let working (forward : Bool) :=
+          (Acp.Table.step restarted (some { visited := 5, seen := #[5] }) 5 forward).map
+            (·.1.record.id)
+        saw
+            (forward == #[5, 4, 2] && run == some { visited := 2, seen := #[5] } &&
+              back == #[4, 5, 1] &&
+              placedIds (Acp.Table.stepOrder seen #[5]) == #[1, 5, 4, 2] &&
+              placedIds (Acp.Table.stepOrder seen #[]) == #[1, 4, 2, 5] &&
+              fresh == none &&
+              elsewhere == none &&
+              working true == some 2 &&
+              working false == some 4)
+            s!"forward {forward}; run {repr run}; back {back}; fresh {fresh}; elsewhere {elsewhere}; working {working true} {working false}" },
     { name :=
         "phase 5: the first waiting session in the order skips the one pressed in, none when only it waits; the count of the other waiting sessions spans both projects and leaves archived ones out"
       run := do

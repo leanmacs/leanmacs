@@ -401,9 +401,12 @@ resume goes through the REPL's open, whose display rules decide.
   `agent-switch: no sessions` and opens no prompt.
 - **`agent-next-session`** and **`agent-previous-session`** (`agent-chat`'s
   localleader `}` and `{`), in a conversation, visit the session after or
-  before it in the order; they do not wrap, and at either end say there is
-  no next or previous session. Outside a conversation they say
-  `<name>: not in an agent conversation`.
+  before it in the order as a run of presses sees it (`Acp.Table.step`,
+  its run kept in `Acp.Table.steppingStore`): a finished session a step
+  visits, and so marks seen, keeps its place for the run's later steps,
+  so repeated presses walk every session; they do not wrap, and at either
+  end say there is no next or previous session. Outside a conversation
+  they say `<name>: not in an agent conversation`.
 - **`agent-next-waiting`** (`agent-chat`'s localleader `w`, and by name
   anywhere) visits the first waiting session in the order other than the
   conversation it is pressed in, or says no other session is waiting.
@@ -1371,14 +1374,17 @@ def switchCommand (call : Call) : EditorM Unit := do
   visitRecord switchName call record (fallback := .focused)
 
 /-- Visits, under `name`, the session after the conversation `call` is in
-in the order across projects, or before it when not `forward` (the module
-docs): in the asking window, unless a display rule says otherwise. Outside
-a conversation, and at either end, says so and visits nothing. -/
+in the order across projects, or before it when not `forward`, as the run
+of steps held sees it (the module docs; `Acp.Table.step`), and keeps the
+run after the step: in the asking window, unless a display rule says
+otherwise. Outside a conversation, and at either end, says so and visits
+nothing. -/
 def stepSession (name : String) (forward : Bool) (call : Call) : EditorM Unit := do
   let some mirror ←
     ofBuffer? call.target.window.buffer | message s!"{name}: not in an agent conversation"
-  match Acp.Table.neighbour (← everyOrderNow) mirror.number forward with
-  | some placed =>
+  match Acp.Table.step (← Acp.Table.everyNamed) (← Acp.Table.stepping) mirror.number forward with
+  | some (placed, run) =>
+    Workspace.setUnscoped Acp.Table.steppingStore (some run)
     visitRecord name call placed.record (fallback := .focused)
   | none =>
     message s!"{name}: no {if forward then "next" else "previous"} session"

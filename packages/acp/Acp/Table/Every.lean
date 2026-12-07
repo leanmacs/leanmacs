@@ -25,6 +25,18 @@ so two projects of one name are never merged.
 - **Next and previous** (`neighbour`): the session after or before one in
   the order; none past either end, and none for a session the order does
   not hold, such as an archived one. They do not wrap.
+- **A run of steps** (`step`, `Stepping`): the conversation's next and
+  previous session step by `neighbour` through the order as a run of
+  presses sees it. A visit marks a finished session seen, which makes it
+  idle and moves it to the order's end, so the order read again at the
+  next press would skip every session after it. A run therefore holds
+  the session its last step visited and the sessions its steps found
+  finished, and ranks each of those, while it stays idle, as finished
+  (`stepRank`, `stepOrder`): repeated `}` walk every session in the order
+  as it stood, and `{` walks back the same way. A press in a conversation
+  the run's last step did not visit starts a new run, which ranks every
+  session by its attention now. A session the run marked seen that runs
+  again, or waits, ranks by its attention.
 - **The waiting sessions**: the first in the order other than the one
   given (`firstWaiting`), which `agent-next-waiting` visits, and how many
   there are (`otherWaiting`), which the status line counts.
@@ -74,13 +86,18 @@ structure Placed where
   /-- Its record. -/
   record : AgentRecord
 
+/-- Whether `a` comes before `b` with each ranked by `rank`: by rank, then
+by project, then by id. -/
+def Placed.rankedBefore (rank : Placed → Nat) (a b : Placed) : Bool :=
+  let rankA := rank a
+  let rankB := rank b
+  rankA < rankB ||
+    rankA == rankB && (a.project < b.project || a.project == b.project && a.record.id < b.record.id)
+
 /-- Whether `a` comes before `b` in the order (the module docs): by
 attention, then by project, then by id. -/
 def Placed.before (a b : Placed) : Bool :=
-  let rankA := a.record.attention.rank
-  let rankB := b.record.attention.rank
-  rankA < rankB ||
-    rankA == rankB && (a.project < b.project || a.project == b.project && a.record.id < b.record.id)
+  Placed.rankedBefore (·.record.attention.rank) a b
 
 /-- Every session of `tables`, each project's name and records in the
 editor's order, archived ones too, each placed by its project. -/
@@ -112,6 +129,42 @@ def neighbour (order : Array Placed) (id : Nat) (forward : Bool) : Option Placed
     none
   else
     order[index - 1]?
+
+/-- A run of steps through the sessions (the module docs): the agent the
+last step visited, and the agents the run's steps found finished and so
+marked seen. -/
+structure Stepping where
+  /-- The agent the last step visited. -/
+  visited : Nat
+  /-- The agents the run's steps found finished, unread, and marked seen. -/
+  seen : Array Nat := #[]
+  deriving DecidableEq, Repr
+
+/-- `placed`'s rank for a step of a run that marked `seen` seen (the module
+docs): finished's while it is one of them and idle, its attention's
+otherwise. -/
+def stepRank (seen : Array Nat) (placed : Placed) : Nat :=
+  if seen.contains placed.record.id && placed.record.attention == .idle then Attention.finished.rank
+  else placed.record.attention.rank
+
+/-- The order a step of a run that marked `seen` seen reads (the module
+docs): `everyOrder`, but each session ranked by `stepRank`. -/
+def stepOrder (tables : Array (String × Array AgentRecord)) (seen : Array Nat) : Array Placed :=
+  ((everyPlaced tables).filter (!·.record.archived)).qsort (Placed.rankedBefore (stepRank seen))
+
+/-- The step from the agent `id` after or before it (the module docs), with
+`run` the run held: the session to visit and the run after the step, or
+none past either end or for a session the order does not hold. The run
+goes on when its last step visited `id`, and a new one starts otherwise. -/
+def step (tables : Array (String × Array AgentRecord)) (run : Option Stepping) (id : Nat)
+    (forward : Bool) : Option (Placed × Stepping) := do
+  let seen :=
+    match run with
+    | some run => if run.visited == id then run.seen else #[]
+    | none => #[]
+  let target ← neighbour (stepOrder tables seen) id forward
+  let seen := if target.record.attention == .finished then seen.push target.record.id else seen
+  pure (target, { visited := target.record.id, seen })
 
 /-- Whether `placed` is waiting and is not the agent `except`. -/
 def waitingOther (except : Option Nat) (placed : Placed) : Bool :=

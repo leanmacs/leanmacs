@@ -159,7 +159,10 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
   says there is no such session (criterion 2); in session 1's buffer `}`
   visits 3, 4 and 2 in the same window, says there is no next session at
   the end, `{` goes back to 4, and `agent-next-session` from a file says it
-  is not in a conversation (criterion 4); `w` goes from 1 to 3 and back,
+  is not in a conversation (criterion 4); once 3's permission is answered,
+  so 3 is finished, `}` from 1 visits 3, which the visit marks seen, then
+  4 and 2, and `{` walks back 4, 3 and 1 (the review's run of steps); `w`
+  goes from 1 to 3 and back,
   `agent-next-waiting` from a file visits 1, and once 3's permission is
   answered `w` says no other session is waiting (criterion 6); and the
   focused view's status line, as the host prints it from the registered
@@ -1535,6 +1538,41 @@ def switchChecks (context : HostContext) (packages : Array Package) : List Check
                 after == views &&
                 says outside "agent-next-session: not in an agent conversation")
               s!"visited {visited}; end {atEnd} {stayed}; back {back}; views {views} {after}; outside {outside}" },
+    { name :=
+        "phase 5 review: } steps through a finished session, which its visit marks seen, on to every session after it, 3, 4 and 2, then says there is no next one; { walks back 4, 3 and 1"
+      run :=
+        withTwoProjects context packages fun session _ _ => do
+          unless ← twoProjectSessions session do
+            return false
+          -- Answering 3's permission ends its turn: 3 is finished, unread,
+          -- and the order is 1, 3, 4, 2.
+          unless ← showingConversation session 3 do
+            return false
+          unless ← exStepped session s!"{Acp.Conversation.answerName} 1 allow-once" do
+            return false
+          settledAfter session
+          unless ← showingConversation session 1 do
+            return false
+          let mut forward := #[]
+          for _ in [0:3] do
+            pressLocal session "}"
+            forward := forward.push (← shownNow session)
+          pressLocal session "}"
+          let atEnd ← session.echo
+          let mut back := #[]
+          for _ in [0:3] do
+            pressLocal session "{"
+            back := back.push (← shownNow session)
+          let shown (all : Array String) (index number : Nat) :=
+            says (all[index]?.getD "") s!"shown: conversation {number},"
+          saw
+              (forward.size == 3 && shown forward 0 3 && shown forward 1 4 && shown forward 2 2 &&
+                says atEnd "agent-next-session: no next session" &&
+                back.size == 3 &&
+                shown back 0 4 &&
+                shown back 1 3 &&
+                shown back 2 1)
+              s!"forward {forward}; end {atEnd}; back {back}" },
     { name :=
         "phase 5's criterion 6: w visits the first other waiting session in the list's order, from 1 to 3 and back; agent-next-waiting from a file visits 1; with no other session waiting w says so and stays"
       run :=

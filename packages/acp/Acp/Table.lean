@@ -90,6 +90,16 @@ list's keys read its rows' records from every project's table, flattened.
 It hides archived sessions, and keeps its filter and its narrowing as any
 list does. `listBufferOf?` never finds it, since it has no workspace.
 
+## The run of steps
+
+The conversation's next and previous session (`agent-next-session`,
+`agent-previous-session`) step through the order as a run
+(`Acp/Table/Every.lean`, `step`), kept in an unscoped store
+(`steppingStore`), for the session alone: the agent the last step visited
+and the agents its steps found finished and so marked seen. A press in the
+conversation the last step visited goes on with it; any other starts a new
+one.
+
 ## The count of waiting sessions
 
 `showWaiting` keeps on the REPL buffer of every chat mirror the value
@@ -237,6 +247,28 @@ def everyListStore : Store (Option Nat) :=
 /-- The every-project list's buffer number, if one is open. -/
 def everyListBuffer : EditorM (Option Nat) := do
   return (← editorState).workspaces.getUnscoped everyListStore
+
+/-- The run of steps the conversation's next and previous session make,
+once one is made, in an unscoped store (the module docs; `Stepping`):
+the agent its last step visited, then those it marked seen. -/
+def steppingStore : Store (Option Stepping) :=
+  { name := "acp-agent-stepping", version := 1, initial := none
+    encode := fun
+      | some run => .list (.nat run.visited :: run.seen.toList.map .nat)
+      | none => .null
+    decode := fun
+      | .list (.nat visited :: seen) =>
+        (seen.mapM fun (item : Value) =>
+              match item with
+              | .nat id => some id
+              | _ => none).map
+          fun (seen : List Nat) => some { visited, seen := seen.toArray }
+      | .null => some none
+      | _ => none }
+
+/-- The run of steps held, if one was made. -/
+def stepping : EditorM (Option Stepping) := do
+  return (← editorState).workspaces.getUnscoped steppingStore
 
 /-- What an agents list shows: one project's sessions, or every
 project's. -/
