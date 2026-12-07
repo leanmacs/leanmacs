@@ -7,4 +7,8 @@ force, through the core's evaluation port (`Editor/Evaluation.lean`).
 Its design record is the section "The Lean editor backend" of
 [repl.md](../../docs/design/repl.md).
 
-Its `lake test` runs a session's pure rules (`sessionChecks`).
+Its `lake test` runs a session's pure rules (`sessionChecks`), the
+service that holds the sessions (`serviceChecks`), repl-api's contract
+over a pure driver of the backend, the service's state and the
+evaluation port's model (`contractChecks`), and what the package
+registers (`packageChecks`).

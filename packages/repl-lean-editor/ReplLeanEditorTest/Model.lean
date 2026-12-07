@@ -1,4 +1,5 @@
 import ReplLeanEditorTest.Check
+import ReplLeanEditorTest.ReplLeanEditor.Backend
 import ReplLeanEditorTest.ReplLeanEditor.Service
 import ReplLeanEditorTest.ReplLeanEditor.Session
 
@@ -12,12 +13,18 @@ imports the test modules and runs their checks:
 - `sessionChecks`: a session's pure rules (`ReplLeanEditor/Session.lean`);
 - `serviceChecks`: the service `repl-lean-editor` that holds the sessions
   (`ReplLeanEditor/Service.lean`): its codec, its waits, and the job
-  port's package contract over the stepped runner's pump.
+  port's package contract over the stepped runner's pump;
+- `contractChecks`: repl-api's contract held of the backend `lean-editor`
+  through a pure driver over the service's state and the evaluation
+  port's model (`ReplLeanEditor/Backend.lean`, `ReplLeanEditor/Evaluate.lean`);
+- `packageChecks`: what the package registers (`ReplLeanEditor/Compiled.lean`).
 -/
 
 /-- Every check of the test driver, in the order they run. -/
 def ReplLeanEditorTest.checks : List ReplLeanEditorTest.Check :=
-  ReplLeanEditorTest.sessionChecks ++ ReplLeanEditorTest.serviceChecks
+  ReplLeanEditorTest.sessionChecks ++ ReplLeanEditorTest.serviceChecks ++
+    ReplLeanEditorTest.contractChecks ++
+    ReplLeanEditorTest.packageChecks
 
 /-- Runs the checks and prints each that failed; the exit status is 1 when
 one did. -/

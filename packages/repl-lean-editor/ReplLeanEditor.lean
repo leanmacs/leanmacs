@@ -1,4 +1,4 @@
-import ReplLeanEditor.Service
+import ReplLeanEditor.EditorPackage
 
 /-!
 # The Lean editor backend
@@ -11,5 +11,11 @@ editor backend"). Its modules:
 
 - `ReplLeanEditor/Session.lean`: a session's pure rules;
 - `ReplLeanEditor/Service.lean`: the service `repl-lean-editor`, which
-  holds every session behind one reference.
+  holds every session behind one reference;
+- `ReplLeanEditor/Backend.lean`: the backend, its registration and its
+  operations;
+- `ReplLeanEditor/Evaluate.lean`: an input's evaluation job and its
+  program on the editor thread;
+- `ReplLeanEditor/Compiled.lean`: the `Package` value;
+- `ReplLeanEditor/EditorPackage.lean`: the entry module.
 -/
