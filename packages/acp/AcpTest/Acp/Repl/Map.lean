@@ -11,10 +11,11 @@ message's chunks are one Markdown output item of the id scoped by its turn
 (`1/message/msg-1`), added then appended (repl-mode phase 5's **criterion
 2**, the pure half); a tool call pending then completed is one item of its
 call's id, drawn by the view, added then replaced (**criterion 3**, the
-pure half); a replayed history's items are ids of their own turn and a
-replayed call's id is apart from a live one; a call's item id, replayed
-or live, reads back as its call's id (`callIdOf?` of `callItemId`), and
-every other item's as none; a turn's end is its ending by
+pure half); a replayed history's items are ids of their own turn, its
+user's message an input item, so the REPL's turns start at it, and a
+replayed call's id is apart from a live one; a call's item id, replayed or
+live, reads back as its call's id (`callIdOf?` of `callItemId`), and every
+other item's as none; a turn's end is its ending by
 stop reason; an apply that changes the header queues one status of the
 changed fields (**criterion 6**, the pure half); the status field `usage`
 says what the chat header's usage line says; and the agent's model and
@@ -98,6 +99,19 @@ def replMapChecks : List Check :=
             (ids ==
               ["1/user/msg-u1", "1/message/msg-1", "replayed/call/call-edit-1", "permission/1"])
             s!"{ids}" },
+    { name :=
+        "a replayed history's user message is an input item of its own id, so the REPL's turns start at it, and never an output"
+      run := do
+        let loaded :=
+          ({ number := 1, agent := "claude-code", location := .local "/work/example" } :
+                Acp.Conversation).opened
+            { session := 1, sessionId := "sess-0001" } (loaded := true)
+        let replayed := loaded.applyBatch { events := Fake.resumedHistory }
+        let found := changes loaded replayed
+        saw
+            (found.contains (.text "1/user/msg-u1" .input "Read notes.txt.") &&
+              !found.any fun change => change matches .text "1/user/msg-u1" .output _)
+            s!"{repr found}" },
     { name :=
         "a tool call's item id, replayed or live, reads back as its call's id, and every other item's id as none"
       run := do

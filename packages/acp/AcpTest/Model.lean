@@ -105,10 +105,10 @@ test modules and runs their checks:
 - `generatedChecks`: where a kept view's ends and top row go back to
   after a write, its row and column, clamped, the last line's kept on its
   row as every other is (`Acp/Generated.lean`);
-- `navigateChecks`: where a conversation's turns and code blocks are, the
-  moves between them, never wrapping, the code block at the cursor and
-  its copy, line-wise without its fence lines, and a wrapping config
-  view keeping its blocks (`Acp/Conversation/Navigate.lean`);
+- `navigateChecks`: the moves between positions, never wrapping, the
+  code block at the cursor and its copy, line-wise without its fence
+  lines, over block ranges given directly
+  (`Acp/Conversation/Navigate.lean`);
 - `renderedChecks`: a conversation's prompts and messages rendered as
   Markdown on the stepped loop over the models: which document a step
   keeps, extends or renders, a streamed reply's document after each chunk
@@ -146,8 +146,8 @@ test modules and runs their checks:
   conversation (`Acp/Table.lean`);
 - `visitChecks`: what a visit of an agent does (`Acp/Table/Visit.lean`);
 - `replMapChecks`: a conversation's changes as a REPL's items, their ids
-  scoped by turn, a turn's ending and the status's changed fields
-  (`Acp/Repl/Map.lean`);
+  scoped by turn, a replayed user's message an input item, a turn's
+  ending and the status's changed fields (`Acp/Repl/Map.lean`);
 - `replStateChecks`: the REPL sessions' state of acp's backend over the
   agents fake's scripts, accepted by `repl-api`'s protocol model, its
   renders owed, its waits, its turns and its end (`Acp/Repl/State.lean`);
