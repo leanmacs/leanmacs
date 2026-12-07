@@ -32,7 +32,13 @@ backend's minor mode `agent-chat`, and draws nothing (repl-mode phase 6).
   onto a folded block unfolds it. The show-output
   span's command, `agent-show-output <id>` typed in the buffer, has the
   service hand back the call drawn whole, which the REPL takes as a replace
-  of its item.
+  of its item; and a call's hidden-lines span, followed as pressing its row
+  follows it (`test-chat-span`, over `spanScript`'s call of 25 lines, its
+  turn open), runs its retargeted `agent-show-output <id> <n>`, which
+  shows the call whole, one more replace of its item, and, with the span's
+  id or session replaced, is refused under `agent-show-output` in the
+  service's words for an unknown id (`no tool call <id>`) and a stale
+  session (`no session <n>`), nothing replaced.
 - **The aliases run the REPL's commands** (`aliasChecks`, D11): in a
   linked REPL buffer, `agent-send-input`, `agent-previous-prompt`,
   `agent-next-prompt`, `agent-next-turn`, `agent-previous-turn` and
@@ -293,6 +299,68 @@ def oldModeOf (session : Session) : IO String := do
   session.ask [.run oldModeName]
   session.echo
 
+/-- The prompt of `spanScript` whose turn gives a call with more output than
+the view shows. -/
+def printedPrompt : String :=
+  "printed"
+
+/-- The call `spanScript`'s prompt `printed` gives: 25 lines of output, more
+than the view's line count, so its drawing has a hidden-lines span. -/
+def printedCall : ToolCall :=
+  printed 25
+
+/-- `Fake.fixture`, but the prompt `printed` gives `printedCall`, its turn
+left open: an item's change between turns waits for the next turn
+(docs/design/agent-hosting.md, "Turns"), so the call is shown whole within
+the turn. -/
+def spanScript : Fake.Script :=
+  { Fake.fixture with
+    onPrompt := fun turn text =>
+      if text == printedPrompt then [.event (.toolCall printedCall)]
+      else Fake.fixture.onPrompt turn text }
+
+/-- The command of the hidden-lines span of the latest drawing of the item
+`item` among `events` that has one: its link's, which runs
+`agent-show-output`. -/
+def spanInvocation? (events : Array (Nat × ReplApi.Event)) (item : String) : Option Invocation :=
+  events.toList.reverse.findSome? fun (_, event) =>
+    let drawn :=
+      match event with
+      | .add drawn | .replace drawn => if drawn.id == item then some drawn.content else none
+      | _ => none
+    match drawn with
+    | some (.rich rich) =>
+      rich.links.findSome? fun link =>
+        match link.target with
+        | .command invocation =>
+          if invocation.command == Acp.Conversation.showOutputName then some invocation else none
+        | _ => none
+    | _ => none
+
+/-- The name of the check's command that follows the hidden-lines span of
+the item its first word names (`spanInvocation?`), as pressing the span's
+row does: with a second word, its call's id replaced by that word, and with
+a third, its session's number by that number, as a span drawn for another
+call or a stale session would hold. -/
+def chatSpanName : String :=
+  "test-chat-span"
+
+/-- The package of `test-chat-span`. -/
+def spanPackage : Package :=
+  { name := "test-chat-span"
+    setup := do
+      commandWith chatSpanName fun call => do
+          let item :: rest := wordsOf call | return
+          let some invocation := spanInvocation? (← ReplApiTest.OpenFake.events) item
+            | message "span: none"
+          let arguments :=
+            match rest, invocation.arguments with
+            | [id], [_, session] => [.str id, session]
+            | [id, session], [_, held] => [.str id, (session.toNat?.map .nat).getD held]
+            | _, arguments => arguments
+          Links.followTarget call (.command { invocation with arguments })
+      exCommand chatSpanName chatSpanName (takes := .text) }
+
 /-- Puts the cursor at the start of the row `row`, presses the localleader
 and `suffix`, and returns what the echo area then says and where the
 cursor's head then is, as `test-probe-head` says it. -/
@@ -461,7 +529,32 @@ def chatKeyChecks (context : HostContext) (packages : Array Package) : List Chec
           saw
               (after == before + 1 &&
                 says unknown s!"{Acp.Conversation.showOutputName}: no tool call call-none")
-              s!"before {before}; after {after}; unknown {unknown}" }]
+              s!"before {before}; after {after}; unknown {unknown}" },
+    { name :=
+        "phase 6 AC2: a call's hidden-lines span, followed as its row is, runs agent-show-output <id> <n>, which has the service hand back the call drawn whole, a replace of its item; for an unknown id or a stale session it is refused under agent-show-output with the service's words, and nothing is replaced"
+      run :=
+        withConversation context packages spanScript (extra := #[replacesPackage, spanPackage])
+          fun session _ _ => do
+          unless ← started session do
+            return false
+          unless ← exStepped session s!"{Acp.Conversation.promptName} {printedPrompt}" do
+            return false
+          let item := Acp.Repl.callItemId false printedCall.id
+          let before ← replacesOf session item
+          unless ← exStepped session s!"{chatSpanName} {item}" do
+            return false
+          let shown ← replacesOf session item
+          let unknown ← echoAfter session s!"{chatSpanName} {item} call-none"
+          let stale ← echoAfter session s!"{chatSpanName} {item} {printedCall.id} 99"
+          let after ← replacesOf session item
+          unless ← stopped session do
+            return false
+          let name := Acp.Conversation.showOutputName
+          saw
+              (shown == before + 1 && after == shown &&
+                says unknown s!"{name}: no tool call call-none" &&
+                says stale s!"{name}: no session 99")
+              s!"before {before}; shown {shown}; unknown {unknown}; stale {stale}; after {after}" }]
 
 /-- The check that the aliases run the REPL's commands (the module docs). -/
 def aliasChecks (context : HostContext) (packages : Array Package) : List Check :=
