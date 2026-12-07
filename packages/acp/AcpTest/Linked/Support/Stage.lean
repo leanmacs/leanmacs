@@ -379,6 +379,13 @@ prompt's label and its candidates, each `text=label`:
 def candidatesProbe : String :=
   "test-probe-candidates"
 
+/-- The name of the check's command that says, in the echo area, the open
+prompt's label and its candidates' texts, each with its annotation:
+`candidates: <label> [<text> (<annotation>), …]`, or `candidates: none`
+with no prompt open. -/
+def annotatedProbe : String :=
+  "test-probe-annotated"
+
 /-- The name of the check's command that says, in the echo area, the
 transient open under `transient-api`'s fake (`transientLine`). -/
 def transientProbe : String :=
@@ -577,7 +584,9 @@ call the Vim scheme's `C-o` (evil's `jump-backward`) makes, since the test
 scheme binds no jump key; `test-probe-prompt`, which says the open
 prompt's label; `test-probe-prompt-text`, which says the open prompt's
 label and the text its minibuffer holds; `test-probe-candidates`, which says the open prompt's label
-and its candidates, each `text=label`; `test-probe-mode-line`, which says
+and its candidates, each `text=label`; `test-probe-annotated`, which says
+the open prompt's label and its candidates, each `text (annotation)`;
+`test-probe-mode-line`, which says
 the texts of the fields `acp`'s segment `agent-settings` gives for the
 focused buffer; `test-probe-transient`, which says the transient open
 under `transient-api`'s fake, each row's key, description and what it
@@ -905,6 +914,12 @@ def probePackage : Package :=
           let shown :=
             asked.candidates.all.toList.map fun candidate =>
               s!"{candidate.text}={candidate.label.getD candidate.text}"
+          message s!"candidates: {asked.label} [{", ".intercalate shown}]"
+      commandWith annotatedProbe fun _ => do
+          let some asked := (← editorState).prompt | message "candidates: none"
+          let shown :=
+            asked.candidates.all.toList.map fun candidate =>
+              s!"{candidate.text} ({candidate.annotation.getD "-"})"
           message s!"candidates: {asked.label} [{", ".intercalate shown}]"
       commandWith transientProbe fun _ => do
           message

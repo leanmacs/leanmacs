@@ -19,7 +19,10 @@ cell's measured width (agent-launcher-and-list phase 3):
   whose display name (`AgentRecord.name`) holds its text, ignoring case.
 - **A session's row** (`rows`) is its cells, each one row (a line feed in a
   cell reads as a space), its trailing empty cells dropped, and two spaces
-  before its first cell, so it sits under its group's row.
+  before its first cell, so it sits under its group's row (`rowCells`,
+  whose indent the every-project list makes four,
+  `Acp/Table/Every.lean`). A row of that list also names its project
+  (`ListedRow.project`), which a project's own list leaves none.
 - **The header** (`header`) is `agents · <project>`, ending ` · all`
   when the list shows archived sessions and ` · names with "<text>"` while
   it is narrowed, then the counts `<w> waiting · <k> working · <i> idle`
@@ -79,6 +82,10 @@ structure ListedRow where
   archived : Bool := false
   /-- Its cells, the first indented under its group's row. -/
   cells : Array ListedCell
+  /-- The place and the name of its project, in the every-project list
+  (`Acp/Table/Every.lean`), which groups by project under each group; none
+  in a project's own list. -/
+  project : Option (Nat × String) := none
   deriving DecidableEq, Repr
 
 /-- The groups, in the order the list shows them. -/
@@ -120,13 +127,14 @@ def visible (filter : ListFilter) (records : Array AgentRecord) : Array AgentRec
   (Table.ordered records).filter filter.keeps
 
 /-- `cells` as a row of the list (the module docs): each one row, its
-trailing empty cells dropped, and the first indented by two spaces. -/
-def rowCells (cells : Array ListedCell) : Array ListedCell :=
+trailing empty cells dropped, and the first indented by `indent`, two
+spaces unless the caller gives another (the every-project list's four). -/
+def rowCells (cells : Array ListedCell) (indent : String := "  ") : Array ListedCell :=
   let oneRow := cells.map fun cell => { cell with text := cell.text.replace "\n" " " }
   let kept := (oneRow.toList.reverse.dropWhile (·.text.isEmpty)).reverse.toArray
   match kept[0]? with
-  | some first => kept.set! 0 { first with text := "  " ++ first.text }
-  | none => #[{ text := "  " }]
+  | some first => kept.set! 0 { first with text := indent ++ first.text }
+  | none => #[{ text := indent }]
 
 /-- The rows of the sessions of `records` the list shows under `filter`
 (`visible`), as `view` lists each, `shown` saying what to show of it. -/

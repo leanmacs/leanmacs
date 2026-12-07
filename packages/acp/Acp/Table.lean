@@ -1,6 +1,7 @@
 import Acp.Conversation.Store
 import Acp.Generated
 import Acp.Permissions.Queue
+import Acp.Table.Every
 import Acp.Table.List
 import AgentsApi.Table
 import Editor.Api
@@ -75,6 +76,29 @@ last activity (`AgentRecord.lastActivity`), saturating, so a batch heard
 after the last tick reads `now`. Each cell is measured in its face
 (`Display.measure`, `Display.widthIn`), and the columns are `gap` points
 apart, or a space's width when that is wider.
+
+## The every-project list
+
+`agent-list` with its prefix (`agent-list!`) shows one more list, the
+every-project list (`showEveryList`; `Acp/Table/Every.lean`): one buffer,
+`*agents: every project*` or the first free name of it, in no workspace,
+its number kept in an unscoped store (`everyListStore`), dropped when it
+closes. What a list buffer lists is its scope (`scopeOf?`, `ListScope`):
+every project's for that buffer, and otherwise its workspace's project's,
+so `listOf?`, `drawn`, `listed?` and `redrawLists` serve both, and the
+list's keys read its rows' records from every project's table, flattened.
+It hides archived sessions, and keeps its filter and its narrowing as any
+list does. `listBufferOf?` never finds it, since it has no workspace.
+
+## The count of waiting sessions
+
+`showWaiting` keeps on the REPL buffer of every chat mirror the value
+`agent-waiting` (`Acp.Table.waitingName`): how many sessions of every
+project wait, other than that mirror's (`otherWaiting` over `everyOrder`),
+which the segment of that name draws. It is written only when it differs
+from the value held, on every change of a table (`change`, `add`), and by
+the chats' wiring (`Acp/Chat.lean`'s `update`, and `agent-start` once its
+mirror is saved).
 
 ## The list's clock
 
@@ -198,11 +222,54 @@ def rowRequest (conversations : Array Conversation) (id : Nat) :
 def listBuffers : EditorM (Array Nat) := do
   return (← editorState).workspaces.getUnscoped listStore
 
-/-- The agents list of the project of `buffer`'s workspace: the project and
-its records; none for a buffer with no workspace. -/
-def listOf? (buffer : BufferId) : EditorM (Option (Project × Array AgentRecord)) := do
+/-- The every-project list's buffer number, once one is open, in an
+unscoped store (the module docs). -/
+def everyListStore : Store (Option Nat) :=
+  { name := "acp-agent-every-list", version := 1, initial := none
+    encode := fun
+      | some number => .nat number
+      | none => .null
+    decode := fun
+      | .nat number => some (some number)
+      | .null => some none
+      | _ => none }
+
+/-- The every-project list's buffer number, if one is open. -/
+def everyListBuffer : EditorM (Option Nat) := do
+  return (← editorState).workspaces.getUnscoped everyListStore
+
+/-- What an agents list shows: one project's sessions, or every
+project's. -/
+inductive ListScope where
+  /-- The sessions of this project, whose workspace the list is in. -/
+  | project (project : Project)
+  /-- The sessions of every project: the every-project list. -/
+  | every
+
+/-- What the buffer `buffer` lists, were it an agents list: every project
+when it is the every-project list, and otherwise the project of its
+workspace; none for a buffer with no workspace. -/
+def scopeOf? (buffer : BufferId) : EditorM (Option ListScope) := do
+  if (← everyListBuffer) == some buffer.index then
+    return some .every
   let some (_, project) := (← editorState).workspaceOf? buffer | return none
-  return some (project, ← records project.identity)
+  return some (.project project)
+
+/-- Every project's name and records, in the editor's order. -/
+def everyNamed : EditorM (Array (String × Array AgentRecord)) := do
+  return (← everyTable).map fun (project, held) => (project.name, held)
+
+/-- The agents list `buffer` would be (`scopeOf?`) and the records it
+lists: its project's, or every project's for the every-project list; none
+for a buffer with no workspace. -/
+def listOf? (buffer : BufferId) : EditorM (Option (ListScope × Array AgentRecord)) := do
+  match ← scopeOf? buffer with
+  | some (.project project) =>
+    return some (.project project, ← records project.identity)
+  | some .every =>
+    return some (.every, (← everyTable).flatMap (·.2))
+  | none =>
+    return none
 
 /-- The name of the agents lists' clock job (the module docs). -/
 def clockJob : String :=
@@ -258,18 +325,25 @@ def measure (rows : Array ListedRow) : EditorM (Array (Array Nat) × Nat) := do
   let space ← (Display.measure { text := " " } : EditorM Nat)
   return (widths, max gap space)
 
-/-- The description of the agents list of `project` showing `records`
-under `filter`, and its map of rows, as the chosen view lists them now
-(the module docs). -/
-def drawn (project : Project) (records : Array AgentRecord) (filter : ListFilter) :
+/-- The description of the agents list of `scope` showing `records` under
+`filter`, and its map of rows, as the chosen view lists them now (the
+module docs): a project's list (`render`), or the every-project list
+(`renderEvery`), which reads every project's table itself. -/
+def drawn (scope : ListScope) (records : Array AgentRecord) (filter : ListFilter) :
     EditorM (RichText × Array (Option Nat)) := do
   let view ← Acp.Conversation.chosenView
   let conversations ← Acp.Conversation.conversations
   let state ← editorState
-  let listed :=
-    rows view filter records (shownOf conversations (branchOf state.workspaces) (← listTime))
-  let (widths, gap) ← measure listed
-  return render project.name filter listed widths gap
+  let shown := shownOf conversations (branchOf state.workspaces) (← listTime)
+  match scope with
+  | .project project =>
+    let listed := rows view filter records shown
+    let (widths, gap) ← measure listed
+    return render project.name filter listed widths gap
+  | .every =>
+    let listed := everyRows view filter (← everyNamed) shown
+    let (widths, gap) ← measure listed
+    return renderEvery filter listed widths gap
 
 /-- The records of the open agents list `buffer` and its map of rows,
 drawn with its own filter, so the map matches its text; none for a buffer
@@ -277,14 +351,14 @@ that is no agents list. -/
 def listed? (buffer : BufferId) : EditorM (Option (Array AgentRecord × Array (Option Nat))) := do
   unless (← listBuffers).contains buffer.index do
     return none
-  let some (project, held) ← listOf? buffer | return none
-  return some (held, (← drawn project held (← filterOf buffer)).2)
+  let some (scope, held) ← listOf? buffer | return none
+  return some (held, (← drawn scope held (← filterOf buffer)).2)
 
 /-- Writes the text of every agents list again (the module docs). -/
 def redrawLists : EditorM Unit := do
   for index in ← listBuffers do
-    if let some (project, held)← listOf? ⟨index⟩ then
-      Generated.rewrite ⟨index⟩ (← drawn project held (← filterOf ⟨index⟩)).1 (follow := false)
+    if let some (scope, held)← listOf? ⟨index⟩ then
+      Generated.rewrite ⟨index⟩ (← drawn scope held (← filterOf ⟨index⟩)).1 (follow := false)
 
 /-- Starts the list's clock, to tick at `deadline`, or at once with none,
 in place of a clock that runs. -/
@@ -322,6 +396,8 @@ def closingList (id : BufferId) : EditorM Unit := do
     let left := held.filter (· != id.index)
     Workspace.setUnscoped listStore left
     setFilter id {}
+    if (← everyListBuffer) == some id.index then
+      Workspace.setUnscoped everyListStore none
     if left.isEmpty then
       cancelJob clockJob
 
@@ -369,6 +445,22 @@ def arm (record : AgentRecord) : EditorM Unit := do
       cancelJob (stallKey record.id)
       setArmed record.id false
 
+/-- Keeps on the REPL buffer of every chat mirror the count of the waiting
+sessions of every project other than its own, as the value
+`agent-waiting` the segment of that name draws (the module docs): written
+only when it differs from the value held, a closed buffer's refusal
+dropped. -/
+def showWaiting : EditorM Unit := do
+  let order := everyOrder (← everyNamed)
+  for conversation in ← Acp.Conversation.conversations do
+    let some index := conversation.buffer | continue
+    unless conversation.chat do
+      continue
+    let id : BufferId := ⟨index⟩
+    let count : Value := .nat (otherWaiting order (some conversation.number))
+    if (← id.value? waitingName) != some count then
+      discard <| id.setValue waitingName count
+
 /-- Applies `changes`, in order, to the record of the agent `id`, writes its
 project's table back, writes every agents list again and arms the
 watchdog; nothing for an id no table holds. -/
@@ -379,6 +471,7 @@ def change (id : Nat) (changes : Array AgentsApi.Change) : EditorM Unit := do
       (← records project.identity)
   discard <| Project.set Table.store project.identity held
   redrawLists
+  showWaiting
   if let some record := held.find? (·.id == id) then
     arm record
 
@@ -390,6 +483,7 @@ def add (record : AgentRecord) : EditorM Bool := do
       Project.set Table.store project.identity
         (AgentsApi.Table.add (← records project.identity) record)
   redrawLists
+  showWaiting
   return true
 
 /-- The command the stall watchdog of the agent `id`, armed at the
@@ -431,6 +525,32 @@ def listBufferOf? (identity : Project.Identity) : EditorM (Option BufferId) := d
       | some (_, project) => if project.identity == identity then some id else none
       | none => none
 
+/-- Makes an agents list's buffer, `name` or the first free name of it,
+read-only, in the workspace at `location` when one is given, in the list's
+major mode, and notes it among the lists; or says under `opener` that it
+could not be made. -/
+def makeList (name : String) (location : Option Location) (opener : String) :
+    EditorM (Option BufferId) := do
+  let .ok id ← createBuffer ((← editorState).freeName name) |
+    message s!"{opener}: the agents list could not be made"
+    return none
+  discard <| id.setReadOnly true
+  if let some location := location then
+    Workspace.setBufferWorkspace id location
+  discard <| id.setMajorMode modeName
+  Workspace.setUnscoped listStore ((← listBuffers).push id.index)
+  return some id
+
+/-- Shows the agents list `id` where the display rules say for the opener
+`opener` acting on `asking`, set to show archived sessions when `all` and
+not otherwise, its narrowing kept, written again, its clock started. -/
+def showListBuffer (id : BufferId) (asking : ViewId) (opener : String) (all : Bool) :
+    EditorM Unit := do
+  setFilter id { (← filterOf id) with all }
+  redrawLists
+  startClock none
+  discard <| id.display asking opener
+
 /-- Shows the agents list of `project`, whose workspace is at `location`,
 where the display rules say for the opener `opener` acting on `asking`: its
 buffer, made if none is open, set to show archived sessions when `all`
@@ -443,17 +563,27 @@ def showList (asking : ViewId) (location : Location) (project : Project) (opener
     | some id =>
       pure id
     | none =>
-      let .ok id ← createBuffer ((← editorState).freeName s!"*agents: {project.name}*") |
-        message s!"{opener}: the agents list could not be made"
-        return
-      discard <| id.setReadOnly true
-      Workspace.setBufferWorkspace id location
-      discard <| id.setMajorMode modeName
-      Workspace.setUnscoped listStore ((← listBuffers).push id.index)
+      let some id ← makeList s!"*agents: {project.name}*" (some location) opener | return
       pure id
-  setFilter id { (← filterOf id) with all }
-  redrawLists
-  startClock none
-  discard <| id.display asking opener
+  showListBuffer id asking opener all
+
+/-- The every-project list's buffer's name, before it is made free. -/
+def everyListName : String :=
+  s!"*agents: {everyTitle}*"
+
+/-- Shows the every-project list where the display rules say for the
+opener `opener` acting on `asking` (the module docs): its one buffer, made
+in no workspace if none is open, hiding archived sessions, its narrowing
+kept, written again. Says under `opener` when it cannot be made. -/
+def showEveryList (asking : ViewId) (opener : String) : EditorM Unit := do
+  let id ←
+    match ← everyListBuffer with
+    | some index =>
+      pure (BufferId.mk index)
+    | none =>
+      let some id ← makeList everyListName none opener | return
+      Workspace.setUnscoped everyListStore (some id.index)
+      pure id
+  showListBuffer id asking opener false
 
 end Acp.Table

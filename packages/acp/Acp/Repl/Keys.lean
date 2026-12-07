@@ -17,8 +17,12 @@ docs/design/repl.md, "The agent chat's minor mode"). Pure:
 - **The mode** (`chatMode`): `activate` is `agent-activate`, which follows
   a tool call on its row and otherwise does what the REPL's `activate`
   does; the localleader's `p` prompts, `k` stops, `]` and `[` move to the
-  next and previous code block, `y` copies the code block at the cursor
-  and `o` opens the transient `agent-settings`. It fills neither
+  next and previous code block, `y` copies the code block at the cursor,
+  `o` opens the transient `agent-settings`, `}` and `{` visit the next and
+  previous session in the order across every project, the shifted twins
+  of the code-block keys stepping by the bigger unit, and `w` visits the
+  first other waiting session (agent-launcher-and-list phase 5,
+  `Acp/Table/Every.lean`). It fills neither
   `next-item` nor `previous-item`, so the turn keys and Vim's `j` and `k`
   stay the REPL's and Vim's, and it binds none of the REPL's localleader
   keys (`s c r l P N t T i Q`). The names are the commands' in
@@ -51,11 +55,13 @@ def chatMode : Editor.Mode :=
     locals :=
       [("p", "agent-prompt"), ("k", "agent-stop"), ("]", "agent-next-code"),
         ("[", "agent-previous-code"), ("y", "agent-copy-code"),
-        ("o", Acp.Conversation.SettingsMenu.name)]
+        ("o", Acp.Conversation.SettingsMenu.name), ("}", "agent-next-session"),
+        ("{", "agent-previous-session"), ("w", "agent-next-waiting")]
     roleDescs := [(Role.activate, "send the input region, or follow the tool call's location")]
     localDescs :=
       [("p", "prompt the agent"), ("k", "stop the session"), ("]", "next code block"),
-        ("[", "previous code block"), ("y", "copy the code block"), ("o", "agent settings")] }
+        ("[", "previous code block"), ("y", "copy the code block"), ("o", "agent settings"),
+        ("}", "next session"), ("{", "previous session"), ("w", "next waiting session")] }
 
 /-- The inner key of `fold`'s key, scoped by item (`ReplApi.Layout`), and
 its item's id; none for a key no item scopes. -/

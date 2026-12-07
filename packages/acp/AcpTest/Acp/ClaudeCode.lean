@@ -87,7 +87,7 @@ def claudeCodeChecks : List Check :=
               (policy.map (·.answer request)) == some none)
             s!"agents {repr agents}, views {views.size}, policies {policies.size}" },
     { name :=
-        "acp's package registers alone with nothing refused: its session, queue and agents list commands, agent-send-input, agent-activate, agent-follow-call and agent-show-output and no agent-toggle, the turn and code-block commands, agent-open-url and agent-open-url-confirm, agent-set-option with its ex name and agent-set-option-value with none, the transient agent-settings naming its provider agent-settings and its suffix agent-settings-apply, neither with an ex name, the mode-line segment agent-settings, its jobs agent-session, agent-send, agent-audit and agent-stall, the codec of the agent table, the mode agent-conversation, whose activate is agent-activate, whose next and previous item move between turns, whose localleader p, s, P, N, c, k, ], [, y and o prompt, send the input region, walk the sent prompts back and forward, cancel, stop, move between code blocks, copy one and open the agent settings, and which fills no toggle, the mode agent-permissions, whose localleader a answers, the mode agent-list, whose activate visits and whose refresh refreshes, and whose localleader o, n, p, a, k, r, x, /, N and g visit, move to the next and previous session, answer, stop, rename, archive, narrow, open agent-new and refresh, each of the list's commands, agent-list-all among them, found by name and by its ex name, and the transient agent-new naming its provider agent-new, with an ex name, and its suffixes agent-new-start and agent-new-start-background, neither with one"
+        "acp's package registers alone with nothing refused: its session, queue and agents list commands, agent-send-input, agent-activate, agent-follow-call and agent-show-output and no agent-toggle, the turn and code-block commands, agent-open-url and agent-open-url-confirm, agent-set-option with its ex name and agent-set-option-value with none, the transient agent-settings naming its provider agent-settings and its suffix agent-settings-apply, neither with an ex name, the mode-line segments agent-settings and agent-waiting, its jobs agent-session, agent-send, agent-audit, agent-stall and agent-switch-ask, the codec of the agent table, the mode agent-conversation, whose activate is agent-activate, whose next and previous item move between turns, whose localleader p, s, P, N, c, k, ], [, y and o prompt, send the input region, walk the sent prompts back and forward, cancel, stop, move between code blocks, copy one and open the agent settings, and which fills no toggle, the mode agent-permissions, whose localleader a answers, the mode agent-list, whose activate visits and whose refresh refreshes, and whose localleader o, n, p, a, k, r, x, /, N and g visit, move to the next and previous session, answer, stop, rename, archive, narrow, open agent-new and refresh, each of the list's commands, agent-list-all among them, found by name and by its ex name, agent-list! running agent-list with its prefix, agent-switch, agent-next-session, agent-previous-session and agent-next-waiting each found by name and by its ex name, and the transient agent-new naming its provider agent-new, with an ex name, and its suffixes agent-new-start and agent-new-start-background, neither with one"
       run := do
         let (state, refused) : Config.State Unit Unit × Array String :=
           Config.State.ofPackages #[conversationPackage]
@@ -112,7 +112,9 @@ def claudeCodeChecks : List Check :=
             Acp.Conversation.listNextName, Acp.Conversation.listPreviousName,
             Acp.Conversation.listAnswerName, Acp.Conversation.listStopName,
             Acp.Conversation.listRenameName, Acp.Conversation.listArchiveName,
-            Acp.Conversation.listNarrowName, Acp.Conversation.listRefreshName]
+            Acp.Conversation.listNarrowName, Acp.Conversation.listRefreshName,
+            Acp.Conversation.switchName, Acp.Conversation.nextSessionName,
+            Acp.Conversation.previousSessionName, Acp.Conversation.nextWaitingName]
         let transients := registeredAt TransientApi.Transient conversationPackage
         let providers := registeredAt TransientApi.Provider conversationPackage
         let menu := Acp.Conversation.SettingsMenu.name
@@ -136,10 +138,18 @@ def claudeCodeChecks : List Check :=
                 some Acp.Conversation.setOptionName &&
               !registry.exNames.contains Acp.Conversation.setOptionValueName &&
               (registry.segment? Acp.Conversation.Settings.segmentName).isSome &&
+              (registry.segment? "agent-waiting").isSome &&
+              (registry.ex? "agent-list!").map
+                  (fun binding => (binding.command, binding.arguments)) ==
+                some (Acp.Conversation.listName, [.bool true]) &&
+              [Acp.Conversation.switchName, Acp.Conversation.nextSessionName,
+                  Acp.Conversation.previousSessionName, Acp.Conversation.nextWaitingName] ==
+                ["agent-switch", "agent-next-session", "agent-previous-session",
+                  "agent-next-waiting"] &&
               Acp.Conversation.followCallName == "agent-follow-call" &&
               (registry.find? "agent-toggle").isNone &&
               [Acp.Conversation.sessionJob, Acp.Conversation.sendJob, Acp.Permissions.auditJob,
-                    Acp.Table.stallJob].all
+                    Acp.Table.stallJob, "agent-switch-ask"].all
                 (fun name => registry.jobs.any (·.registration.name == name)) &&
               conversationPackage.registered.codecs.any (·.name == AgentsApi.Table.store.name) &&
               (registry.modes.any fun entry =>

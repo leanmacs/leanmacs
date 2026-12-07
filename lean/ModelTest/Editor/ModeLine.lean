@@ -131,19 +131,20 @@ def modeLineChecks : List Check :=
             texts loopContext ==
               #["NORMAL", "Loop.lean", "●", "lean/Editor", "lean", "959:5", "41%"]) },
     { name :=
-        "the default order is the badge, buffer, modified mark, changed mark, a review's counts and directory on the left, and the pending keys, the input method, diagnostic counts, language server, an agent's settings, major mode, line:col and position on the right; review, input-method, diagnostics, language-server and agent-settings are not shipped, so the shipped mode line leaves them out, the names the shipped segments do not resolve"
+        "the default order is the badge, buffer, modified mark, changed mark, a review's counts and directory on the left, and the pending keys, the input method, diagnostic counts, language server, the count of other waiting agents, an agent's settings, major mode, line:col and position on the right; review, input-method, diagnostics, language-server, agent-waiting and agent-settings are not shipped, so the shipped mode line leaves them out, the names the shipped segments do not resolve"
       run :=
         pure
           (ModeLine.Order.standard ==
               { left := #["state", "buffer", "modified", "changed", "review", "directory"]
                 right :=
                   #["pending-keys", "input-method", "diagnostics", "language-server",
-                    "agent-settings", "major-mode", "line-column", "position"] } &&
+                    "agent-waiting", "agent-settings", "major-mode", "line-column", "position"] } &&
             ModeLine.shipped.map (·.name) ==
               #["state", "buffer", "modified", "changed", "directory", "pending-keys", "major-mode",
                 "line-column", "position"] &&
             (ModeLine.resolve ModeLine.Order.standard ModeLine.shipped?).2 ==
-              #["review", "input-method", "diagnostics", "language-server", "agent-settings"] &&
+              #["review", "input-method", "diagnostics", "language-server", "agent-waiting",
+                "agent-settings"] &&
             ModeLine.standard.left.map (·.name) == ModeLine.Order.standard.left.erase "review" &&
             ModeLine.standard.right.map (·.name) ==
               #["pending-keys", "major-mode", "line-column", "position"]) },

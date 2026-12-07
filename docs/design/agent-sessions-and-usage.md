@@ -319,12 +319,71 @@ Idle
 - **`agent-switch`**: minibuffer completion over every session of every
   project, annotated with attention, project and age, waiting ones first.
   The completion package's annotations carry the columns above.
+  *As built* (agent-launcher-and-list phase 5): `agent-switch` with no
+  text starts a one-shot job, `agent-switch-ask`, that reads the job clock
+  and opens `Switch to agent: ` with that time, so ages are right whether
+  or not a list is open. It offers every session not archived, in the
+  list's order across projects (below), each candidate `<id> <display
+  name>`, so typing filters by either, annotated `<group> · <project> ·
+  <age>` (`Waiting · other · 1m`, the age `-` when unknown). Archived
+  sessions are left out, as the list leaves them; `agent-visit <id>` and
+  `agent-list-all` still reach them. The answer comes back to
+  `agent-switch <text>`, which visits the session whose id is the text's
+  first word, or says there is none; with no session at all it says
+  `agent-switch: no sessions` and opens no prompt.
 - **`agent-list` with a prefix** shows every project's sessions, grouped by
   project under the attention groups.
+  *As built* (agent-launcher-and-list phase 5): the prefix is the
+  invocation's leading `true`, which the ex name `agent-list!` hands
+  `agent-list` as `w!` hands `save-buffer` its force (the editor has no
+  universal argument), and a config binding may give the same invocation;
+  plain `agent-list` is unchanged. The every-project list is one buffer,
+  `*agents: every project*`, of no project: under each attention group, a
+  row `  <project>` for each project with a session in it, in the editor's
+  order of projects, then that project's sessions by id, indented four;
+  the header `agents · every project` counts across projects. It hides
+  archived sessions (`agent-list-all` stays per project) and keeps its
+  narrowing (`/`); its rows' keys work as in a project's list, each finding
+  its row's record in whichever project holds it, and `N` refuses there as
+  in any buffer with no workspace.
 - **In a conversation**, a localleader pair (to be chosen: `]` and `[`
   are already the code-block keys) goes to the next and previous session
   in the list's order, and the status line shows how
-  many others are waiting (`2 waiting`), which is a link to the first.
+  many others are waiting (`2 waiting`), and a key reaches the first.
+  *As built* (agent-launcher-and-list phase 5): the pair is **`}`** and
+  **`{`**, `agent-next-session` and `agent-previous-session`, the shifted
+  twins of the code-block keys `]` and `[`, stepping by the bigger unit as
+  Vim's `}` and `{` step by paragraph; and **`w`** is
+  `agent-next-waiting`, which visits the first waiting session in the
+  list's order other than the conversation it is pressed in, and from any
+  other buffer, by name, the first waiting session; with none it says
+  `agent-next-waiting: no other session is waiting`. All three are in the
+  agent chat's minor mode, `agent-chat` (repl.md, "The agent chat's minor
+  mode"). Next and previous act only in a conversation, and say so
+  elsewhere; they do not wrap, and say so at either end. The count is the
+  mode-line segment **`agent-waiting`**, registered by `acp` and named by
+  the core's default listing before `agent-settings`: `<n> waiting`, plain
+  text, from a value acp keeps on each agent REPL buffer, counting the
+  waiting sessions of every project other than that buffer's, none at 0.
+  It takes no click (the editor's chrome takes none, and the owner chose a
+  key over a followable field on 2026-12-05): `w` reaches the session. It
+  shows in agent conversations only, since a segment sees only its own
+  window's buffer; a count in every buffer belongs to
+  rdm:task/global-attention-system.
+- **The list's order across projects**, which the every-project list's
+  rows, `agent-switch`'s candidates, `}`/`{` and `w` all read, is: every
+  session not archived, by attention, then by its project's place in the
+  editor's order of projects, then by id (`Acp.Table.everyOrder`,
+  `packages/acp/Acp/Table/Every.lean`). Restricted to one project it is
+  that project's list order. It is read again at each press, so a visit
+  that marks a finished session seen moves it before the next press.
+- **Where a session is shown.** `agent-switch`, `}`, `{` and `w` show the
+  session's REPL buffer in the asking window when no display rule matches
+  (the fallback `.focused`), as switching buffers does, so stepping
+  through sessions piles up no windows; the opener is the command's own
+  name, so a display rule can send it elsewhere. A visit that resumes goes
+  through the REPL's open with that opener, and the REPL's display rules
+  decide where the new buffer goes. `agent-visit` keeps its display.
 - **"Go to whatever waited longest"** and notifications stay
   rdm:task/global-attention-system's. This part keeps what it needs as
   data on the record and does not build a second attention system.
@@ -713,6 +772,10 @@ Part 1 lands first, the header keeps a usage field until Part 3 moves it.
 - **Cross-project sessions.** The agent table lives in each project's
   store. A cross-project list reads every project's; should a session
   index across projects exist, or is reading each store enough?
+  *Answered* (agent-launcher-and-list phase 5): reading each store is
+  enough. `Acp.Table.everyTable` reads every project's table from its
+  store, as `AgentsApi.sessionsWithItem` reads them, and no index is
+  built.
 - **Subscription windows without an API.** If Anthropic, OpenAI or Google
   offers no supported way to read plan limits, is a source built on the
   agent client's own records acceptable, given that it can break on any

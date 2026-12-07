@@ -259,6 +259,11 @@ kept on its buffer as the value `agent-settings` whenever they change
 once the conversation has ended, or while a resumed one has no session
 yet. The package registers the mode-line segment `agent-settings`, which
 draws them (`Settings.segment`), and the core's default listing names it.
+It registers the segment `agent-waiting` too (`Acp.Table.waitingSegment`),
+which the default listing names before `agent-settings`: the count of the
+other waiting sessions of every project that `Acp.Table.showWaiting` keeps
+on each chat's REPL buffer, written on every table change, on each change
+of a mirror and once a started chat's mirror is saved.
 
 ## The jobs, and one post a batch
 
@@ -352,7 +357,15 @@ session. A stall watchdog marks a working agent silent past
   its sessions ordered by attention (`Acp/Table/List.lean`), in one buffer
   made if none is open, where the display rules say for the opener
   `agent-list`; it refuses a buffer with no workspace. It sets the list to
-  hide archived sessions and keeps its narrowing.
+  hide archived sessions and keeps its narrowing. With its prefix, a
+  leading `true`, which the ex name **`agent-list!`** hands it as `w!`
+  hands `save-buffer` its force, it shows the every-project list instead
+  (agent-launcher-and-list phase 5; `Acp/Table/Every.lean`): every
+  project's sessions under the attention groups, grouped by project within
+  each, in one buffer, `*agents: every project*`, of no workspace, from any
+  buffer. Its rows' keys work as in a project's list, each finding its
+  row's record in whichever project holds it; `N` refuses there, as in any
+  buffer with no workspace.
 - **`agent-list-all`** shows the same list with its archived sessions,
   under a trailing group `Archived`, the header ending ` · all`; it has no
   key in the list, and refuses as `agent-list` does.
@@ -366,6 +379,34 @@ session. A stall watchdog marks a working agent silent past
   visit marks the agent seen. A load is made once, on the first visit;
   one the agent refused is tried again by the next visit, in its buffer.
   Nothing loads a session at a restart or when the list is shown.
+
+Reaching any session from anywhere (agent-launcher-and-list phase 5;
+docs/design/agent-sessions-and-usage.md, "Moving between sessions from
+anywhere") reads one order of every project's sessions not archived
+(`Acp.Table.everyOrder`): by attention, then by the project's place in the
+editor's order, then by id, read again at each use. Each command below
+visits as `agent-visit` does (`visitRecord`), its opener its own name, and
+shows the session's buffer in the asking window when no display rule
+matches (`.focused`), so stepping through sessions piles up no windows; a
+resume goes through the REPL's open, whose display rules decide.
+
+- **`agent-switch [text]`** visits the session whose id is the text's
+  first word, or says `agent-switch: no session <text>`. With no text it
+  starts the one-shot job `agent-switch-ask`, keyed by its name, which reads
+  the job clock and hands the loop the command that opens the prompt
+  `Switch to agent: ` (`askSwitch`), its continuation `agent-switch`
+  itself, over every session in the order, each `<id> <name>` annotated
+  `<group> · <project> · <age>` (`Acp.Table.switchCandidates`), so ages are
+  right whether or not a list is open. With no session it says
+  `agent-switch: no sessions` and opens no prompt.
+- **`agent-next-session`** and **`agent-previous-session`** (`agent-chat`'s
+  localleader `}` and `{`), in a conversation, visit the session after or
+  before it in the order; they do not wrap, and at either end say there is
+  no next or previous session. Outside a conversation they say
+  `<name>: not in an agent conversation`.
+- **`agent-next-waiting`** (`agent-chat`'s localleader `w`, and by name
+  anywhere) visits the first waiting session in the order other than the
+  conversation it is pressed in, or says no other session is waiting.
 
 The list's mode binds a key to each of the commands below, under its
 localleader, every one a named command with an ex name first, so config
@@ -551,6 +592,40 @@ def listNarrowName : String :=
 restarts their clock. -/
 def listRefreshName : String :=
   "agent-list-refresh"
+
+/-- The ex name that runs `agent-list` with its prefix, `true`: the
+every-project list. -/
+def listEveryExName : String :=
+  "agent-list!"
+
+/-- The name of the command that visits any session of any project,
+asking for it with completion. -/
+def switchName : String :=
+  "agent-switch"
+
+/-- The name of the one-shot job that reads the job clock for
+`agent-switch`'s prompt. -/
+def switchJob : String :=
+  "agent-switch-ask"
+
+/-- The label of `agent-switch`'s prompt. -/
+def switchLabel : String :=
+  "Switch to agent: "
+
+/-- The name of the command that visits the next session in the order
+across projects, from a conversation. -/
+def nextSessionName : String :=
+  "agent-next-session"
+
+/-- The name of the command that visits the previous session in the order
+across projects, from a conversation. -/
+def previousSessionName : String :=
+  "agent-previous-session"
+
+/-- The name of the command that visits the first waiting session other
+than the conversation it is pressed in. -/
+def nextWaitingName : String :=
+  "agent-next-waiting"
 
 /-- The name of the conversation buffer's major mode. -/
 def modeName : String :=
@@ -910,6 +985,7 @@ def startCommand (call : Call) : EditorM Unit := do
         { id := number, agent := agent.name, location := workspace.location, item
           userName := request.name }
   save ((started.inReplBuffer id).noted s!"starting {agent.name} in {started.root}")
+  Acp.Table.showWaiting
 
 /-- The conversation of `call`'s buffer, or what `name` says when it is
 none's. -/
@@ -1152,9 +1228,13 @@ def showListOf (name : String) (all : Bool) (call : Call) : EditorM Unit := do
     | message s!"{name}: {call.target.buffer.name} has no workspace"
   Acp.Table.showList call.target.window.id workspace.location project name (all := all)
 
-/-- `agent-list` (the module docs). -/
+/-- `agent-list` (the module docs): with its prefix, a leading `true`, as
+`agent-list!` hands it, the every-project list, which needs no
+workspace. -/
 def listCommand (call : Call) : EditorM Unit :=
-  showListOf listName false call
+  match call.arguments with
+  | .bool true :: _ => Acp.Table.showEveryList call.target.window.id listName
+  | _ => showListOf listName false call
 
 /-- `agent-list-all` (the module docs). -/
 def listAllCommand (call : Call) : EditorM Unit :=
@@ -1191,18 +1271,19 @@ def visitedAgent (call : Call) : EditorM (Except String AgentRecord) := do
   | none =>
     rowAgent visitName call
 
-/-- Resumes the session `sessionId` of `record` in a conversation of its id,
-in a new REPL buffer shown for `call`, whatever buffer `buffer?` an earlier
-session was shown in: acp's backend loads it from the agent's own store
-(the module docs). -/
-def resume (call : Call) (record : AgentRecord) (sessionId : String) (buffer? : Option Nat) :
-    EditorM Unit := do
+/-- Resumes, for the command `name`, the session `sessionId` of `record` in
+a conversation of its id, in a new REPL buffer shown for `call` with the
+opener `name`, whatever buffer `buffer?` an earlier session was shown in:
+acp's backend loads it from the agent's own store (the module docs). Its
+refusals are said under `name`. -/
+def resume (name : String) (call : Call) (record : AgentRecord) (sessionId : String)
+    (buffer? : Option Nat) : EditorM Unit := do
   let state ← editorState
   let some workspace := state.workspaces.workspace? record.location
-    | message s!"{visitName}: {record.location.describe} is no workspace"
+    | message s!"{name}: {record.location.describe} is no workspace"
   unless workspace.location.can.runCommands do
     message
-        s!"{visitName}: {workspace.label} is {workspace.location.describe}, where commands cannot run"
+        s!"{name}: {workspace.label} is {workspace.location.describe}, where commands cannot run"
     return
   let resumed : Conversation :=
     { number := record.id, agent := record.agent, location := record.location
@@ -1211,33 +1292,116 @@ def resume (call : Call) (record : AgentRecord) (sessionId : String) (buffer? : 
   -- what it shows, and the user closes it.
   let _ := buffer?
   let some id ←
-    openRepl visitName call
+    openRepl name call
         { backend := ← replBackend record.agent, context := .workspace resumed.root
           resume := some sessionId
           tag := some ({ record := record.id, agent := record.agent } : Acp.Repl.Tag).encode
-          name := some s!"*agent: {record.agent} {workspace.label}*", opener := visitName } | return
+          name := some s!"*agent: {record.agent} {workspace.label}*", opener := name } | return
   save
       ((resumed.inReplBuffer id).noted
         s!"resuming {record.agent} session {sessionId} in {resumed.root}")
   Acp.Table.change record.id #[.resuming]
 
-/-- `agent-visit [id]` (the module docs). -/
-def visitCommand (call : Call) : EditorM Unit := do
-  let record ←
-    match ← visitedAgent call with
-    | .ok record =>
-      pure record
-    | .error said =>
-      message said
-      return
+/-- Visits `record` for the command `name` (the module docs): shows its
+conversation's buffer for the opener `name`, with no display rule matching
+where `fallback` says, a new window in the stack unless the caller gives
+another, and marks it seen; or resumes its session (`resume`); or says
+under `name` why not (`Acp/Table/Visit.lean`). The one visit of
+`agent-visit`, `agent-switch`, the conversation's next and previous session
+and `agent-next-waiting`. -/
+def visitRecord (name : String) (call : Call) (record : AgentRecord)
+    (fallback : DisplayTarget := .stack) : EditorM Unit := do
   match Acp.Table.Visit.decide record (← conversation? record.id) with
   | .show index =>
-    discard <| (BufferId.mk index).display call.target.window.id visitName
+    discard <| (BufferId.mk index).display call.target.window.id name (fallback := fallback)
     Acp.Table.change record.id #[.seen]
   | .resume sessionId buffer? =>
-    resume call record sessionId buffer?
+    resume name call record sessionId buffer?
   | .refuse words =>
-    message s!"{visitName}: {words}"
+    message s!"{name}: {words}"
+
+/-- `agent-visit [id]` (the module docs). -/
+def visitCommand (call : Call) : EditorM Unit := do
+  match ← visitedAgent call with
+  | .ok record =>
+    visitRecord visitName call record
+  | .error said =>
+    message said
+
+/-- Every project's sessions in the order across projects, as they stand
+now (`Acp.Table.everyOrder`). -/
+def everyOrderNow : EditorM (Array Acp.Table.Placed) := do
+  return Acp.Table.everyOrder (← Acp.Table.everyNamed)
+
+/-- Opens `agent-switch`'s prompt over every project's sessions, their
+ages read at `time` on the job clock: the command the job `agent-switch-ask`
+hands the loop (the module docs). With no session, says so and opens
+none. -/
+def askSwitch (time : Nat) : EditorM Unit := do
+  let order ← everyOrderNow
+  if order.isEmpty then
+    message s!"{switchName}: no sessions"
+    return
+  let candidates :=
+    Acp.Table.switchCandidates order fun record => record.lastActivity.map (time - ·)
+  if let .error refusal←
+      prompt switchLabel { command := switchName } (sources :=
+        [.given (Completion.Source.fixed "agent-sessions" "agent-session" candidates)]) then
+    message s!"{switchName}: {refusal.describe}"
+
+/-- The job `agent-switch-ask`: reads the job clock and hands the loop the
+command that opens `agent-switch`'s prompt with that time. -/
+def switchWork (_ : List Argument) : Work := fun _ => do
+  return askSwitch (← now)
+
+/-- `agent-switch [text]` (the module docs): with text, visits the session
+its first word names; with none, asks for one. -/
+def switchCommand (call : Call) : EditorM Unit := do
+  let text :=
+    match call.arguments with
+    | .str text :: _ => text.trimAscii.toString
+    | _ => ""
+  if text.isEmpty then
+    if let .error refusal← startJob switchJob [] (key := some switchJob) then
+      message s!"{switchName}: {refusal.describe}"
+    return
+  let first := ((text.splitOn " ").headD "").trimAscii.toString
+  let some id := first.toNat? | message s!"{switchName}: no session {text}"
+  let some (_, record) ← Acp.Table.locate? id | message s!"{switchName}: no session {text}"
+  visitRecord switchName call record (fallback := .focused)
+
+/-- Visits, under `name`, the session after the conversation `call` is in
+in the order across projects, or before it when not `forward` (the module
+docs): in the asking window, unless a display rule says otherwise. Outside
+a conversation, and at either end, says so and visits nothing. -/
+def stepSession (name : String) (forward : Bool) (call : Call) : EditorM Unit := do
+  let some mirror ←
+    ofBuffer? call.target.window.buffer | message s!"{name}: not in an agent conversation"
+  match Acp.Table.neighbour (← everyOrderNow) mirror.number forward with
+  | some placed =>
+    visitRecord name call placed.record (fallback := .focused)
+  | none =>
+    message s!"{name}: no {if forward then "next" else "previous"} session"
+
+/-- `agent-next-session` (the module docs). -/
+def nextSessionCommand (call : Call) : EditorM Unit :=
+  stepSession nextSessionName true call
+
+/-- `agent-previous-session` (the module docs). -/
+def previousSessionCommand (call : Call) : EditorM Unit :=
+  stepSession previousSessionName false call
+
+/-- `agent-next-waiting` (the module docs): visits the first waiting
+session in the order across projects other than the conversation it is
+pressed in, if any, in the asking window unless a display rule says
+otherwise; or says no other session is waiting. -/
+def nextWaitingCommand (call : Call) : EditorM Unit := do
+  let mirror ← ofBuffer? call.target.window.buffer
+  match Acp.Table.firstWaiting (← everyOrderNow) (mirror.map (·.number)) with
+  | some placed =>
+    visitRecord nextWaitingName call placed.record (fallback := .focused)
+  | none =>
+    message s!"{nextWaitingName}: no other session is waiting"
 
 /-- The setting `agent-set-option` offers under `id` in `conversation`, or
 none, said in the echo area. -/
@@ -1914,7 +2078,8 @@ open Acp.Conversation
 /-- What the package `acp` registers (the module docs): Claude Code's adapter
 at `AgentsApi.Agent`, the default view at `AgentsApi.ConversationView`, the
 default policy, which asks, at `AgentsApi.PermissionPolicy`, the commands,
-the jobs, the modes, the mode-line segment `agent-settings`, the transient
+the jobs, the modes, the mode-line segments `agent-settings` and
+`agent-waiting`, the transient
 `agent-settings` with its provider (`TransientApi.define`), the launcher
 `agent-new` with its provider and its suffixes, the closing hook and the
 ex names; and acp's REPL backend (`Acp.Repl.register`). -/
@@ -1953,6 +2118,10 @@ def setup : SetupM Unit := do
   commandWith listArchiveName listArchiveCommand
   commandWith listNarrowName listNarrowCommand
   commandWith listRefreshName listRefreshCommand
+  commandWith switchName switchCommand
+  commandWith nextSessionName nextSessionCommand
+  commandWith previousSessionName previousSessionCommand
+  commandWith nextWaitingName nextWaitingCommand
   commandWith References.openUrlName OpenUrl.openUrlCommand
   commandWith References.confirmUrlName OpenUrl.confirmUrlCommand
   commandWith setOptionName setOptionCommand
@@ -1967,12 +2136,14 @@ def setup : SetupM Unit := do
   workJob Permissions.auditJob Permissions.auditWork
   workJob Acp.Table.stallJob Acp.Table.stallWork
   workJob Acp.Table.clockJob Acp.Table.clockWork
+  workJob switchJob switchWork
   AgentsApi.Table.store.keptAcrossRestart (keep := AgentsApi.Table.keep)
   defineMode conversationMode
   defineMode Acp.Repl.chatMode
   defineMode permissionsMode
   defineMode listMode
   defineSegment Settings.segment.name Settings.segment.fields
+  defineSegment Acp.Table.waitingSegment.name Acp.Table.waitingSegment.fields
   Extension.add ({ name := "acp", closing } : BuffersApi.Closing)
   exCommand startName startName (takes := .text)
   exCommand promptName promptName (takes := .text)
@@ -1985,6 +2156,7 @@ def setup : SetupM Unit := do
   exCommand queueName queueName
   exCommand queueAnswerName queueAnswerName (takes := .text)
   exCommand listName listName
+  exCommand listEveryExName listName (arguments := [.bool true])
   exCommand visitName visitName (takes := .text)
   exCommand listAllName listAllName
   exCommand listNextName listNextName
@@ -1995,6 +2167,10 @@ def setup : SetupM Unit := do
   exCommand listArchiveName listArchiveName
   exCommand listNarrowName listNarrowName (takes := .text)
   exCommand listRefreshName listRefreshName
+  exCommand switchName switchName (takes := .text)
+  exCommand nextSessionName nextSessionName
+  exCommand previousSessionName previousSessionName
+  exCommand nextWaitingName nextWaitingName
   exCommand setOptionName setOptionName (takes := .text)
   exCommand Launcher.name Launcher.name
   Acp.Repl.register

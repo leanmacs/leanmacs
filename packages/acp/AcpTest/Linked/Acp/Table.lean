@@ -1,6 +1,7 @@
 import AcpTest.Linked.Acp.Conversation
 import AcpTest.Linked.Acp.Permissions
 import AcpTest.Linked.Support.List
+import AcpTest.Linked.Support.Projects
 import AcpTest.Linked.Support.Restart
 
 /-!
@@ -64,6 +65,13 @@ every wait is a step to rest.
   (`test-store`), and opened again it is not narrowed. The keys
   themselves are checked beside the commands
   (`AcpTest/Linked/Acp/Conversation.lean`, `listKeyChecks`).
+- **Agent-launcher-and-list phase 5** (`everyListChecks`), over
+  `twoProjectSessions` (`AcpTest/Linked/Support/Projects.lean`):
+  `agent-list!` shows `*agents: every project*`, both projects' sessions
+  under `Waiting`, `Working` and `Idle`, each grouped by project in the
+  editor's order (criterion 3); `agent-list` with no prefix from the other
+  project's file still lists that project alone; and `o` on the other
+  project's row of the every-project list visits its session.
 - **Supporting**: a load the agent refuses is recorded and tried again by
   the next visit; a resume the REPL refuses (a set with no REPL) is said
   under `agent-visit` and keeps no mirror, the record left as it was; closing a list buffer drops it; `agent-list` refuses a
@@ -784,12 +792,75 @@ def filterChecks (context : HostContext) (packages : Array Package) : List Check
                 reopened == rows)
               s!"rows {rows}; narrowed {narrowed}; held {held}; changed {changed}; refreshed {refreshed}; again {again}; all {all}; not all {notAll}; store {store}; reopened {reopened}" }]
 
+/-- The checks of the every-project list (agent-launcher-and-list phase 5,
+the module docs), each over `twoProjectSessions`. -/
+def everyListChecks (context : HostContext) (packages : Array Package) : List Check :=
+  [{  name :=
+        "phase 5's criterion 3: agent-list! lists both projects' sessions under the attention groups, each grouped by project in the editor's order, in one buffer of no workspace"
+      run :=
+        withTwoProjects context packages fun session _ _ => do
+          unless ← twoProjectSessions session do
+            return false
+          session.ask [.open opened]
+          session.step
+          unless ← exStepped session Acp.Conversation.listEveryExName do
+            return false
+          let lines ← bufferLines session "agents · every project"
+          session.ask [.run placeProbe]
+          let place ← session.echo
+          -- Each row's workspace cell is the branch its checkout reports,
+          -- `main` in either project.
+          saw
+              (lines ==
+                  #["agents · every project", "2 waiting · 1 working · 1 idle", "", "Waiting",
+                    "  example", "    1 claude-code 1 claude-code main 1m ? Edit notes.txt",
+                    "  other", "    3 claude-code 3 claude-code main now ? Edit notes.txt",
+                    "Working", "  other",
+                    "    4 claude-code 4 claude-code main now 1 in flight (Run the tests)", "Idle",
+                    "  example", "    2 claude-code 2 claude-code main -"] &&
+                says place "place: *agents: every project* ")
+              s!"lines {lines}; place {place}" },
+    { name :=
+        "phase 5: agent-list without its prefix, from the other project's file, still lists only that project's sessions"
+      run :=
+        withTwoProjects context packages fun session _ _ => do
+          unless ← twoProjectSessions session do
+            return false
+          session.ask [.open otherMarker]
+          session.step
+          unless ← exStepped session Acp.Conversation.listName do
+            return false
+          let lines ← bufferLines session "agents · "
+          saw
+              (lines.extract 0 4 ==
+                  #["agents · other", "1 waiting · 1 working · 0 idle", "", "Waiting"] &&
+                lines.size == 7 &&
+                (lines[4]?.getD "").startsWith "  3 claude-code 3 " &&
+                (lines[6]?.getD "").startsWith "  4 claude-code 4 ")
+              s!"{lines}" },
+    { name :=
+        "phase 5: o on the other project's row of the every-project list visits that session, so the list's keys reach any project's session"
+      run :=
+        withTwoProjects context packages fun session _ _ => do
+          unless ← twoProjectSessions session do
+            return false
+          session.ask [.open opened]
+          session.step
+          unless ← exStepped session Acp.Conversation.listEveryExName do
+            return false
+          unless ← exStepped session s!"{cursorToAgent} 3" do
+            return false
+          pressLocal session "o"
+          let shown ← echoAfter session shownProbe
+          saw (says shown "shown: conversation 3, its REPL buffer") shown }]
+
 /-- Every check of the agent table, list and resume. -/
 def tableChecks (context : HostContext) (packages : Array Package) : List Check :=
   stallChecks context packages ++ orderChecks context packages ++ restartChecks context packages ++
     resumeChecks context packages ++
     listBufferChecks context packages ++
     dashboardChecks context packages ++
-    filterChecks context packages
+    filterChecks context packages ++
+    everyListChecks context packages
 
 end AcpTest.Linked
