@@ -1850,18 +1850,23 @@ session, the table, the permissions and the settings still holds, over a
 mirror.
 
 - **The open** (`Acp/Conversation.lean`, `startCommand`): `agent-start`
-  mints the agent table's record, adds it (its item and user name) and
-  saves its conversation, noted `starting <agent> in <root>`, then asks
-  `ReplApi.open` for a buffer named `*agent: <agent> <workspace>*` on the
-  backend named after the agent when one is registered, else `claude-code`'s,
-  in the workspace at the root, tagged with the record
+  mints the agent table's record's id, then asks `ReplApi.open` for a
+  buffer named `*agent: <agent> <workspace>*` (the REPL makes the name
+  free) on the backend named after the agent when one is registered, else
+  `claude-code`'s, in the workspace at the root, tagged with the record
   (`Acp.Repl.Tag`, `<record> <agent>`), its first prompt the request's
   `input` and its `visit` the request's. The REPL always makes a new
   buffer and a new session, so two starts in one workspace are two
-  chats. The buffer it made, found by its free name, is kept as the
-  conversation's at once and the conversation marked a REPL buffer's
-  mirror (`chat`, `openRepl`), so the commands find the conversation in it
-  before its session is open, and act as the REPL's aliases there: every
+  chats. The open answers with the buffer it made (`openRepl`), and only
+  then does `agent-start` add the record (its item and user name) and save
+  its conversation, noted `starting <agent> in <root>`, shown in that
+  buffer and marked a REPL buffer's mirror (`chat`). A refused open, say a
+  set with no REPL (`repl-open: no such command`), is said under
+  `agent-start` in the REPL's words and leaves no record and no mirror;
+  the launcher's suffixes and a package's start, which run `agent-start`,
+  do the same. With the mirror marked at once, the commands find the
+  conversation in its buffer before its session is open, and act as the
+  REPL's aliases there: every
   command dispatches on that mark, never on the session's link, which
   comes later, when the backend's start posts `acp-repl-open`. In that
   window `agent-stop` ends the conversation `session stopped` at once,
@@ -1922,11 +1927,14 @@ mirror.
   acp's closing hook only drops the mirror and records the session
   stopped, `buffer closed`; it closes no ticket and cancels no job, so
   nothing is audited twice.
-- **Resume**: `agent-visit` of a record not running saves a fresh mirror
-  and asks `ReplApi.open` with the session's id, the record's tag and
-  opener `agent-visit`, always a new buffer, in which the agent's history
-  is replayed before any turn; a refused load is the mirror's end, and
-  the next visit tries again in a new buffer.
+- **Resume**: `agent-visit` of a record not running asks `ReplApi.open`
+  with the session's id, the record's tag and opener `agent-visit`, always
+  a new buffer, in which the agent's history is replayed before any turn;
+  once the open answers with the buffer it saves a fresh mirror shown in
+  it and marks the record resuming. A refused open is said under
+  `agent-visit` and leaves no mirror and the record as it was; a refused
+  load is the mirror's end, and the next visit tries again in a new
+  buffer.
 - **No header yet**: the REPL draws none, so the title, the usage and the
   mode are the REPL's status fields, the model and the effort stay on the
   mode line, and the item's label and the name are in the agents list and

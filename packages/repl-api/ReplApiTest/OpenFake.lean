@@ -21,15 +21,16 @@ open contract (`ReplApiTest/Linked/OpenContract.lean`) holds it and the
 REPL to the same properties.
 
 - **`repl-open`** reads an open request (`Open.ofArguments?`) and keeps it
-  (`requests`); anything else is refused with `OpenRefusal.notARequest`'s
-  words. It refuses as the REPL does, an unknown backend and a workspace
-  context with no workspace at its root (`ReplApi.openingWorkspace`), each
-  said with `OpenRefusal.describe`, and opens nothing. Otherwise it makes a
+  (`requests`); anything else is refused, `OpenRefusal.notARequest`. It
+  refuses as the REPL does, an unknown backend and a workspace context
+  with no workspace at its root (`ReplApi.openingWorkspace`), each answered
+  and said with `ReplApi.answerOpen`, and opens nothing. Otherwise it makes a
   buffer named as asked (`freeName`; `*repl: <backend>*` with no name), in
   the context's workspace, with the backend's minor mode, shown where the
   display rules say for the request's opener when `visit` and otherwise
-  shown nowhere, and starts the job `repl-open-fake-session`. It draws
-  nothing in the buffer.
+  shown nowhere, starts the job `repl-open-fake-session`, and answers the
+  request with that buffer (`ReplApi.answerOpen`), as the REPL answers. It
+  draws nothing in the buffer.
 - **The session job** starts the backend's session with the request's
   context, resume and tag and the buffer it made (`Start.buffer`), posts
   that it started, then loops on `next`, posting each batch, until the
@@ -376,20 +377,19 @@ def keep (request : Open) : EditorM Unit := do
 
 /-- The fake's `repl-open` (the module docs). -/
 def openCommand (call : Call) : EditorM Unit := do
-  let some request := Open.ofArguments? call.arguments
-    | message OpenRefusal.notARequest.describe
+  let some request := Open.ofArguments? call.arguments | answerOpen (.error .notARequest)
   keep request
   let some backend ←
-    Backend.named request.backend | message (OpenRefusal.noBackend request.backend).describe
+    Backend.named request.backend | answerOpen (.error (.noBackend request.backend))
   let workspace ←
     match ← openingWorkspace request.context with
     | .ok workspace =>
       pure workspace
     | .error refusal =>
-      message refusal.describe
+      answerOpen (.error refusal)
       return
   let name := (← editorState).freeName (request.name.getD s!"*repl: {backend.name}*")
-  let .ok id ← createBuffer name "" | message s!"{openName}: the buffer could not be made"
+  let .ok id ← createBuffer name "" | answerOpen (.error .notMade)
   if let some workspace := workspace then
     Workspace.setBufferWorkspace id workspace.location
   if let some mode := backend.minorMode then
@@ -408,6 +408,7 @@ def openCommand (call : Call) : EditorM Unit := do
     pure ()
   if request.visit then
     discard <| id.display call.target.window.id request.opener
+  answerOpen (.ok id)
 
 /-- The fake's `repl-send <text>` (the module docs). -/
 def sendCommand (call : Call) : EditorM Unit := do

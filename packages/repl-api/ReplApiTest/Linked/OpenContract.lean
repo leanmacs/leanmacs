@@ -5,6 +5,7 @@ import Editor.Command.Call
 import Editor.Extension
 import Editor.File.Model
 import Editor.Setup
+import Editor.Store
 import Editor.Test.Linked.Host
 import Editor.Test.Workspace
 import FilesApiTest.Fake
@@ -32,10 +33,12 @@ implementation's packages, and a caller package of the contract's own
 a workspace, its buffers getting the minor mode `contract-keys`) over
 `repl-api`'s fake service, playing `contractScript`, whose turn adds the
 input as an output item and ends on the next step; the command
-`contract-open`, which asks for the check's request with `ReplApi.open`;
+`contract-open`, which asks for the check's request with `ReplApi.open`
+and keeps what it answered (`answerWords`) in an unscoped store of its own;
 `contract-send-one` and `contract-send-two`, which run `repl-send` with the
 texts `one` and `two` on their own target; `contract-probe`, which says
-what is made of the requested name; and `contract-commands`, which says
+what is made of the requested name and the answer `contract-open` kept;
+and `contract-commands`, which says
 which of the REPL's commands repl-api names for others to run
 (`ReplApi.runNames`) no command is registered under. Every step of a check
 moves the stage's clock past any pause a session job keeps between batches
@@ -44,7 +47,8 @@ moves the stage's clock past any pause a session job keeps between batches
 1. An open request makes exactly one buffer of the asked name, with the
    backend's minor mode, in the context's workspace, shown in the focused
    view exactly when `visit`, and starts one session whose start carries
-   the request's context, resume and tag and that buffer's number.
+   the request's context, resume and tag and that buffer's number; and
+   `ReplApi.open` answers with that buffer.
 2. A request's first input is ordered once, after the start was asked,
    never before, and exactly once.
 3. `repl-send <text>` in the buffer, its session idle, orders exactly that
@@ -55,7 +59,7 @@ moves the stage's clock past any pause a session job keeps between batches
 5. A request naming a backend nobody registered, and one whose workspace
    context has no workspace at its root, are refused with `repl-open`'s
    words (`OpenRefusal.describe`), and open nothing: no buffer of the name
-   and no start.
+   and no start; and `ReplApi.open` answers with that refusal.
 6. Every command repl-api names for another package to run
    (`ReplApi.runNames`) is registered, so an alias of one is never
    `no such command`, on the model as on the REPL.
@@ -131,18 +135,35 @@ no command is registered under: `commands: missing [<names>]`. -/
 def callerCommands : String :=
   "contract-commands"
 
+/-- What `ReplApi.open` answered, as the probe says it: `made <buffer>` or
+`refused <the refusal's words>`. -/
+def answerWords : Except OpenRefusal BufferId → String
+  | .ok id => s!"made {id.index}"
+  | .error refusal => s!"refused {refusal.describe}"
+
+/-- The caller's cell for what `contract-open` was answered, `none` before
+it ran. -/
+def answerKept : Store String :=
+  { name := "repl-api-open-caller-answer", version := 1, initial := "none", encode := .str
+    decode := fun
+      | .str text => some text
+      | _ => none }
+
 /-- The caller package (the module docs). -/
 def callerPackage (request : Open) : Package :=
   { name := "repl-api-open-caller"
     setup := do
       Extension.add (Fake.backend contractBackend)
-      commandWith callerOpen fun call => discard <| ReplApi.open call.target request
+      commandWith callerOpen fun call => do
+          let answer ← ReplApi.open call.target request
+          Workspace.setUnscoped answerKept (answerWords answer)
       commandWith callerSendOne fun call => do
           discard <| runCommand sendName { target := call.target, arguments := [.str "one"] }
       commandWith callerSendTwo fun call => do
           discard <| runCommand sendName { target := call.target, arguments := [.str "two"] }
       commandWith callerProbe fun call => do
           let state ← editorState
+          let answer := state.workspaces.getUnscoped answerKept
           let named :=
             (List.range state.buffers.size).filterMap fun index =>
               match state.buffers[index]? with
@@ -157,9 +178,9 @@ def callerPackage (request : Open) : Package :=
                 "none"
             let shown := state.windows.any (·.buffer.index == index)
             message
-                s!"probe: count {named.length}; minors {buffer.minors.toList}; root {root}; index {index}; focused {call.target.window.buffer.index == index}; shown {shown}"
+                s!"probe: count {named.length}; minors {buffer.minors.toList}; root {root}; index {index}; focused {call.target.window.buffer.index == index}; shown {shown}; answer {answer}"
           | [] =>
-            message "probe: count 0"
+            message s!"probe: count 0; answer {answer}"
       commandWith callerCommands fun _ => do
           let registered ← commandNames
           let missing := runNames.filter (!registered.contains ·)
@@ -247,7 +268,10 @@ def refusedOpen (context : HostContext) (implementation : Array Package) (name :
         let said ← ranCaller session callerOpen
         let probe ← probeOf session
         let starts ← fake.starts
-        saw (holds said refusal.describe && holds probe "probe: count 0" && starts.isEmpty)
+        saw
+            (holds said refusal.describe &&
+              holds probe s!"probe: count 0; answer refused {refusal.describe}" &&
+              starts.isEmpty)
             s!"said {said}; probe {probe}; starts {repr starts}" }
 
 /-- The open contract's checks (the module docs) of `implementation`, the
@@ -267,7 +291,7 @@ def openContractChecks (context : HostContext) (implementation : Array Package) 
           saw
               (holds probe "probe: count 1; minors [contract-keys]; root /work/example;" &&
                 holds probe "focused true; shown true" &&
-                (indexIn probe).isSome &&
+                (indexIn probe).any (fun index => holds probe s!"; answer made {index}") &&
                 starts == #[(contractBackend.name, expected)])
               s!"probe {probe}; starts {repr starts}" },
     { name :=
@@ -282,6 +306,7 @@ def openContractChecks (context : HostContext) (implementation : Array Package) 
           saw
               (holds probe "probe: count 1; minors [contract-keys];" &&
                 holds probe "focused false; shown false" &&
+                (indexIn probe).any (fun index => holds probe s!"; answer made {index}") &&
                 starts.size == 1)
               s!"probe {probe}; starts {repr starts}" },
     { name :=

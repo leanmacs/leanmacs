@@ -1,5 +1,6 @@
 import Editor.Api
 import Editor.Command.Call
+import Editor.Store
 import ReplApi.Arguments
 
 /-!
@@ -13,8 +14,9 @@ buffer's name, if it gives one, a first input, if it gives one, whether the
 buffer is shown (`visit`), and the command whose display rules show it
 (`opener`); and `ReplApi.open`, which runs the REPL's `repl-open` by name
 (`openName`) with the request as its arguments, as `AgentsApi.start` runs
-`agent-start`. A backend package cannot import the REPL, an implementation
-package, so it asks through this.
+`agent-start`, and answers with data: the buffer the REPL made, or why it
+made none (`OpenRefusal`). A backend package cannot import the REPL, an
+implementation package, so it asks through this.
 
 The REPL registers `repl-open`. It reads a request back with
 `Open.ofArguments?`, and anything else is no request. It always makes a new
@@ -24,8 +26,18 @@ when the context is a workspace or a directory, the workspace at that root
 root; it puts the first input in the new buffer's send queue, sent once the
 session has started, never before and once; and it shows the buffer where
 the display rules say for `opener` when `visit`, the cursor at the input
-region's start, and otherwise makes it and shows nothing. It says each
-refusal with `OpenRefusal.describe`, so the words are one function's.
+region's start, and otherwise makes it and shows nothing.
+
+**The answer.** A command answers its runner only whether it ran
+(`runCommand`), so `repl-open` hands its answer back through repl-api's
+unscoped store `repl-api-open-answer` (`answerStore`): it ends every run
+with `answerOpen`, the buffer it made or its refusal, which also says a
+refusal in the echo area with `OpenRefusal.describe`, so the words are one
+function's. `ReplApi.open` empties the store, runs `repl-open`, and reads
+the answer back within the same command, emptying the store again; with no
+REPL registered it answers `noRepl`, and a `repl-open` that answered
+nothing `unanswered`. The open contract holds the REPL and the open fake to
+answering alike.
 
 A request's arguments are its kind's word, `open`, then its fields, as
 `ReplApi/Arguments.lean` lays out a value: its backend, its context, its
@@ -40,7 +52,8 @@ backend's minor mode can run them as aliases with no import of the REPL.
 mid-turn as any send, and leaves the input region alone; with none it sends
 the region.
 
-Pinned by `ReplApiTest.openChecks`; the open contract
+Pinned by `ReplApiTest.openChecks` (the codecs, the words, and the answer
+with no REPL); the open contract
 (`ReplApiTest/Linked/OpenContract.lean`) holds the REPL and the open fake
 (`ReplApiTest/OpenFake.lean`) to the same properties.
 -/
@@ -139,7 +152,7 @@ any other list. -/
 def Open.ofArguments? (arguments : List Argument) : Option Open :=
   Arguments.whole Open.take? arguments
 
-/-- Why `repl-open` opens nothing. -/
+/-- Why an open request opens nothing. -/
 inductive OpenRefusal where
   /-- Its arguments are no open request. -/
   | notARequest
@@ -147,13 +160,73 @@ inductive OpenRefusal where
   | noBackend (name : String)
   /-- The context is a workspace and no workspace is at `root`. -/
   | noWorkspaceAt (root : String)
+  /-- The REPL could not make the buffer. -/
+  | notMade
+  /-- No REPL is registered: no command `repl-open` ran. -/
+  | noRepl
+  /-- `repl-open` ran and answered nothing. -/
+  | unanswered
   deriving DecidableEq, Repr, Inhabited
 
-/-- What `repl-open` says of a refusal. -/
+/-- What is said of a refusal, under `repl-open`. -/
 def OpenRefusal.describe : OpenRefusal → String
   | .notARequest => s!"{openName}: give an open request"
   | .noBackend name => s!"{openName}: no backend named {name}"
   | .noWorkspaceAt root => s!"{openName}: no workspace at {root}"
+  | .notMade => s!"{openName}: the REPL buffer could not be made"
+  | .noRepl => s!"{openName}: no such command"
+  | .unanswered => s!"{openName}: gave no answer"
+
+/-- A refusal as a plain tree. -/
+def OpenRefusal.encode : OpenRefusal → Value
+  | .notARequest => .list [.str "not-a-request"]
+  | .noBackend name => .list [.str "no-backend", .str name]
+  | .noWorkspaceAt root => .list [.str "no-workspace-at", .str root]
+  | .notMade => .list [.str "not-made"]
+  | .noRepl => .list [.str "no-repl"]
+  | .unanswered => .list [.str "unanswered"]
+
+/-- The refusal a plain tree is (`OpenRefusal.encode`), if any. -/
+def OpenRefusal.decode? : Value → Option OpenRefusal
+  | .list [.str "not-a-request"] => some .notARequest
+  | .list [.str "no-backend", .str name] => some (.noBackend name)
+  | .list [.str "no-workspace-at", .str root] => some (.noWorkspaceAt root)
+  | .list [.str "not-made"] => some .notMade
+  | .list [.str "no-repl"] => some .noRepl
+  | .list [.str "unanswered"] => some .unanswered
+  | _ => none
+
+/-- What an open request answers: the number of the buffer the REPL made,
+or why it made none. -/
+abbrev OpenAnswer :=
+  Except OpenRefusal Nat
+
+/-- An answer as a plain tree: `.null` for none yet. -/
+def OpenAnswer.encode : Option OpenAnswer → Value
+  | none => .null
+  | some (.ok buffer) => .list [.str "made", .nat buffer]
+  | some (.error refusal) => .list [.str "refused", refusal.encode]
+
+/-- The answer a plain tree is (`OpenAnswer.encode`); none for none yet. -/
+def OpenAnswer.decode? : Value → Option (Option OpenAnswer)
+  | .null => some none
+  | .list [.str "made", .nat buffer] => some (some (.ok buffer))
+  | .list [.str "refused", refusal] => (OpenRefusal.decode? refusal).map (some ∘ .error)
+  | _ => none
+
+/-- The cell `repl-open` hands its answer back in (the module docs, "The
+answer"): none outside a run of `ReplApi.open`. -/
+def answerStore : Store (Option OpenAnswer) :=
+  { name := "repl-api-open-answer", version := 1, initial := none
+    encode := OpenAnswer.encode, decode := OpenAnswer.decode? }
+
+/-- Ends a run of `repl-open` with its answer (the module docs, "The
+answer"): the buffer it made, or its refusal, which is also said in the
+echo area. Every implementation of `repl-open` answers each run with it. -/
+def answerOpen (answer : Except OpenRefusal BufferId) : EditorM Unit := do
+  if let .error refusal := answer then
+    message refusal.describe
+  Workspace.setUnscoped answerStore (some (answer.map (·.index)))
 
 /-- The first workspace whose root is `root`, if any. -/
 def workspaceAt (root : String) : EditorM (Option Workspace) := do
@@ -176,12 +249,24 @@ def openingWorkspace : Context → EditorM (Except OpenRefusal (Option Workspace
 
 /-- Asks for the REPL buffer `request` describes, from `target`: runs the
 REPL's `repl-open` (`openName`) with the request's arguments, as part of
-this command, and answers whether a REPL ran it. With none registered it
-says `repl-open: no such command`. The REPL says its own refusals. -/
-def «open» (target : Target) (request : Open) : EditorM Bool := do
-  if ← runCommand openName { target, arguments := request.toArguments } then
-    return true
-  message s!"{openName}: no such command"
-  return false
+this command, and answers with the buffer it made or why it made none
+(the module docs, "The answer"). With no REPL registered it says
+`repl-open: no such command` and answers `noRepl`. The REPL says its own
+refusals. -/
+def «open» (target : Target) (request : Open) : EditorM (Except OpenRefusal BufferId) := do
+  Workspace.setUnscoped answerStore none
+  let ran ← runCommand openName { target, arguments := request.toArguments }
+  let answer := (← editorState).workspaces.getUnscoped answerStore
+  Workspace.setUnscoped answerStore none
+  unless ran do
+    message OpenRefusal.noRepl.describe
+    return .error .noRepl
+  match answer with
+  | some (.ok buffer) =>
+    return .ok ⟨buffer⟩
+  | some (.error refusal) =>
+    return .error refusal
+  | none =>
+    return .error .unanswered
 
 end ReplApi

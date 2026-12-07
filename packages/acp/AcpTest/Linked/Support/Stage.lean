@@ -50,7 +50,8 @@ modes and their commands (`Links.setup`, `Folds.setup`, as the default set's
 `M-n` in a conversation are what the default set binds, then `repl-api`'s
 open fake (`ReplApiTest.OpenFake`), which takes the open requests
 `agent-start` and resume make and the REPL's commands acp's aliases run, in
-place of the REPL (repl-mode phase 6), then a check's own extra packages,
+place of the REPL (repl-mode phase 6), unless a check hands no REPL, as a
+set without one, then a check's own extra packages,
 then the check's own package (`probePackage`). It imports no implementation
 package.
 
@@ -923,14 +924,17 @@ def foldsPackage : Package :=
   { name := "test-folds", setup := Folds.setup }
 
 /-- The packages a stage's host is handed (the module docs): the links and
-folds packages after `packages`, then `extra`; `attach` stands in for the
-workspace's attach, the attach stand-in at `/work/example` unless a check
-gives another. -/
+folds packages after `packages`, then `repl`, then `extra`; `attach` stands
+in for the workspace's attach, the attach stand-in at `/work/example`
+unless a check gives another, and `repl` for the REPL, the open fake
+unless a check gives another, or none, as a set with no REPL. -/
 def stagePackages (packages : Array Package) (extra : Array Package := #[])
-    (attach : Package := attachPackage (Workspace.Found.ofMarker root)) : Array Package :=
+    (attach : Package := attachPackage (Workspace.Found.ofMarker root))
+    (repl : Array Package := #[ReplApiTest.OpenFake.package]) : Array Package :=
   #[exLinePackage, Minibuffer.package, FilesApiTest.fake, BuffersApiTest.fake, attach] ++
     packages.map (fun package => { package with services := #[] }) ++
-    #[linksPackage, foldsPackage, ReplApiTest.OpenFake.package] ++
+    #[linksPackage, foldsPackage] ++
+    repl ++
     extra ++
     #[probePackage]
 
@@ -971,18 +975,18 @@ default, the real binding, registers no Markdown grammar, and every parse
 is refused. `check` is handed the session, the fake and the stage's
 fakes. `attach` stands in for the workspace's attach, and `children` are
 the scripts the process fake runs, `agentChild` alone unless a check
-gives others, and `model` the file fake's model, `files` unless a check
-gives another. -/
+gives others, `model` the file fake's model, `files` unless a check
+gives another, and `repl` the REPL's packages (`stagePackages`). -/
 def withConversation (context : HostContext) (packages : Array Package) (script : Fake.Script)
     (check : Session → Fake → Stage.Fakes → IO Bool) (state : Option System.FilePath := none)
     (extra : Array Package := #[]) (markdown : Bool := false)
     (attach : Package := attachPackage (Workspace.Found.ofMarker root))
-    (children : Array Process.StreamScript := #[agentChild]) (model : FileModel := files) :
-    IO Bool := do
+    (children : Array Process.StreamScript := #[agentChild]) (model : FileModel := files)
+    (repl : Array Package := #[ReplApiTest.OpenFake.package]) : IO Bool := do
   let fake ← Fake.new script
   let stage ←
     Stage.new context context.elaborator (memorySource [])
-        { packages := stagePackages packages extra attach }
+        { packages := stagePackages packages extra attach repl }
   let model := (state.map model.withDirectory).getD model
   let stage ← stage.stepped model { streams := children } (packageFakes := #[fake.packageFake])
   let stage ←

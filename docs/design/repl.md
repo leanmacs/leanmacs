@@ -642,15 +642,24 @@ cannot import `repl`, an implementation package.
   to start, the context, the session to resume, the opener's tag, the
   buffer's name, a first input, `visit` and the opener, with its arguments
   codec, read wholly; `ReplApi.open` runs `repl-open` by name, as
-  `AgentsApi.start` runs `agent-start`. `repl-open` always makes a new
+  `AgentsApi.start` runs `agent-start`, and answers with data
+  (`Except OpenRefusal BufferId`): the buffer the REPL made, or why it
+  made none. A command answers its runner only whether it ran, so
+  `repl-open` ends every run with `ReplApi.answerOpen`, which writes the
+  answer to repl-api's unscoped store `repl-api-open-answer` (and says a
+  refusal); `ReplApi.open` empties it, runs the command and reads it back
+  within the one command, `noRepl` when no REPL ran it and `unanswered`
+  when it wrote nothing. So the opener gets the buffer itself and never
+  finds it by name. `repl-open` always makes a new
   buffer and starts a new session in it, named `freeName` of the name
   given (else `bufferName`), in the context's workspace; it puts the first
   input in the send queue (`Record.opening`), sent once the session has
   started, never before and once; and it shows the buffer by the display
   rules for the opener, the cursor at the region's start, when `visit`,
   and otherwise only makes it. Its refusals are
-  `ReplApi.OpenRefusal.describe`'s: no request, `no backend named <x>`
-  and `no workspace at <root>`, each opening nothing.
+  `ReplApi.OpenRefusal.describe`'s: no request, `no backend named <x>`,
+  `no workspace at <root>` and the buffer not made, each opening nothing
+  and answered as the refusal.
 - **A start carries its buffer and tag**: `ReplApi.Start.buffer`, the REPL
   buffer the session is shown in, and `Start.tag`, the opener's opaque
   tag, handed over unchanged. The record keeps the tag and the first
@@ -684,7 +693,8 @@ cannot import `repl`, an implementation package.
   package's tests see which of the REPL's commands its aliases ran, with
   no REPL; the open contract (`ReplApiTest/Linked/OpenContract.lean`)
   holds it and `repl` to the same properties, among them that each name
-  of `ReplApi.runNames` is registered.
+  of `ReplApi.runNames` is registered and that `ReplApi.open` answers the
+  buffer made, or the refusal, alike on both.
 
 The chat itself, acp's mirror of each session and its commands, is
 [agent-hosting.md](agent-hosting.md), "The chat on the REPL, as built

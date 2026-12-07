@@ -42,15 +42,20 @@ An agent's chat is a REPL buffer on acp's backend (`Acp/Repl.lean`;
 docs/design/agent-hosting.md, "The chat on the REPL, as built"):
 
 - **`agent-start`** resolves the workspace, the agent and the first prompt
-  as below, mints the agent table's record and saves its mirror
-  conversation (`Acp/Chat.lean`), with no buffer of its own, then asks the
-  REPL to open a buffer (`ReplApi.open`): the backend named after the
-  agent when one is registered, else `claude-code`'s, in the workspace at
-  the root, tagged with the record and the agent (`Acp.Repl.Tag`), named
-  `*agent: <agent> <workspace>*`, its first input the first prompt, shown
-  for the opener `agent-start` when the request visits. `agent-visit`'s
-  resume asks the same, resuming the session id, for the opener
-  `agent-visit`: always a new REPL buffer.
+  as below, mints the agent table's record's id, then asks the REPL to
+  open a buffer (`ReplApi.open`): the backend named after the agent when
+  one is registered, else `claude-code`'s, in the workspace at the root,
+  tagged with the record and the agent (`Acp.Repl.Tag`), named
+  `*agent: <agent> <workspace>*` (made free by the REPL), its first input
+  the first prompt, shown for the opener `agent-start` when the request
+  visits. The open answers with the buffer it made, and only then is the
+  record added and its mirror conversation (`Acp/Chat.lean`) saved, shown
+  in that buffer; a refused open (no REPL, say) is said under
+  `agent-start` with the REPL's words, and leaves no record and no mirror.
+  `agent-visit`'s resume asks the same, resuming the session id, for the
+  opener `agent-visit`: always a new REPL buffer, its fresh mirror saved
+  and its record marked resuming only once the buffer is made, a refusal
+  said under `agent-visit` and the record left as it was.
 - **A REPL buffer's mirror** is marked so (`chat`) as soon as the REPL has
   made its buffer, before its session's open is posted and linked, and
   every command below dispatches on that mark, never on the link: in the
@@ -855,19 +860,26 @@ def replBackend (agent : String) : EditorM String := do
   | none =>
     return Acp.claudeCode.name
 
-/-- Asks the REPL to open `request` for the conversation `number`, a
-mirror, and keeps the buffer it made, found by the free name the request
-names, as the mirror's, and marks it a REPL buffer's (`chat`), so the
-commands find the mirror in its buffer, and act as the REPL's aliases,
-before its session's open is linked (`Acp.Repl.link`). -/
-def openRepl (call : Call) (number : Nat) (request : ReplApi.Open) : EditorM Unit := do
-  unless ← ReplApi.open call.target request do
-    return
-  let some name := request.name | return
-  let some id ← findBuffer name | return
-  update number fun conversation =>
-      { conversation with
-        buffer := conversation.buffer.orElse fun _ => some id.index, chat := true }
+/-- Asks the REPL to open `request` for the command `name`, and answers the
+buffer it made, or says under `name` why it made none and answers none
+(the module docs, "The chat is a REPL buffer"). The caller keeps its
+record and its mirror only once it has a buffer, so a refused open leaves
+neither. -/
+def openRepl (name : String) (call : Call) (request : ReplApi.Open) : EditorM (Option BufferId) :=
+  do
+  match ← ReplApi.open call.target request with
+  | .ok id =>
+    return some id
+  | .error refusal =>
+    message s!"{name}: {refusal.describe}"
+    return none
+
+/-- `conversation` shown in the REPL buffer `id`, marked a REPL buffer's
+mirror (`chat`), so the commands find it in its buffer, and act as the
+REPL's aliases, before its session's open is linked (`Acp.Repl.link`). -/
+def inReplBuffer (conversation : Conversation) (id : BufferId) : Conversation :=
+  { conversation with
+    buffer := some id.index, chat := true }
 
 /-- `agent-start` (the module docs). -/
 def startCommand (call : Call) : EditorM Unit := do
@@ -887,16 +899,17 @@ def startCommand (call : Call) : EditorM Unit := do
   let number ← Acp.Table.mint
   let started : Conversation :=
     { number, agent := agent.name, location := workspace.location, item, name := request.name }
+  let some id ←
+    openRepl startName call
+        { backend := ← replBackend agent.name, context := .workspace started.root
+          tag := some ({ record := number, agent := agent.name } : Acp.Repl.Tag).encode
+          name := some s!"*agent: {agent.name} {workspace.label}*", input := request.prompt
+          visit := request.visit, opener := startName } | return
   discard <|
       Acp.Table.add
         { id := number, agent := agent.name, location := workspace.location, item
           userName := request.name }
-  save (started.noted s!"starting {agent.name} in {started.root}")
-  openRepl call number
-      { backend := ← replBackend agent.name, context := .workspace started.root
-        tag := some ({ record := number, agent := agent.name } : Acp.Repl.Tag).encode
-        name := some ((← editorState).freeName s!"*agent: {agent.name} {workspace.label}*")
-        input := request.prompt, visit := request.visit, opener := startName }
+  save ((started.inReplBuffer id).noted s!"starting {agent.name} in {started.root}")
 
 /-- The conversation of `call`'s buffer, or what `name` says when it is
 none's. -/
@@ -1194,17 +1207,19 @@ def resume (call : Call) (record : AgentRecord) (sessionId : String) (buffer? : 
   let resumed : Conversation :=
     { number := record.id, agent := record.agent, location := record.location
       sessionId := some sessionId, item := record.item, name := record.userName }
-  save (resumed.noted s!"resuming {record.agent} session {sessionId} in {resumed.root}")
-  Acp.Table.change record.id #[.resuming]
   -- Always a new REPL buffer: one an earlier session was shown in keeps
   -- what it shows, and the user closes it.
   let _ := buffer?
-  openRepl call record.id
-      { backend := ← replBackend record.agent, context := .workspace resumed.root
-        resume := some sessionId
-        tag := some ({ record := record.id, agent := record.agent } : Acp.Repl.Tag).encode
-        name := some (state.freeName s!"*agent: {record.agent} {workspace.label}*")
-        opener := visitName }
+  let some id ←
+    openRepl visitName call
+        { backend := ← replBackend record.agent, context := .workspace resumed.root
+          resume := some sessionId
+          tag := some ({ record := record.id, agent := record.agent } : Acp.Repl.Tag).encode
+          name := some s!"*agent: {record.agent} {workspace.label}*", opener := visitName } | return
+  save
+      ((resumed.inReplBuffer id).noted
+        s!"resuming {record.agent} session {sessionId} in {resumed.root}")
+  Acp.Table.change record.id #[.resuming]
 
 /-- `agent-visit [id]` (the module docs). -/
 def visitCommand (call : Call) : EditorM Unit := do

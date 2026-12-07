@@ -40,14 +40,18 @@ def stateModel (model : FileModel) : FileModel :=
 `withConversation`'s, whose fake files hold what `model` holds and the
 state directory, whose session journal is the recording fake, and with the
 restore package's stand-in; once it has ended, `model` holds what its fake
-files held then (the module docs). `extra` are the check's own packages. -/
+files held then (the module docs). `extra` are the check's own packages,
+and `repl` the REPL's (`stagePackages`). -/
 def withStateHost (context : HostContext) (packages : Array Package) (script : Fake.Script)
     (model : IO.Ref FileModel) (check : Session → Fake → Stage.Fakes → IO Bool)
-    (extra : Array Package := #[]) : IO Bool := do
+    (extra : Array Package := #[]) (repl : Array Package := #[ReplApiTest.OpenFake.package]) :
+    IO Bool := do
   let fake ← Fake.new script
   let stage ←
     Stage.new context context.elaborator (memorySource [])
-        { packages := stagePackages packages (#[Editor.Test.Restore.package] ++ extra) }
+        {
+          packages :=
+            stagePackages packages (#[Editor.Test.Restore.package] ++ extra) (repl := repl) }
   let stage ←
     stage.stepped (stateModel (← model.get)) { streams := #[agentChild] } (packageFakes :=
         #[fake.packageFake])

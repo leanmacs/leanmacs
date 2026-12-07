@@ -117,7 +117,10 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
   `agent-prompt` queued while that turn is in flight, not refused, the one
   prompt the only order sent. A start request naming a session's item (phase 3) shows
   its label in the conversation's header, in the row after the title's,
-  and in the session's row of `agent-list`.
+  and in the session's row of `agent-list`. With no REPL in the set
+  (repl-mode phase 6's review), a typed `agent-start` and a package's start
+  each say under `agent-start` the open's refusal, `repl-open: no such
+  command`, and keep no record, no mirror and no session.
 - **The agents list's keys** (`listKeyChecks`, agent-launcher-and-list
   phase 4), over `Fake.table` with a working agent 1 and an idle agent 2
   (`workingAndIdle`) unless a check says otherwise, each key pressed under
@@ -943,6 +946,28 @@ def acpStartChecks (context : HostContext) (packages : Array Package) : List Che
   (AgentsApiTest.Linked.startContractChecks context (startImplementation packages)).map
       (fun check => { name := check.name, run := check.run }) ++
     [{  name :=
+          "phase 6 review: with no REPL in the set, a typed agent-start and a package's start each say under agent-start that repl-open has no such command, and keep no record, no mirror and no session"
+        run :=
+          withConversation context packages Fake.conversation (extra := #[starterPackage]) (repl :=
+            #[]) fun session fake fakes => do
+            session.ask [.reload]
+            session.ask [.open opened]
+            session.step
+            let typed ← echoAfter session Acp.Conversation.startName
+            session.ask [.run startRequestName]
+            session.step
+            let asked ← session.echo
+            let store ← storeProbe session
+            let table ← tableText session
+            let requests := (← fake.log).map (·.1)
+            let commands ← startedCommands fakes
+            let said := s!"{Acp.Conversation.startName}: {ReplApi.OpenRefusal.noRepl.describe}"
+            saw
+                (says typed said && says asked said && says store "store: []" && table.isEmpty &&
+                  requests.isEmpty &&
+                  commands.isEmpty)
+                s!"typed {typed}; asked {asked}; store {store}; table {table}; requests {repr requests}; commands {repr commands}" },
+      { name :=
           "a start request's first prompt is shown after the opening, labelled with turn 1 by the reply, recorded in the agent table, and a second prompt while that turn is in flight is queued, not sent and not refused"
         run :=
           withConversation context packages workingAgent (extra := #[starterPackage])

@@ -65,7 +65,8 @@ every wait is a step to rest.
   themselves are checked beside the commands
   (`AcpTest/Linked/Acp/Conversation.lean`, `listKeyChecks`).
 - **Supporting**: a load the agent refuses is recorded and tried again by
-  the next visit; closing a list buffer drops it; `agent-list` refuses a
+  the next visit; a resume the REPL refuses (a set with no REPL) is said
+  under `agent-visit` and keeps no mirror, the record left as it was; closing a list buffer drops it; `agent-list` refuses a
   buffer with no workspace; a stop with a request pending leaves the record
   not waiting; `agent-visit` on the row of a session a view lists with an
   extra cell visits that session, after its conversation was rewritten
@@ -550,7 +551,26 @@ def resumeChecks (context : HostContext) (packages : Array Package) : List Check
                     s!"1|sess-0001|Example title|claude-code|/work/example|idle|nothing|{words}" &&
                   loads.size == 2 &&
                   says store "store: [1]")
-                s!"lines {lines}; table {table}; loads {loads.size}; store {store}" }]
+                s!"lines {lines}; table {table}; loads {loads.size}; store {store}" },
+    { name :=
+        "phase 6 review: a resume with no REPL in the set says under agent-visit that repl-open has no such command, keeps no mirror, loads nothing and leaves the record as it was"
+      run := do
+        let model ← IO.mkRef files
+        unless ← beforeRestart context packages model false do
+          return false
+        withStateHost context packages Fake.resumable model (repl := #[]) fun session fake _ => do
+            restored session
+            let said ← echoAfter session s!"{Acp.Conversation.visitName} 1"
+            let store ← storeProbe session
+            let table ← tableText session
+            let requests ← requestsBeyondNext fake
+            saw
+                (says said
+                    s!"{Acp.Conversation.visitName}: {ReplApi.OpenRefusal.noRepl.describe}" &&
+                  says store "store: []" &&
+                  table == keptFirst &&
+                  requests.isEmpty)
+                s!"said {said}; store {store}; table {table}; requests {repr requests}" }]
 
 /-- A package that registers, under the default name and after acp's, the
 default view with `listed` replaced by the default's cells and then a cell

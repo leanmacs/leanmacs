@@ -55,7 +55,9 @@ record, calls the transition and writes the result.
   (`Record.opening`) and sent once the session has started; and the buffer
   is shown where the display rules say for the request's opener, the
   cursor at the region's start, when it asks to visit, and otherwise shown
-  nowhere. Its refusals are `ReplApi.OpenRefusal.describe`'s.
+  nowhere. It answers the request with the buffer it made, or its
+  refusal, said in `ReplApi.OpenRefusal.describe`'s words
+  (`ReplApi.answerOpen`).
 - `repl-activate`, the mode's `activate` (`RET`): `repl-send` with the
   cursor in the input area, at or after the transcript's end
   (`Input.inInput`), and `repl-goto-input` anywhere else.
@@ -696,21 +698,21 @@ where
 /-- `repl-open` (the module docs): opens the REPL buffer the open request
 `call`'s arguments hold, always a new buffer and a new session. -/
 def openCommand (call : Call) : EditorM Unit := do
-  let some request := Open.ofArguments? call.arguments | message OpenRefusal.notARequest.describe
+  let some request := Open.ofArguments? call.arguments | answerOpen (.error .notARequest)
   let some backend ←
-    Backend.named request.backend | message (OpenRefusal.noBackend request.backend).describe
+    Backend.named request.backend | answerOpen (.error (.noBackend request.backend))
   let workspace ←
     match ← openingWorkspace request.context with
     | .ok workspace =>
       pure workspace
     | .error refusal =>
-      message refusal.describe
+      answerOpen (.error refusal)
       return
   let number ← mint
   let name := (← editorState).freeName (request.name.getD (bufferName backend.name request.context))
   let some id ←
     makeBuffer name backend.toRegistration
-        (workspace.map (·.location)) | message s!"{openName}: the REPL buffer could not be made"
+        (workspace.map (·.location)) | answerOpen (.error .notMade)
   let made : Record :=
     { number, buffer := id.index, backend := backend.name, context := request.context,
       resume := request.resume, tag := request.tag }
@@ -719,6 +721,7 @@ def openCommand (call : Call) : EditorM Unit := do
   startSession record
   if request.visit then
     displayInRegion id call.target.window.id request.opener
+  answerOpen (.ok id)
 
 /-- Whether the cursor of `call`'s view is in the input area, and the
 buffer's transcript's end, if it has an input region. -/
