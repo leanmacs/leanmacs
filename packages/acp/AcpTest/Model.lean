@@ -13,6 +13,7 @@ import AcpTest.Acp.Conversation.Settings
 import AcpTest.Acp.Conversation.SettingsMenu
 import AcpTest.Acp.Conversation.State
 import AcpTest.Acp.Conversation.View
+import AcpTest.Acp.Generated
 import AcpTest.Acp.Generated.Follow
 import AcpTest.Acp.Launcher
 import AcpTest.Acp.Permissions.Audit
@@ -99,9 +100,11 @@ test modules and runs their checks:
   each sorted by where its cursor is, in the region, on the trailer, on
   the last line or kept on its row, from the cursor alone, the first three
   following; a following view's scroll aimed at the later of its cursor
-  and the transcript's last byte and kept while the last row is shown; and
-  a kept view's top row put back at its row and column, clamped
+  and the transcript's last byte and kept while the last row is shown
   (`Acp/Generated/Follow.lean`);
+- `generatedChecks`: where a kept view's ends and top row go back to
+  after a write, its row and column, clamped, the last line's kept on its
+  row as every other is (`Acp/Generated.lean`);
 - `navigateChecks`: where a conversation's turns and code blocks are, the
   moves between them, never wrapping, the code block at the cursor and
   its copy, line-wise without its fence lines, and a wrapping config
@@ -180,6 +183,7 @@ def AcpTest.checks : List AcpTest.Check :=
     AcpTest.inputChecks ++
     AcpTest.historyChecks ++
     AcpTest.generatedFollowChecks ++
+    AcpTest.generatedChecks ++
     AcpTest.navigateChecks ++
     AcpTest.renderedChecks ++
     AcpTest.referencesChecks ++

@@ -36,18 +36,20 @@ anchors, and places them.
 - **A kept view's selection**. Both ends of its selection's primary range
   are read as points before the write and put back after it, each at its
   row, clamped to the last line, and its column, clamped to the row's
-  length (`keptPoint`, the rule of the scroll anchor below): so a cursor
-  keeps its column as well as its row, and a selection between two rows
-  keeps the text between its ends when the write rewrote none of it. An
-  end in the input area is left where the core keeps it.
+  length (`Acp.Generated.keptPoint`, the rule of the scroll anchor
+  below): so a cursor keeps its column as well as its row, and a
+  selection between two rows keeps the text between its ends when the
+  write rewrote none of it. An end in the input area is left where the
+  core keeps it.
 - **A kept view's scroll** (Decision 3). Its anchor's point before the
   write is put back after it at the same row, clamped to the last line,
-  and the same column, clamped to the row's length (`keptPoint`), as its
-  cursor keeps its row: so a rewrite of the range that holds it, which
-  sends the anchor to the range's start, moves neither its top row nor
-  its cursor.
+  and the same column, clamped to the row's length
+  (`Acp.Generated.keptPoint`), as its cursor keeps its row: so a rewrite
+  of the range that holds it, which sends the anchor to the range's
+  start, moves neither its top row nor its cursor.
 
-Pinned by `AcpTest.generatedFollowChecks`.
+Pinned by `AcpTest.generatedFollowChecks`, and `keptPoint` by
+`AcpTest.generatedChecks`.
 -/
 
 namespace Acp.Generated.Follow
@@ -101,12 +103,5 @@ def target (head last : Nat) : Nat :=
 at `starts`, those a view shows. -/
 def shown (starts : Array Nat) (lastStart : Nat) : Bool :=
   starts.contains lastStart
-
-/-- Where a kept view's scroll anchor, or an end of its selection, goes
-back to: at `row`, clamped to the last of `count` lines, and at `column`,
-clamped to `rowLength`, the length of that clamped row (the module docs,
-"A kept view's selection", "A kept view's scroll"). -/
-def keptPoint (row column count rowLength : Nat) : Nat × Nat :=
-  (min row (count - 1), min column rowLength)
 
 end Acp.Generated.Follow

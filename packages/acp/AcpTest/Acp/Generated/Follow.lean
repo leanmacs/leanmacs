@@ -13,9 +13,10 @@ the next write whatever it was before (agent-chat-interface phase 9's
 **criterion 4**, stateless). A following view's scroll aims for the later
 of its cursor and the transcript's last byte (`target`), and is kept when
 the last row's start is among the rows it shows (`shown`); a view whose
-selection is not collapsed is kept even on the last line; a kept view's
-top row is put back at its row and column, clamped (`keptPoint`). The test
-driver's root, `AcpTest/Model.lean`, runs them.
+selection is not collapsed is kept even on the last line. Where a kept
+view's ends and top row go back to is `generatedChecks`'s
+(`AcpTest/Acp/Generated.lean`). The test driver's root,
+`AcpTest/Model.lean`, runs them.
 -/
 
 namespace AcpTest
@@ -82,14 +83,6 @@ def generatedFollowChecks : List Check :=
         saw
             (shown #[0, 8, 16] 8 && shown #[0, 8, 16] 16 && !shown #[] 0 && !shown #[0, 8, 16] 12 &&
               !shown #[0, 8, 16] 24)
-            "shown" },
-    { name :=
-        "a kept top row keeps its row and column, the row clamped to the last line and the column to the row's length"
-      run := do
-        saw
-            (keptPoint 2 3 5 10 == (2, 3) && keptPoint 7 3 5 10 == (4, 3) &&
-              keptPoint 2 12 5 10 == (2, 10) &&
-              keptPoint 0 0 0 0 == (0, 0))
-            s!"{keptPoint 7 3 5 10}" }]
+            "shown" }]
 
 end AcpTest

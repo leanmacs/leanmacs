@@ -114,6 +114,13 @@ def followedLines (id : BufferId) (text : TextId) (trailer : Nat) : EditorM (Nat
   else
     return (← text.lineCount, none)
 
+/-- Where a kept view's scroll anchor, or an end of its selection, goes
+back to after a write: at `row`, clamped to the last of `count` lines, and
+at `column`, clamped to `rowLength`, the length of that clamped row (the
+module docs, "What a view shows"). -/
+def keptPoint (row column count rowLength : Nat) : Nat × Nat :=
+  (min row (count - 1), min column rowLength)
+
 /-- The point of the scroll anchor of the view `view`, if it has one that
 was not given up. -/
 def anchorPoint (view : ViewId) (text : TextId) : EditorM (Option Point) := do
@@ -126,12 +133,11 @@ def anchorPoint (view : ViewId) (text : TextId) : EditorM (Option Point) := do
 
 /-- The offset `point`, a point read before a write, is kept at after it:
 its row clamped to the `count` lines and its column to that row's length
-(`Follow.keptPoint`, the module docs). -/
+(`keptPoint`, the module docs). -/
 def keptOffset (text : TextId) (count : Nat) (point : Point) : EditorM Nat := do
   let row := min point.row (count - 1)
   let start ← text.offsetOf ⟨row, 0⟩
-  let (row, column) :=
-    Follow.keptPoint row point.column count ((← text.motion .lineEnd start) - start)
+  let (row, column) := keptPoint row point.column count ((← text.motion .lineEnd start) - start)
   (observing (text.offsetOf ⟨row, column⟩)).map fun placed => placed.toOption.getD start
 
 /-- Places the scroll anchor of the kept view `view` back at `point`, its
