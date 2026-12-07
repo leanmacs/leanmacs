@@ -1,4 +1,5 @@
 import ReplLeanProjectTest.Check
+import ReplLeanProjectTest.ReplLeanProject.Lakefile
 import ReplLeanProjectTest.ReplLeanProject.Protocol
 
 /-!
@@ -8,12 +9,14 @@ import ReplLeanProjectTest.ReplLeanProject.Protocol
 `tools/package-set.sh test`). It links no glue and no Rust archive. It only
 imports the test modules and runs their checks:
 
-- `protocolChecks`: the repl's wire format (`ReplLeanProject/Protocol.lean`).
+- `protocolChecks`: the repl's wire format (`ReplLeanProject/Protocol.lean`);
+- `lakefileChecks`: finding the nearest lakefile
+  (`ReplLeanProject/Lakefile.lean`).
 -/
 
 /-- Every check of the test driver, in the order they run. -/
 def ReplLeanProjectTest.checks : List ReplLeanProjectTest.Check :=
-  ReplLeanProjectTest.protocolChecks
+  ReplLeanProjectTest.protocolChecks ++ ReplLeanProjectTest.lakefileChecks
 
 /-- Runs the checks and prints each that failed; the exit status is 1 when
 one did. -/
