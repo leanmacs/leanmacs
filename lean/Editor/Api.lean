@@ -757,6 +757,17 @@ arrived before it (`Editor/Loop.lean`, "Jobs from commands").
 - **The job is started once the command has run to its end**, for whoever
   registered it. A command that is refused or interrupted after asking
   starts no job.
+- **A job may be asked for in case the command does not run to its end**
+  (`startJobIfUnfinished name arguments`): it is started, with what became
+  of the command as its last argument (what the echo area says after the
+  command's name: the reason it gave up or broke off with, `refused: `
+  and the refusal, `interrupted`), when the command gives up, breaks off,
+  is refused, is interrupted or is superseded, itself or in a command it
+  runs; and not when it runs to its end. A command that cannot catch its
+  own ending (`giveUp` cannot be caught) still tells its owner of it: it is
+  how the REPL backend `lean-editor` ends the turn of an `EditorM` input
+  whose program gives up (`packages/repl-lean-editor`). A name no job is
+  registered under is refused with `noSuchJob`, as for `startJob`.
 - **A job may be started under a key** (`startJob name arguments (key :=
   some key)`): starting it cancels the running job of that key, so a key
   has at most one job. `cancelJob key` asks for the job of that key to be
@@ -1200,6 +1211,17 @@ result comes back later, as the command its handler makes. Refused with
 def startJob (name : String) (arguments : List Argument := []) (key : Option String := none) :
     EditorM (Except JobRefusal Unit) :=
   EditorState.ask (.startJob name arguments key)
+
+/-- Asks for the job registered under `name` to be started with
+`arguments` and then what became of this command (`Argument.str`, what the
+echo area says after the command's name), if this command does not run to
+its end: it gives up, breaks off, is refused, is interrupted, or is
+superseded, itself or in a command it runs. Nothing is started for a
+command that runs to its end. Refused with `noSuchJob` for a name no job is
+registered under. -/
+def startJobIfUnfinished (name : String) (arguments : List Argument := []) :
+    EditorM (Except JobRefusal Unit) :=
+  EditorState.ask (.startJobIfUnfinished name arguments)
 
 /-- Asks for the job of the key `key` to be cancelled, once this command has
 run to its end: it is ended, even one that has finished and not been

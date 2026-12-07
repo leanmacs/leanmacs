@@ -101,7 +101,7 @@ The model tests of `Editor/Loop.lean`: `loopChecks`, `commitChecks`,
 `dispatchGiveUpChecks`, `dispatchCloseViewChecks`,
 `dispatchMinibufferNoticeChecks`, `dispatchUndoChecks`, `dispatchReportChecks`,
 `dispatchCommandGivesUpChecks`, `dispatchCommandBreaksOffChecks`,
-`dispatchRunCommandChecks`, `keyCaptureLoopChecks`, `pointerPressChecks`, `wheelChecks`,
+`dispatchRunCommandChecks`, `dispatchUnfinishedChecks`, `keyCaptureLoopChecks`, `pointerPressChecks`, `wheelChecks`,
 `dispatchChecks`, `modeDispatchChecks`,
 `candidateChecks`, `completionJobChecks`, `directoryChecks`,
 `laterLoopChecks`, `loopFileJobChecks`, `openFilesChecks`,
@@ -3685,6 +3685,95 @@ def dispatchRunCommandChecks : List Check :=
                 ("ab", s!"outer: {Loop.writesInside "writer"}",
                   some (.gaveUp (Loop.writesInside "writer"))) }]
 
+/-- The checks of a job a command asks to be started if it does not run to
+its end (`startJobIfUnfinished`, `Editor/Api.lean`; `Editor/Loop.lean`,
+"Jobs from commands"), on the editor's models, with commands delivered as
+a job's command is (`Loop.deliver`) and the job `after` registered: a
+command that gives up, breaks off or is refused, or that runs a command
+that gives up, hands back the start with what the echo area says after its
+label as its last argument, after the starts of its own a command that
+broke off hands back; a command that runs to its end hands back only its
+own starts. -/
+def dispatchUnfinishedChecks : List Check :=
+  let commands : List (String × Dispatched) := [("quitter", fun _ => giveUp "nothing here")]
+  let handed : Loop.Keys TestScheme.scheme :=
+    { dispatchKeys [] commands with registered := { jobs := (· == "after") } }
+  -- What delivering `command` under the label `job 1 test` hands back: the
+  -- starts, the echo area, how the step says it ended, and whether the
+  -- loop's state is left with an empty outbox.
+  let delivered (command : EditorM Unit) :
+    Option (Array JobStart × String × Option Loop.Ending × Bool) :=
+    let program : EditorM (Array JobStart × String × Option Loop.Ending × Bool) := do
+      let loop : TestLoop := { state := ← holding "ab" #[⟨2, 2⟩] }
+      let stepped ← loop.deliver handed "job 1 test" command
+      return (stepped.starts, stepped.loop.state.echo, stepped.ended,
+          stepped.loop.state.outbox == {})
+    (program.runModel editorModel).1.toOption
+  let asking : EditorM Unit := do
+    discard <| startJobIfUnfinished "after" [.nat 7]
+    discard <| startJob "after" [.nat 1]
+  let after (arguments : List Argument) : JobStart := { name := "after", arguments }
+  [{  name :=
+        "a command that asks for a job if it does not run to its end and then gives up hands back that start, with its reason as the last argument, and none of its own; the echo area reads its label and its reason"
+      run :=
+        pure <|
+          delivered
+              (do
+                asking;
+                giveUp "no") ==
+            some (#[after [.nat 7, .str "no"]], "job 1 test: no", some (.gaveUp "no"), true) },
+    { name :=
+        "a command that asks for a job if it does not run to its end and then breaks off hands back its own starts, then that start with its reason as the last argument"
+      run :=
+        pure <|
+          delivered
+              (do
+                asking;
+                breakOff "off") ==
+            some
+              (#[after [.nat 1], after [.nat 7, .str "off"]], "job 1 test: off",
+                some (.brokeOff "off"), true) },
+    { name :=
+        "a command that asks for a job if it does not run to its end and then is refused hands back that start, with what the echo area says of the refusal as the last argument"
+      run :=
+        pure <|
+          delivered
+              (do
+                asking;
+                throw .badRange) ==
+            some
+              (#[after [.nat 7, .str "refused: bad range"]], "job 1 test: refused: bad range",
+                some (.refused .badRange), true) },
+    { name :=
+        "a command that asks for a job if it does not run to its end and then runs a command that gives up hands back that start, with the inner command's reason as the last argument"
+      run :=
+        pure <|
+          let running : EditorM Unit := do
+            asking
+            let some target := (← editorState).focusedTarget? | throw .noSuchText
+            discard <| runCommand "quitter" { target }
+          delivered running ==
+            some
+              (#[after [.nat 7, .str "nothing here"]], "job 1 test: nothing here",
+                some (.gaveUp "nothing here"), true) },
+    { name :=
+        "a command that asks for a job if it does not run to its end and then runs to its end hands back its own starts alone, and leaves the state's outbox empty"
+      run := pure <| delivered asking == some (#[after [.nat 1]], "", some .finished, true) },
+    { name :=
+        "asking for a job no job is registered under if the command does not run to its end is refused with noSuchJob, a value the command sees, and a command that then gives up starts nothing"
+      run :=
+        pure <|
+          let refused : EditorM Unit := do
+            match ← startJobIfUnfinished "nope" [] with
+            | .error refusal =>
+              giveUp refusal.describe
+            | .ok () =>
+              giveUp "accepted"
+          delivered refused ==
+            some
+              (#[], s!"job 1 test: {(JobRefusal.noSuchJob "nope").describe}",
+                some (.gaveUp (JobRefusal.noSuchJob "nope").describe), true) }]
+
 /-- `twoBuffers` with a key capture labelled `menu` on the view `view`, its
 bindings `bindings`, and the focus on `focused`. -/
 def capturedStart (view : ViewId) (bindings : List (String × Invocation))
@@ -4172,7 +4261,8 @@ def wheelChecks : List Check :=
 editor's models: keys through the scheme and the commands they run,
 rollback, the interrupt, the slow-command log, a command's state requests,
 what the loop gives up after a command, a command that gives up, a command
-that breaks off, a command that has another run inside it, the scheme's
+that breaks off, a command that has another run inside it, a job a
+command asks for if it does not run to its end, the scheme's
 notice of a closed view, undo from a command, what a command is told of
 its view, the key hints: what they list, when and where they are
 shown, and the pending keys' segment, a pointer press and a wheel, and the
@@ -4190,6 +4280,7 @@ def dispatchChecks : List Check :=
     dispatchCommandGivesUpChecks ++
     dispatchCommandBreaksOffChecks ++
     dispatchRunCommandChecks ++
+    dispatchUnfinishedChecks ++
     dispatchLastCommandChecks ++
     dispatchHintChecks ++
     keyHintLoopChecks ++

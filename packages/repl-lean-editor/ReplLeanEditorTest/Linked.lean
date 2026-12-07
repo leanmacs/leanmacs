@@ -3,6 +3,7 @@ import Editor.Test.Linked.Host
 import ReplLeanEditor.EditorPackage
 import ReplLeanEditorTest.Check
 import ReplLeanEditorTest.Linked.ReplLeanEditor.Backend
+import ReplLeanEditorTest.Linked.ReplLeanEditor.Evaluate
 import ReplLeanEditorTest.Linked.ReplLeanEditor.Reload
 
 /-!
@@ -25,7 +26,10 @@ shut down and its queues quit.
 Its checks are the backend's on the real elaborator, in
 `ReplLeanEditorTest/Linked/ReplLeanEditor/Backend.lean`, which mirrors the
 module it tests: repl-api's contract (`contractChecks`, AC1) and the
-evaluations (`backendChecks`, AC2 to AC7); and a reload under a session, in
+evaluations (`backendChecks`, AC2 to AC7); an `EditorM` input whose
+program does not run to its end, in
+`ReplLeanEditorTest/Linked/ReplLeanEditor/Evaluate.lean` (`endingChecks`);
+and a reload under a session, in
 `ReplLeanEditorTest/Linked/ReplLeanEditor/Reload.lean` (`reloadChecks`, AC8
 to AC10). They are handed the context of a harness of hosts over the real
 elaborator (`Editor.Test.Linked.HostContext.run`), on the base a set that
@@ -55,6 +59,7 @@ def ReplLeanEditorTest.Linked.checks (context : Editor.Test.Linked.HostContext) 
     List ReplLeanEditorTest.Check :=
   ReplLeanEditorTest.Linked.contractChecks context ++
     ReplLeanEditorTest.Linked.backendChecks context ++
+    ReplLeanEditorTest.Linked.endingChecks context ++
     ReplLeanEditorTest.Linked.reloadChecks context
 
 /-- The root's check set (`Editor.CheckGroup`): its checks (`checks`), over

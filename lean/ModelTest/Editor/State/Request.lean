@@ -56,9 +56,9 @@ def stateRequests : List StateRequest :=
     .focus ⟨9⟩, .show ⟨0⟩ ⟨2⟩ (marker 2 0) (marker 2 1), .show ⟨0⟩ ⟨9⟩ (marker 2 0) (marker 2 1),
     .show ⟨0⟩ ⟨2⟩ (marker 0 0) (marker 2 1), .show ⟨9⟩ ⟨2⟩ (marker 2 0) (marker 2 1), .message "hi",
     .startJob "count" [.nat 1], .startJob "count" [.nat 1] (some "k"), .cancelJob "k",
-    .attachFile ⟨2⟩ notePath noteStamp .crlf, .attachFile ⟨9⟩ notePath noteStamp .lf,
-    .beginSave ⟨0⟩ ⟨4⟩ ⟨0⟩, .beginSave ⟨9⟩ ⟨4⟩ ⟨0⟩, .endSave ⟨0⟩ ⟨4⟩ (some noteStamp),
-    .endSave ⟨9⟩ ⟨4⟩ none,
+    .startJobIfUnfinished "count" [.nat 1], .attachFile ⟨2⟩ notePath noteStamp .crlf,
+    .attachFile ⟨9⟩ notePath noteStamp .lf, .beginSave ⟨0⟩ ⟨4⟩ ⟨0⟩, .beginSave ⟨9⟩ ⟨4⟩ ⟨0⟩,
+    .endSave ⟨0⟩ ⟨4⟩ (some noteStamp), .endSave ⟨9⟩ ⟨4⟩ none,
     .openPrompt "Name: " asked ⟨8⟩ (UndoTree.new ⟨8⟩ 0) (marker 8 0) (marker 8 1),
     .openPrompt "Name: " asked ⟨8⟩ (UndoTree.new ⟨8⟩ 0) (marker 0 0) (marker 8 1),
     .closePrompt none, .closePrompt (some "typed"),
@@ -673,6 +673,20 @@ def stateRequestChecks : List Check :=
                 #[{ name := "count", arguments := [.nat 3] },
                   { name := "load", arguments := [.str "a", .bool true] }] &&
               { two with outbox.starts := #[] } == state },
+    { name :=
+        "a request to start a job if the command does not run to its end is appended to the state's unfinished starts, with its name and its arguments, in order, and to no other part of the state"
+      run :=
+        pure <|
+          match onTextModel twoBuffers with
+          | none => false
+          | some state =>
+            let (first, one) := state.handle (.startJobIfUnfinished "count" [.nat 3])
+            let (_, two) := one.handle (.startJobIfUnfinished "load" [.str "a"])
+            replied first == .inr () && state.outbox.unfinished == #[] &&
+              two.outbox.unfinished ==
+                #[{ name := "count", arguments := [.nat 3] },
+                  { name := "load", arguments := [.str "a"] }] &&
+              { two with outbox.unfinished := #[] } == state },
     { name :=
         "a request to start a job with a key keeps the key with the start, and a request to cancel a key is appended to the state's cancels, in order, and changes nothing else"
       run :=

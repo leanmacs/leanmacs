@@ -1183,6 +1183,15 @@ transaction through. Where those come from is open.
     loop then hands the starts of a command that ran to its end back to
     its host with the step (`Loop.Stepped.starts`). A command that is
     refused or interrupted starts no job;
+  - **a command may ask for a job in case it does not run to its end**
+    (`startJobIfUnfinished`; repl-mode phase 8): the start is kept apart
+    in the state (`EditorState.Outbox.unfinished`), and after a command
+    that gave up, broke off, was refused or interrupted, or was superseded,
+    the loop hands it back with the step's starts, with what became of the
+    command as its last argument. A command cannot catch its own `giveUp`,
+    so this is how a job's command tells its owner that it did not finish:
+    the REPL backend `lean-editor` ends an `EditorM` input's turn with it
+    ([repl.md](repl.md), "Detection and mapping");
   - the host starts each, for the owner that registered it, and the result
     comes back as above, through the queue's wake-up. Events queued before
     the wake-up are handled before it, by the queue's order, so a job's

@@ -14,11 +14,12 @@ evaluation adapter (`Stage.evaluating`), with the package
 (`checkPackage`), whose commands each run a job over the backend
 `lean-editor` and say what it saw in the echo area. Its commands
 `test-notes` and `test-probe-notes` make the buffer `notes.txt` and show
-it focused, and say its text. The config is a directory of the check's own (`withLeanStage`), so a check can
+it focused, and say its text, and `test-gives-up` gives up. The config is a directory of the check's own (`withLeanStage`), so a check can
 rewrite it and reload.
 
-The job helpers read a turn to its end (`turnOf`), stop a session and read
-to its end (`stopped`), and say a turn's events in words (`described`).
+A check runs its job on a stage and reads what it said (`onLean`). The job
+helpers read a turn to its end (`turnOf`), stop a session and read to its
+end (`stopped`), and say a turn's events in words (`described`).
 -/
 
 namespace ReplLeanEditorTest.Linked
@@ -44,6 +45,15 @@ def notesName : String :=
 buffer `notes`: `notes: <text>`. -/
 def notesProbe : String :=
   "test-probe-notes"
+
+/-- The check's command that gives up, with `givesUpReason`: a registered
+command an `EditorM` input can run inside itself (`runCommand`). -/
+def givesUpName : String :=
+  "test-gives-up"
+
+/-- What `givesUpName` gives up with. -/
+def givesUpReason : String :=
+  "nothing to act on"
 
 /-- The file fake's model: the root directory alone. -/
 def files : FileModel :=
@@ -76,6 +86,7 @@ def checkPackage (works : List (String × (ReplApi.Backend → JobM String))) : 
           let some id ← findBuffer notes | message "notes: none"
           let .ok text ← BufferId.text id | message "notes: none"
           message s!"notes: {← text.slice 0 (← text.byteLength)}"
+      commandWith givesUpName fun _ => giveUp givesUpReason
       for (name, work) in works do
         Extension.workJob ReplApi.Backend name fun backends _ _ => do
             try
@@ -120,6 +131,17 @@ def ranAfter (session : Session) (name : String) : IO String := do
   session.ask [.run name]
   session.step
   echoed session
+
+/-- The name of the check's command and job. -/
+def checkName : String :=
+  "test-lean-editor"
+
+/-- Runs `work` as the check's job on a stage, and hands `check` what it
+said, unquoted, with the session. -/
+def onLean (context : HostContext) (work : ReplApi.Backend → JobM String)
+    (check : Session → String → IO Bool) : IO Bool :=
+  withLeanStage context [(checkName, work)] fun session => do
+    check session (← ranAfter session checkName)
 
 /-- Reads `session`'s batches in a job until one holds an event `done`
 accepts: every event read, or none past `ReplApiTest.Contract.readBound`

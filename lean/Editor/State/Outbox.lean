@@ -19,11 +19,13 @@ exec (`Editor/Restore/Restart.lean`).
 ## The rules
 
 - **Each entry is set by one state request** (`Editor/State/Request.lean`):
-  `starts` by `startJob`, `cancels` by `cancelJob`, `answered` by `invoke`
+  `starts` by `startJob`, `unfinished` by `startJobIfUnfinished`,
+  `cancels` by `cancelJob`, `answered` by `invoke`
   and by `closePrompt` (`EditorState.closePrompt`), `reload` by `reload`,
   `theme` by `loadTheme`, `restoredCells` by `restoreCells` and `handOver`
   by `handOver`.
-  `starts`, `cancels`, `answered` and `restoredCells` each append in
+  `starts`, `unfinished`, `cancels`, `answered` and `restoredCells` each
+  append in
   order, so two `restoreCells` in one command hand on the cells of both,
   the first's first; `reload`, `theme` and `handOver` are set in place of
   what was there, so the latest wins.
@@ -38,7 +40,12 @@ exec (`Editor/Restore/Restart.lean`).
 - **It is a field of the state, so a command that does not run to its end
   hands nothing on.** A command that is refused, interrupted, gives up or
   is superseded is rolled back to the state from before it, whose outbox
-  is empty.
+  is empty. The one exception is `unfinished`, which is for that case: the
+  loop reads it from the state the command reached and hands each start
+  on, with what became of the command as its last argument, after a
+  command that did not run to its end, whether it was rolled back or broke
+  off, and drops it after one that ran to its end (`Editor/Loop.lean`,
+  "Jobs from commands").
 - **The loop empties it whole** after a command that ran to its end or
   broke off, and hands it back with the step (`Loop.dispatch`,
   `Loop.ranInto`, `Loop.Stepped`). A new entry is emptied with the rest,
@@ -109,6 +116,11 @@ structure EditorState.Outbox where
   /-- The plan of a restart whose session and record are written: the host
   ends its loop, shuts down and execs it (`Restart.Plan.invocation`). -/
   handOver : Option Restart.Plan := none
+  /-- The jobs commands asked to be started if the command does not run to
+  its end, in order: the loop hands each on, with what became of the
+  command as its last argument, only after a command that did not
+  (`Loop.dispatch`, `Editor/Loop.lean`, "Jobs from commands"). -/
+  unfinished : Array JobStart := #[]
   deriving BEq, Repr
 
 end Editor

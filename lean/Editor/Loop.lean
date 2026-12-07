@@ -226,6 +226,19 @@ holds no job table.
   command that ran to its end the loop takes the starts out of the state
   and hands them back with the step, in the order they were asked for. A command that did not run to its end
   starts no job: its starts go with the state it left.
+- **A start may be asked for in case the command does not run to its end**
+  (`startJobIfUnfinished`), kept apart in the state
+  (`EditorState.Outbox.unfinished`). After a command that gave up, was
+  refused or interrupted, or was superseded, the loop reads them from the
+  state the command reached, before rolling it back, and hands each back as
+  a start with what became of the command as its last argument, what the
+  echo area says after the command's name (the reason, `refused: ` and the
+  refusal, `interrupted`). After a command that broke off they follow its
+  own starts, with its reason. After a command that ran to its end they
+  are dropped. So a job's command that cannot catch how it ends (a
+  `giveUp` in a command it runs) still has its owner told: no host does
+  anything new, since each takes the step's starts as before. Pinned by
+  `ModelTest.dispatchUnfinishedChecks`.
 - **A start may carry a key, and a command may cancel a key**
   (`cancelJob`): the cancels are kept in the state too
   (`EditorState.Outbox.cancels`), taken out with the starts after a
@@ -3764,6 +3777,9 @@ and a command that was refused or interrupted, or that gave up, is rolled
 back to the state from before it, with what could not be said after it.
 The reason of a command that broke off is said the same way, and the
 state it reached is kept as that of a command that ran to its end is.
+A command that did not run to its end hands on the jobs it asked for in
+that case (`startJobIfUnfinished`), each with what the echo area says
+after `name` as its last argument; one that did drops them.
 
 A command the command has run inside it is the one `keys` has of the name
 (`Loop.Keys.command?`), and one that asks for a store to be written gives
@@ -3799,9 +3815,16 @@ def dispatch (keys : Keys scheme) (state : EditorState) (name : String)
             giveUp (writesInside inside) }
   let (outcome, left) ← command.dispatched registered state
   let log := slow name ((← Watch.now) - started) keys.slowAfter
+  -- The jobs the command asked for if it did not run to its end, each with
+  -- `what`, what became of it, as its last argument.
+  let unfinished (what : String) : Array JobStart :=
+    left.outbox.unfinished.map fun start =>
+      { start with arguments := start.arguments ++ [.str what] }
   let failed (what : String) (ending : Ending) : EditorM Ran := do
     let (state, unrestored) ← kept.restore state left
-    return { state := said state name (what ++ unrestored), ending, log }
+    return {
+        state := said state name (what ++ unrestored), ending, log
+        outbox := { starts := unfinished what } }
   -- What the command did stays: `left`, the state it reached, is the loop's.
   let stays (left : EditorState) (ending : Ending) (write : Option Config.Write) : EditorM Ran := do
     let ungiven ← gaveUp state left
@@ -3814,7 +3837,7 @@ def dispatch (keys : Keys scheme) (state : EditorState) (name : String)
         opened := openedMinibuffer state left
         write
         log
-        outbox := left.outbox
+        outbox := { left.outbox with unfinished := #[] }
         retyped := if ending == .finished then left.retyped else #[]
         composed := if ending == .finished then left.composed else none }
   match outcome with
@@ -3827,6 +3850,9 @@ def dispatch (keys : Keys scheme) (state : EditorState) (name : String)
   | .gaveUp reason =>
     failed reason (.gaveUp reason)
   | .brokeOff reason =>
+    let left :=
+      { left with
+        outbox.starts := left.outbox.starts ++ unfinished reason, outbox.unfinished := #[] }
     stays (said left name reason) (.brokeOff reason) none
   | .superseded buffer path found =>
     -- Rolled back as a command that gave up is; the told flag is written
@@ -3835,7 +3861,9 @@ def dispatch (keys : Keys scheme) (state : EditorState) (name : String)
     let (state, _) ← kept.restore state left
     let (_, state) := state.tellChanged buffer
     let reason := supersededSays path found
-    return { state := { state with echo := reason }, ending := .gaveUp reason, log }
+    return {
+        state := { state with echo := reason }, ending := .gaveUp reason, log
+        outbox := { starts := unfinished reason } }
 
 /-- Runs `invocation`, which the keys `typed` yielded, from `state` ("Running
 an invocation", in the module docs): clears the echo area, looks the

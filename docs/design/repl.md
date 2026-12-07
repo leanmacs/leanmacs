@@ -876,7 +876,13 @@ adapter hold (`Editor/Evaluation/Contract.lean`, `ModelTest` and
   `#print` say) an `output` item; a warning or an error a `diagnostic`
   item at the input's own line and column. A program's printed value is a
   `result` item; a program the editor refuses is an `error` item, and its
-  turn ends `failed`.
+  turn ends `failed`. So is a program that does not run to its end: one
+  that gives up or breaks off, itself or in a command it runs
+  (`runCommand`), or is interrupted. Nothing can catch such an ending, so
+  the handler asks for the result job in that case before it runs the
+  program (`startJobIfUnfinished`, `Editor/Api.lean`): the loop starts it
+  with the reason the echo area says, the `error` item is that reason, and
+  the session takes the next input.
 - **A turn ends** `failed "the input did not elaborate; the session's
   environment is unchanged"` when an input's messages hold an error, and
   `completed` otherwise.
@@ -920,7 +926,8 @@ not the reload's.
   tells the service what it settled as, releases what the service hands
   back and posts the input it hands on. Its value is the program of an
   `EditorM` term when the turn is still live; its handler runs it and
-  starts `repl-lean-result`, which tells the service what it printed.
+  starts `repl-lean-result`, which tells the service what it printed, or,
+  when the program did not run to its end, why.
 - **An interrupt** ends the turn at once, and the job runs on: the late
   outcome adds no event and releases its after slot, and a late result is
   dropped. A stop ends a turn in flight, then the session, and releases its
@@ -945,9 +952,10 @@ The port and its model in `model-test`; the real adapter in `config-test`
 (`ConfigTest.evaluateChecks`, `evaluationContractChecks`,
 `evaluationHostChecks`); the session, the service, the backend's
 registration and repl-api's contract over a pure driver in the package's
-`lake test`; and repl-api's contract, the evaluations and a reload under a
-session on the real elaborator in its linked test
-(`ReplLeanEditorTest.Linked`). The fixture
+`lake test`; and repl-api's contract, the
+evaluations, an `EditorM` input that gives up or breaks off
+(`ReplLeanEditorTest.Linked.endingChecks`) and a reload under a session on
+the real elaborator in its linked test (`ReplLeanEditorTest.Linked`). The fixture
 `packages/repl-lean-editor/tests/headless/editor-environment` shows a REPL
 buffer of `lean-editor` under the real Vim scheme: `#eval fromConfig + 2`
 sees its config's declaration and gives `42`, and an `EditorM` term reads

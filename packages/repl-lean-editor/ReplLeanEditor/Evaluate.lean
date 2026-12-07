@@ -26,6 +26,14 @@ Lean editor backend", draws it:
   editor's port, exactly as a registered command runs, and starts the job
   `repl-lean-result <session> <turn> …` with what it printed or why it was
   refused, which tells the service (`result`).
+- **A program that does not run to its end still ends its turn.** One that
+  gives up or breaks off, itself or in a command it runs, or that is
+  refused inside a command it runs or interrupted, ends the handler where
+  it stands: nothing after it runs, and nothing can catch it. So the
+  handler asks first for the result job in that case
+  (`startJobIfUnfinished`, `Editor/Api.lean`), as a refusal: the loop
+  starts it with what became of the command, the reason the echo area
+  says, and the turn ends failed with that reason as its error item.
 - **An interrupt does not cancel the job.** It ends the turn at once, and
   the late outcome is dropped by `settle` or `result`, which keeps every
   slot's release exact.
@@ -105,10 +113,13 @@ def runProgram (program : EditorM (Option String)) : EditorM (Except String (Opt
     return .error refusal.describe
 
 /-- The evaluation job's handler, on the editor thread: the program handed
-over is run, and what it printed is told by the result job. -/
+over is run, and what it printed is told by the result job; or, when the
+program does not run to its end, the reason it did not, as a refusal. -/
 def evaluateHandler : HandOver → EditorM Unit
   | none => pure ()
   | some (session, turn, program) => do
+    -- The loop appends the reason the handler did not run to its end.
+    discard <| startJobIfUnfinished resultJob ([.nat session, .nat turn] ++ Arguments.refusal)
     let printed ← runProgram program
     discard <| startJob resultJob ([.nat session, .nat turn] ++ Arguments.printed printed)
 

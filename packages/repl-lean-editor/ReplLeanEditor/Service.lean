@@ -133,11 +133,17 @@ def started? : List Argument → Option (Except String Editor.Evaluation.Started
   | [.str "error", .str reason] => some (.error reason)
   | _ => none
 
+/-- What a refusal is as arguments, before its reason: a list a reason
+appended to makes the refusal (`printed`), as the loop appends one to a
+job asked for if a command does not run to its end. -/
+def refusal : List Argument :=
+  [.str "error"]
+
 /-- A printed value or a refusal as arguments. -/
 def printed : Except String (Option String) → List Argument
   | .ok none => [.str "none"]
   | .ok (some text) => [.str "some", .str text]
-  | .error reason => [.str "error", .str reason]
+  | .error reason => refusal ++ [.str reason]
 
 /-- The printed value or refusal `arguments` hold, wholly. -/
 def printed? : List Argument → Option (Except String (Option String))

@@ -42,17 +42,6 @@ def scenario : ReplApiTest.Contract.Scenario :=
   { context := .editor, inputs := ("#eval 1 + 1", "def x := 2"), interruptible := "#eval x"
     query := .complete "#ev" 3 }
 
-/-- The name of the check's command and job. -/
-def checkName : String :=
-  "test-lean-editor"
-
-/-- Runs `work` as the check's job on a stage, and hands `check` what it
-said, unquoted, with the session. -/
-def onLean (context : HostContext) (work : ReplApi.Backend → JobM String)
-    (check : Session → String → IO Bool) : IO Bool :=
-  withLeanStage context [(checkName, work)] fun session => do
-    check session (← ranAfter session checkName)
-
 /-- The checks of repl-api's contract over the backend `lean-editor`. -/
 def contractChecks (context : HostContext) : List Check :=
   ReplApiTest.Contract.properties.map fun property =>

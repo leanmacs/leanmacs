@@ -29,11 +29,11 @@ the models and against the library alike (`Editor/Command/Dispatch.lean`).
 - **A request holds plain data.** It cannot hold a command or a job, which
   are programs over ports that would then refer to themselves: a mode is
   named, and so is a job, and what the name stands for is the registry's.
-  So five requests are answered with more than this handler by the loop,
+  So six requests are answered with more than this handler by the loop,
   which knows the registry: `setMajorMode` and `setBufferMajorMode`, which
   there refuse a name no mode is registered under and run the mode's
-  on-enter actions, `startJob`, which there refuses a name no job is
-  registered under, `loadTheme`, which there refuses a name no theme
+  on-enter actions, `startJob` and `startJobIfUnfinished`, which there
+  refuse a name no job is registered under, `loadTheme`, which there refuses a name no theme
   is registered under, and `rehighlight`, which there highlights again the
   buffers whose language names one of its grammars. Here they take any
   name: this handler knows no registry. Each but `rehighlight` is still a
@@ -141,6 +141,10 @@ the models and against the library alike (`Editor/Command/Dispatch.lean`).
   once the command has run to its end (`Editor/Loop.lean`, "Jobs from
   commands"). A start of a key cancels the running job of that key, and a
   cancel ends the job of its key; the host keeps the keys.
+  `startJobIfUnfinished` keeps a start the same way, apart
+  (`EditorState.Outbox.unfinished`): the loop hands it on, with what
+  became of the command as its last argument, only when the command does
+  not run to its end.
 - **A reload of the config is asked for by one request**, `reload`,
   which sets a flag of the state (`EditorState.Outbox.reload`) until the
   loop hands it to its host, as `starts` holds the jobs a command asked
@@ -322,6 +326,9 @@ inductive StateRequest where
   /-- Start the job registered under `name`, with `arguments`, under the key
   `key` if it has one. -/
   | startJob (name : String) (arguments : List Argument) (key : Option String := none)
+  /-- Start the job registered under `name`, with `arguments` and then what
+  became of the asking command, if that command does not run to its end. -/
+  | startJobIfUnfinished (name : String) (arguments : List Argument)
   /-- Cancel the job of the key `key`, if there is one, once the asking
   command has run to its end. -/
   | cancelJob (key : String)
@@ -582,6 +589,7 @@ abbrev StateRequest.Reply : StateRequest → Type
   | .show .. => Except LayoutRefusal Unit
   | .message _ => Unit
   | .startJob .. => Except JobRefusal Unit
+  | .startJobIfUnfinished .. => Except JobRefusal Unit
   | .cancelJob _ => Unit
   | .attachFile .. => Except BufferRefusal Unit
   | .beginSave .. => Except BufferRefusal Unit
@@ -721,6 +729,8 @@ def handle : (request : StateRequest) → EditorState → request.Reply × Edito
   | .message text, state => ((), { state with echo := text })
   | .startJob name arguments key, state =>
     (.ok (), { state with outbox.starts := state.outbox.starts.push { name, arguments, key } })
+  | .startJobIfUnfinished name arguments, state =>
+    (.ok (), { state with outbox.unfinished := state.outbox.unfinished.push { name, arguments } })
   | .cancelJob key, state => ((), { state with outbox.cancels := state.outbox.cancels.push key })
   | .attachFile id path stamp ending, state => state.attachFile id path stamp ending
   | .beginSave id snapshot saved, state => state.beginSave id snapshot saved
