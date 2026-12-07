@@ -42,12 +42,14 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
 - **The commands' refusals** (`refusalChecks`): `agent-start` on a buffer
   with no workspace, at a root no workspace of the project is at, in a
   workspace where commands cannot run, and with no `claude-code`
-  registered; `agent-prompt` before the session is open; a prompt while
+  registered; a prompt while
   another is on its way or a turn is in flight is handed to `repl-send`,
   which queues it, so it is not refused; `agent-answer` with malformed
   words, a ticket not pending, an option the request did not offer, and a
   ticket answered already. Each is said in the echo area, and the fake is
-  handed no open, prompt or answer for it.
+  handed no open, prompt or answer for it. `agent-prompt` before the REPL
+  session's open is linked is not refused: it is handed to `repl-send`,
+  which queues it, and goes out once the session opens.
 - **Closing the buffer** (`closingCheck`): `buffers-api`'s fake's close
   of the chat's REPL buffer stops its session through the backend's stop,
   which kills the agent's child and leaves the fake holding no request,
@@ -213,14 +215,16 @@ def refusalChecks (context : HostContext) (packages : Array Package) : List Chec
               (says said (StartRefusal.noAgent Acp.defaultAgent).describe && requests.isEmpty &&
                 commands.isEmpty)
               s!"said {said}; requests {repr requests}; commands {repr commands}" },
-    { name := "agent-prompt refuses before the session is open, and sends nothing"
+    { name :=
+        "agent-prompt before the REPL session's open is linked is handed to repl-send, not refused, and the prompt goes out once the session opens"
       run :=
         withConversation context packages Fake.conversation fun session fake _ => do
           session.ask [.reload]
           session.ask [.open opened]
           session.step
-          -- agent-start's command runs, but no fake steps: its session job
-          -- waits in the fake scheduler, so the session is not open.
+          -- agent-start's command runs, but no fake steps: the open fake's
+          -- session job waits in the fake scheduler, so the backend's start
+          -- has not posted its open and the mirror is not linked.
           sendEx session Acp.Conversation.startName
           unless ← session.handled do
             return false
@@ -228,14 +232,16 @@ def refusalChecks (context : HostContext) (packages : Array Package) : List Chec
           unless ← session.handled do
             return false
           let early ← session.echo
+          let earlyOrders ← ordersOf fake
           session.step
           let orders ← ordersOf fake
           let lines ← conversationLines session
           unless ← stopped session do
             return false
           saw
-              (says early "agent-prompt: the session is not open yet" && orders.isEmpty &&
-                !lines.contains s!"> {promptText}")
+              (!says early "agent-prompt: " && earlyOrders.isEmpty &&
+                orders == #[.prompt promptText] &&
+                lines.contains s!"> {promptText}")
               s!"early {early}; orders {repr orders}; lines {lines}" },
     { name :=
         "agent-prompt while a prompt is on its way and while a turn is in flight is handed to repl-send and queued, never refused, and one prompt is sent"

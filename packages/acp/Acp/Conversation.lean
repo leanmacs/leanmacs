@@ -51,6 +51,13 @@ docs/design/agent-hosting.md, "The chat on the REPL, as built"):
   for the opener `agent-start` when the request visits. `agent-visit`'s
   resume asks the same, resuming the session id, for the opener
   `agent-visit`: always a new REPL buffer.
+- **A REPL buffer's mirror** is marked so (`chat`) as soon as the REPL has
+  made its buffer, before its session's open is posted and linked, and
+  every command below dispatches on that mark, never on the link: in the
+  window before the link the aliases run the REPL's commands (a prompt is
+  queued by the REPL until its session starts), and `agent-stop` ends the
+  mirror at once, the session its open then names stopped, never run
+  (`Acp.Repl.relink`).
 - **The commands the REPL owns** are aliases in a REPL buffer of a mirror:
   `agent-prompt [text]` runs `repl-send <text>`, so a prompt sent mid-turn
   is queued, and asks `Prompt: ` with no text; `agent-send-input` runs
@@ -850,7 +857,8 @@ def replBackend (agent : String) : EditorM String := do
 
 /-- Asks the REPL to open `request` for the conversation `number`, a
 mirror, and keeps the buffer it made, found by the free name the request
-names, as the mirror's, so the commands find the mirror in its buffer
+names, as the mirror's, and marks it a REPL buffer's (`chat`), so the
+commands find the mirror in its buffer, and act as the REPL's aliases,
 before its session's open is linked (`Acp.Repl.link`). -/
 def openRepl (call : Call) (number : Nat) (request : ReplApi.Open) : EditorM Unit := do
   unless ← ReplApi.open call.target request do
@@ -858,7 +866,8 @@ def openRepl (call : Call) (number : Nat) (request : ReplApi.Open) : EditorM Uni
   let some name := request.name | return
   let some id ← findBuffer name | return
   update number fun conversation =>
-      { conversation with buffer := conversation.buffer.orElse fun _ => some id.index }
+      { conversation with
+        buffer := conversation.buffer.orElse fun _ => some id.index, chat := true }
 
 /-- `agent-start` (the module docs). -/
 def startCommand (call : Call) : EditorM Unit := do
@@ -944,7 +953,7 @@ def promptCommand (call : Call) : EditorM Unit := do
   match call.arguments with
   | .str text :: rest =>
     if !text.trimAscii.isEmpty then
-      if conversation.repl.isSome then
+      if conversation.chat then
         replAlias ReplApi.sendName [.str text] call
       else
         discard <| sendPrompt conversation text
@@ -968,7 +977,7 @@ A blank region says there is no prompt; on any refusal the region is left
 as it was. -/
 def sendInputCommand (call : Call) : EditorM Unit := do
   let some conversation ← ofCall? sendInputName call | return
-  if conversation.repl.isSome then
+  if conversation.chat then
     replAlias ReplApi.sendName [] call
     return
   let id := call.target.window.buffer
@@ -985,7 +994,7 @@ ended; a refusal leaves the region, the cursor and the walk as they are. -/
 def walkHistory (name : String) (step : Conversation → Option History.Walk → String → History.Step)
     (call : Call) : EditorM Unit := do
   let some conversation ← ofCall? name call | return
-  if conversation.repl.isSome then
+  if conversation.chat then
     replAlias
         (if name == previousPromptName then ReplApi.previousInputName else ReplApi.nextInputName) []
         call
@@ -1373,7 +1382,7 @@ def settingsApplyCommand (call : Call) : EditorM Unit := do
 /-- `agent-cancel` (the module docs). -/
 def cancelCommand (call : Call) : EditorM Unit := do
   let some conversation ← ofCall? cancelName call | return
-  if conversation.repl.isSome then
+  if conversation.chat then
     replAlias ReplApi.interruptName [] call
     return
   if conversation.turn.isSome then
@@ -1382,7 +1391,9 @@ def cancelCommand (call : Call) : EditorM Unit := do
     message s!"{cancelName}: no turn in flight"
 
 /-- Stops the session of `conversation`: a REPL session's by the backend's
-own stop (`acp-repl-halt`), so the REPL shows its end; otherwise cancels
+own stop (`acp-repl-halt`), so the REPL shows its end; a REPL buffer's
+mirror no session of which is linked yet is ended now, and its session
+is stopped when its open is posted (`Acp.Repl.relink`); otherwise cancels
 its job by its key, which ends its child, closes its pending tickets and
 notes `session stopped`. The one path of `agent-stop` and
 `agent-list-stop`. -/
@@ -1393,6 +1404,12 @@ def stopConversation (conversation : Conversation) : EditorM Unit := do
       message s!"{stopName}: {refusal.describe}"
     | .ok () =>
       pure ()
+    return
+  if conversation.chat then
+    if let some (after, changes) :=
+        Acp.Repl.onStoppedUnlinked conversation Permissions.stoppedReason then
+      update conversation.number fun _ => after
+      Acp.Table.change conversation.number changes
     return
   cancelJob (sessionKey conversation.number)
   closeTickets conversation Permissions.stoppedReason
@@ -1561,7 +1578,7 @@ shows (`Redraw.rowMapFor`); or none, and what `name` says, off a call. -/
 def callAtCursor (name : String) (call : Call) : EditorM (Option (Conversation × ToolCall)) := do
   let some conversation ← ofCall? name call | return none
   let row ← Generated.cursorRow call.target.window.id call.target.buffer.text
-  if conversation.repl.isSome then
+  if conversation.chat then
     let covered ← call.target.window.buffer.foldsCovered
     match (row.bind (Acp.Repl.callAt covered ·)).bind (callNamed? conversation) with
     | some held =>
@@ -1611,7 +1628,7 @@ follows the tool call on its row (`followCallCommand`), so its messages are
 `agent-follow-call`'s. -/
 def activateCommand (call : Call) : EditorM Unit := do
   if let some conversation← ofBuffer? call.target.window.buffer then
-    if conversation.repl.isSome then
+    if conversation.chat then
       let row ← Generated.cursorRow call.target.window.id call.target.buffer.text
       let covered ← call.target.window.buffer.foldsCovered
       if (row.bind (Acp.Repl.callAt covered ·)).isSome then
@@ -1706,14 +1723,14 @@ def landmarks (name : String) (call : Call) : EditorM (Option (Array Nat × Arra
 
 /-- Whether `call`'s buffer is a REPL buffer of a mirror. -/
 def inRepl (call : Call) : EditorM Bool := do
-  return (← ofBuffer? call.target.window.buffer).any (·.repl.isSome)
+  return (← ofBuffer? call.target.window.buffer).any (·.chat)
 
 /-- The code blocks of `call`'s buffer: a REPL buffer's from its folds
 (`Acp.Repl.codeBlocks`), the old buffer's from its landmarks; or none, and
 what `name` says, in a buffer that is no conversation's. -/
 def codeBlocksOf (name : String) (call : Call) : EditorM (Option (Array (Nat × Nat))) := do
   let some conversation ← ofCall? name call | return none
-  if conversation.repl.isSome then
+  if conversation.chat then
     return some (Acp.Repl.codeBlocks (← call.target.window.buffer.foldsCovered))
   return (← landmarks name call).map (·.2)
 
@@ -1798,7 +1815,7 @@ def closing (id : BufferId) : EditorM Unit := do
   Permissions.closingQueue id
   Acp.Table.closingList id
   let some conversation ← ofBuffer? id | return
-  if conversation.repl.isSome then
+  if conversation.chat then
     -- The REPL's own close orders the stop, which ends the pump and audits
     -- the stop's tickets: only the mirror is dropped here.
     Workspace.setUnscoped store ((← conversations).filter (·.number != conversation.number))

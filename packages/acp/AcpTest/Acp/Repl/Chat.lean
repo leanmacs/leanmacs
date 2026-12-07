@@ -15,7 +15,11 @@ changes: an open `opened` or `resumed`, a batch heard at its time then each
 event, an answer the agent took `answered`, a prompt `prompted` then `sent` with its turn, or none when the
 agent refused it, the refusal noted, and an end `stopped`, its pending
 requests closed; and a mirror that has ended, or that mirrors another
-session, takes no post.
+session, takes no post. A mirror linked is a REPL buffer's (`chat`);
+`agent-stop` before its first session is linked ends it at once
+(`onStoppedUnlinked`), and that session's open then keeps it ended and is
+not run (`relink`), where a mirror never stopped, or a restart's, is
+linked and run.
 -/
 
 namespace AcpTest
@@ -64,6 +68,44 @@ def replChatChecks : List Check :=
             (again.repl == some 4 && again.buffer == some 7 && again.ended == none &&
               (onEnded again 3 "late").isNone)
             (repr again.ended).pretty },
+    { name :=
+        "agent-stop before the first link ends the mirror at once with stopped; a linked mirror or an ended one takes no such stop"
+      run := do
+        let opening :=
+          { chatMirror with
+            buffer := some 7, chat := true }
+        let stopped := onStoppedUnlinked opening "session stopped"
+        let linkedOne := linked chatMirror 3 (some 7)
+        saw
+            ((stopped.map (·.2)) == some #[.stopped "session stopped"] &&
+              (stopped.map (·.1.ended)) == some (some "session stopped") &&
+              (stopped.any fun (held, _) =>
+                held.items.back? == some (.note "session ended: session stopped")) &&
+              (onStoppedUnlinked linkedOne "session stopped").isNone &&
+              (stopped.bind fun (held, _) => onStoppedUnlinked held "again").isNone)
+            "" },
+    { name :=
+        "the first open of a mirror stopped before it keeps it ended, naming the session, and is not run; any other open is linked and run"
+      run := do
+        let opening :=
+          { chatMirror with
+            buffer := some 7, chat := true }
+        let some (stopped, _) := onStoppedUnlinked opening "session stopped" | saw false "no stop"
+        let (kept, keptRuns) := relink stopped 3 (some 7)
+        let (fresh, freshRuns) := relink opening 3 (some 7)
+        let some (ended, _) := onEnded (linked chatMirror 3 (some 7)) 3 "stopped"
+          | saw false "no end"
+        let (restarted, restartRuns) := relink ended 4 none
+        saw
+            (!keptRuns && kept.repl == some 3 && kept.ended == some "session stopped" &&
+              kept.chat &&
+              (onOpened kept 3 chatOpened false).isNone &&
+              freshRuns &&
+              fresh == linked opening 3 (some 7) &&
+              restartRuns &&
+              restarted == linked ended 4 none &&
+              (linked chatMirror 3 (some 7)).chat)
+            s!"{repr kept.ended}" },
     { name := "an open gives opened, a load resumed, each with the session's id"
       run := do
         let mirror := linked chatMirror 3 (some 7)

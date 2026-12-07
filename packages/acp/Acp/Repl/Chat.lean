@@ -15,7 +15,7 @@ synchronously, as they read the chat's. This module is what is pure of it:
   request (`ReplApi.Open.tag`), which the REPL hands every start of its
   sessions unchanged (`ReplApi.Start.tag`): the agent table's record the
   session belongs to and the agent it runs, as `<record> <agent>`.
-- **The link** (`linked`): the open of REPL session `n` in a buffer links
+- **The link** (`linked`, `relink`): the open of REPL session `n` in a buffer links
   the record's mirror to that session and that buffer: a restart's new
   session relinks the same mirror, its ending forgotten. An untagged open
   (a typed `:repl claude-code`) has a record minted for it (`Link.mint`).
@@ -27,6 +27,13 @@ synchronously, as they read the chat's. This module is what is pure of it:
   closes its pending requests and gives `stopped` too, as the chat's end
   of its session job did. An ended mirror takes none of them
   (`none`): a late post of a session that has ended changes nothing.
+- **Before the link**: a mirror is a REPL buffer's (`chat`) from the
+  moment the REPL is asked for its buffer, so its buffer's commands are the
+  REPL's aliases before any session is linked. `agent-stop` there ends it
+  at once (`onStoppedUnlinked`), and the open then posted keeps it ended,
+  naming its session, which is stopped and never run (`relink`); a mirror
+  never stopped, or a restart's, ended by its old session, is linked and
+  run.
 
 Pinned by `AcpTest.replChatChecks`.
 -/
@@ -81,7 +88,20 @@ docs). -/
 def linked (mirror : Conversation) (session : Nat) (buffer : Option Nat) : Conversation :=
   { mirror with
     repl := some session, buffer := buffer.orElse fun _ => mirror.buffer, ended := none
-    turn := none, awaiting := false }
+    turn := none, awaiting := false, chat := true }
+
+/-- What the open of REPL session `session` shown in `buffer` does to the
+mirror `mirror` it links, and whether the session is run (the module
+docs): a mirror stopped before any session of it was linked (`agent-stop`
+in its buffer before the open was posted) stays ended, now naming the
+session, which is stopped and never run (`false`); any other is linked
+(`linked`) and run. -/
+def relink (mirror : Conversation) (session : Nat) (buffer : Option Nat) : Conversation × Bool :=
+  if mirror.repl.isNone && mirror.ended.isSome then
+    ({ mirror with
+        repl := some session, buffer := buffer.orElse fun _ => mirror.buffer, chat := true },
+      false)
+  else (linked mirror session buffer, true)
 
 /-- The mirror `mirror` of REPL session `session`, unless it has ended or it
 mirrors another session. -/
@@ -137,14 +157,27 @@ def onAnswered (mirror : Conversation) (session ticket : Nat) (option : String) 
   let mirror ← live? mirror session
   return (mirror.answered ticket option, #[.answered ticket])
 
+/-- `mirror` ended as `how` says, its pending requests closed, and the agent
+table's change. -/
+def endedAs (mirror : Conversation) (how : String) : Conversation × Array Change :=
+  ({ mirror.closePending with
+          ended := some how, turn := none, awaiting := false }.noted
+      s!"session ended: {how}",
+    #[.stopped how])
+
 /-- `acp-repl-ended`: the session ended, as `how` says, its pending requests
 closed, and the agent table's change. -/
 def onEnded (mirror : Conversation) (session : Nat) (how : String) :
     Option (Conversation × Array Change) := do
   let mirror ← live? mirror session
-  return ({ mirror.closePending with
-            ended := some how, turn := none, awaiting := false }.noted
-        s!"session ended: {how}",
-      #[.stopped how])
+  return endedAs mirror how
+
+/-- `agent-stop` in a REPL buffer before any session of its mirror `mirror`
+was linked: the mirror ended now, as `how` says, and the agent table's
+change; the open, once posted, stops its session (`relink`). None for a
+mirror that is linked or has ended. -/
+def onStoppedUnlinked (mirror : Conversation) (how : String) :
+    Option (Conversation × Array Change) :=
+  if mirror.repl.isNone && mirror.ended.isNone then some (endedAs mirror how) else none
 
 end Acp.Repl

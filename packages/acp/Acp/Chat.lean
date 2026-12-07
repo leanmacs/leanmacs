@@ -23,10 +23,13 @@ under `Acp/Repl.lean` and `Acp/Conversation.lean`, which both import it:
   the agents lists again. It writes no buffer's text: the REPL draws the
   session, from the backend's events.
 - **The link** (`link`): an open of REPL session `n` links the mirror its
-  tag names to `n` and the buffer (`Acp.Repl.linked`), made from the agent
+  tag names to `n` and the buffer (`Acp.Repl.relink`), made from the agent
   table's record when the store holds none; an untagged open mints a record
   for the workspace at the root, and its mirror, so every session is in
-  the agent table.
+  the agent table. It answers whether the session runs: an open naming a
+  buffer that has closed links and makes no mirror, and an open of a
+  mirror stopped before its first link keeps it ended; either session is
+  stopped instead of run (`acp-repl-halt`).
 - **The posts** `acp-repl-opened <n> <loaded> <opened>`,
   `acp-repl-prompted <n> <text> [turn | refusal]` and
   `acp-repl-ended <n> <how>`: each applies its step to the mirror of
@@ -100,22 +103,32 @@ def ofRecord (record : AgentRecord) : Conversation :=
     name := record.userName }
 
 /-- Links REPL session `session` of the agent `agent`, at `root`, shown in
-`buffer`, to its mirror (the module docs). -/
+`buffer`, to its mirror (the module docs), and answers whether the
+session is to run: not when `buffer` has closed, for which no mirror is
+linked or made, nor when the mirror was stopped before any session of it
+was linked (`relink`). -/
 def link (session : Nat) (agent root : String) (tag : Option String) (buffer : Option Nat) :
-    EditorM Unit := do
+    EditorM Bool := do
+  if let some index := buffer then
+    if ((← editorState).buffer? ⟨index⟩).isNone then
+      return false
   match linkOf tag with
   | .record record =>
     match ← conversation? record with
     | some mirror =>
-      save (linked mirror session buffer)
+      let (mirror, runs) := relink mirror session buffer
+      save mirror
+      return runs
     | none =>
       if let some (_, held)← Acp.Table.locate? record then
         save (linked (ofRecord held) session buffer)
+      return true
   | .mint =>
-    let some workspace ← ReplApi.workspaceAt root | return
+    let some workspace ← ReplApi.workspaceAt root | return true
     let number ← Acp.Table.mint
     discard <| Acp.Table.add { id := number, agent, location := workspace.location }
     save (linked { number, agent, location := workspace.location } session buffer)
+    return true
 
 /-- `acp-repl-opened <n> <loaded> <opened>` (the module docs). -/
 def openedCommand (call : Call) : EditorM Unit := do

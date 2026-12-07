@@ -45,13 +45,16 @@ REPL backend, as built"). Every decision is pure (`Acp/Repl/State.lean`,
   session whose start was cancelled before it opened (repl's close of a
   buffer whose session is starting) is abandoned at the service, which
   refuses the pump's report that it opened, or its next batch: the pump
-  then ends, and its child with it. A lost agents session ends the session
+  then ends, and its child with it, and a refused report ends the
+  session's mirror, if one is live. A lost agents session ends the session
   `failed`, and the pump finishes by auditing `closed` the tickets that
   end closed.
 - **`acp-repl-open <n> <agent> <root> [resume] [tag] [buffer]`** links the
   session to its mirror (`Acp.Repl.link`), resolves the agent by name
   (`AgentsApi.Agent.named`) and starts the pump with its data, or with
-  none, which the pump reports as a refused open; **`acp-repl-stop <n>
+  none, which the pump reports as a refused open; when its buffer has
+  closed, or its mirror was stopped before the link, it starts
+  `acp-repl-halt` instead, so the session is stopped and never run; **`acp-repl-stop <n>
   [ticket…]`** cancels the pump, which ends the child as `agent-stop`
   does, audits `closed` the tickets the stop closed, and ends the mirror.
 - **`acp-repl-halt <n>`**, the job `agent-stop` starts in a REPL buffer,
@@ -300,8 +303,12 @@ def pumpWork (views : Array ConversationView) (arguments : List Argument) : Work
     return stepMirror session (onEnded · session s!"{failed}: {refusal.describe}")
   | .ok opened =>
     -- A session nobody holds, its start cancelled, refuses the report:
-    -- the pump ends, and its child with it.
-    let .ok () ← Job.done (.opened session opened resume.isSome) | return pure ()
+    -- the pump ends, and its child with it, and a live mirror ends.
+    match ← Job.done (.opened session opened resume.isSome) with
+    | .error _ =>
+      return stepMirror session (onEnded · session Acp.Permissions.stoppedReason)
+    | .ok () =>
+      pure ()
     post {
           command := openedName
           arguments := .nat session :: .bool resume.isSome :: opened.toArguments }
@@ -431,7 +438,15 @@ docs). -/
 def openCommand (call : Call) : EditorM Unit := do
   let some (session, name, root, resume, tag, buffer) := openArguments? call.arguments
     | message s!"{openName}: give a session, an agent and a root"
-  link session name root tag buffer
+  unless ← link session name root tag buffer do
+    -- Its buffer closed, or its mirror stopped, before the open was
+    -- posted: the session is stopped, never run.
+    match ← startJob haltJob [.nat session] with
+    | .error refusal =>
+      message s!"{openName}: {refusal.describe}"
+    | .ok () =>
+      pure ()
+    return
   let agent ← Agent.named name
   match
     ←

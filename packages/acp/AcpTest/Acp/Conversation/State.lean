@@ -230,12 +230,23 @@ def stateChecks : List Check :=
             whole := #["call-edit-1"], turn := some 2, awaiting := true
             ended := some "stopped", replaying := true
             item := some { reference := "rdm:task/example", label := "Example task" }
-            name := some "Launcher check" }
+            name := some "Launcher check", repl := some 3, chat := true }
         let bare : Acp.Conversation := { number := 2, agent := "other", location := .local "/" }
         saw
             (Acp.Conversation.decode full.encode == some full &&
               Acp.Conversation.decode bare.encode == some bare)
             s!"{repr (Acp.Conversation.decode full.encode)}" },
+    { name := "a tree written before the chat field decodes as no REPL buffer's mirror"
+      run := do
+        let held : Acp.Conversation :=
+          { example1 with
+            repl := some 3, chat := true }
+        let older :=
+          match held.encode with
+          | .record fields => Editor.Value.record (fields.filter (·.1 != "chat"))
+          | tree => tree
+        saw (Acp.Conversation.decode older == some { held with chat := false })
+            s!"{repr (Acp.Conversation.decode older)}" },
     { name :=
         "a tree written before the whole field, holding unfolded, decodes with no call shown whole and every other field as it was"
       run := do

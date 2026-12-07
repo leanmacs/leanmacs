@@ -1859,8 +1859,17 @@ mirror.
   `input` and its `visit` the request's. The REPL always makes a new
   buffer and a new session, so two starts in one workspace are two
   chats. The buffer it made, found by its free name, is kept as the
-  conversation's at once (`openRepl`), so the commands find the
-  conversation in it before its session is open.
+  conversation's at once and the conversation marked a REPL buffer's
+  mirror (`chat`, `openRepl`), so the commands find the conversation in it
+  before its session is open, and act as the REPL's aliases there: every
+  command dispatches on that mark, never on the session's link, which
+  comes later, when the backend's start posts `acp-repl-open`. In that
+  window `agent-stop` ends the conversation `session stopped` at once,
+  and the open then keeps it ended and stops the session it names
+  (`acp-repl-halt`) instead of running it (`Acp.Repl.relink`); an open
+  naming a buffer that has closed links and makes no mirror and stops its
+  session too; and a pump whose report that it opened is refused (its
+  start was cancelled) ends a mirror still live.
 - **The tag** (`Acp/Repl/Chat.lean`): the backend's `start` runs the tag's
   agent when tagged, its own otherwise, and hands the tag and the buffer
   to `acp-repl-open`, whose command links the record's conversation to the

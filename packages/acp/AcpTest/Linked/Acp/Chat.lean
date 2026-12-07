@@ -1,4 +1,5 @@
 import AcpTest.Linked.Acp.Conversation
+import AcpTest.Linked.Support.List
 import AcpTest.Linked.Support.Stage
 import ReplApi.Layout
 import ReplApiTest.OpenFake
@@ -32,6 +33,17 @@ backend's minor mode `agent-chat`, and draws nothing (repl-mode phase 6).
   `repl-next-input`, `repl-next-turn`, `repl-previous-turn`,
   `repl-interrupt`), as the open fake keeps each run
   (`ReplApiTest.OpenFake.runs`).
+- **Before the link** (`unlinkedChecks`): `agent-start` handled and
+  nothing stepped, so the open fake's session job has not run and the
+  backend's start has not posted `acp-repl-open`: the aliases and `RET`
+  each run the REPL's command D11 names; `agent-stop` ends the
+  conversation `session stopped` at once, and the open, once handled,
+  stops that session instead of running it, so the agents fake holds no
+  request; and a close asked before the session job runs, so the open it
+  posts is handled after the close, leaves no mirror in the store (the
+  core drops a cancelled job's posts, so that open never comes); and an
+  `acp-repl-open` of record 1's tag naming the closed buffer, run by name
+  as a start in that buffer posts it, links no mirror and starts no pump.
 - **Every opener reaches the REPL** (`openerChecks`, AC8): a typed
   `agent-start`, a package's `AgentsApi.start`, `agent-new`'s `RET` and
   `s`, and `agent-visit`'s resume each make exactly one open request of the
@@ -171,8 +183,9 @@ def plainAliases : List (String × String) :=
     (Acp.Conversation.previousTurnName, ReplApi.previousTurnName),
     (Acp.Conversation.cancelName, ReplApi.interruptName)]
 
-/-- The index of the REPL buffer the open fake made for the first request,
-as the store's mirror of record 1 says it. -/
+/-- The name of the check's command that says, in the echo area, the REPL
+buffer and the REPL session of record 1's mirror:
+`chat buffer: <buffer> repl <session>`. -/
 def chatBufferName : String :=
   "test-chat-buffer"
 
@@ -181,8 +194,13 @@ def chatBufferPackage : Package :=
   { name := "test-chat-buffer"
     setup := do
       commandWith chatBufferName fun _ => do
-          let buffer := (← Acp.Conversation.conversation? 1).bind (·.buffer)
-          message s!"chat buffer: {buffer}" }
+          let mirror ← Acp.Conversation.conversation? 1
+          message s!"chat buffer: {mirror.bind (·.buffer)} repl {mirror.bind (·.repl)}" }
+
+/-- What `test-chat-buffer` says. -/
+def chatOf (session : Session) : IO String := do
+  session.ask [.run chatBufferName]
+  session.echo
 
 /-- The REPL buffer of record 1's mirror, as `test-chat-buffer` says it. -/
 def chatBufferOf (session : Session) : IO (Option Nat) := do
@@ -310,6 +328,123 @@ def aliasChecks (context : HostContext) (packages : Array Package) : List Check 
             return false
           let expected := expectedRuns buffer (plainAliases.map fun (_, name) => (name, []))
           saw (says runs expected) s!"runs {runs}; expected {expected}" }]
+
+/-- The name of the check's command that runs `acp-repl-open` for a session
+`99` of record 1's tag in the REPL buffer record 1's mirror was shown in,
+as the start of a session in that buffer posts it. -/
+def lateOpenName : String :=
+  "test-chat-late-open"
+
+/-- The package of `test-chat-late-open`: the buffer is read from the open
+fake's first request's buffer, the one `agent-start` made. -/
+def lateOpenPackage : Package :=
+  { name := "test-chat-late-open"
+    setup := do
+      commandWith lateOpenName fun call => do
+          let some (buffer, _) := (← ReplApiTest.OpenFake.events).toList.head? | return
+          let start : ReplApi.Start :=
+            { context := .workspace root, tag := some "1 claude-code", buffer := some buffer }
+          discard <|
+              runCommand Acp.Repl.openName
+                { target := call.target
+                  arguments := Acp.Repl.openArguments 99 Acp.defaultAgent root start } }
+
+/-- Opens the marker file and runs `agent-start` with nothing stepped after
+it: the open fake has made the REPL buffer and queued its session job,
+which has not run, so the backend's start has not posted `acp-repl-open`
+and the mirror is not linked. Whether the host handled it. -/
+def openedUnlinked (session : Session) : IO Bool := do
+  session.ask [.reload]
+  session.ask [.open opened]
+  session.step
+  sendEx session Acp.Conversation.startName
+  session.handled
+
+/-- Presses the keys the test scheme puts `role` on and has the host handle
+them, stepping no fake. -/
+def pressHandled (session : Session) (role : Role) : IO Bool := do
+  for key in (TestScheme.scheme.roleKey role).getD [] do
+    session.press key
+  session.handled
+
+/-- The checks of a REPL buffer before its session's open is linked (the
+module docs). -/
+def unlinkedChecks (context : HostContext) (packages : Array Package) : List Check :=
+  [{  name :=
+        "phase 6 review: in a REPL buffer before its session's open is linked, every alias and RET run the REPL's command D11 names"
+      run :=
+        withConversation context packages Fake.fixture (extra := #[runsPackage, chatBufferPackage])
+          fun session _ _ => do
+          unless ← openedUnlinked session do
+            return false
+          let early ← chatOf session
+          let some buffer ← chatBufferOf session | saw false s!"no chat buffer: {early}"
+          for (alias, _) in plainAliases do
+            session.ask [.run alias]
+          unless ← pressHandled session .activate do
+            return false
+          let runs ← runsOf session
+          session.step
+          unless ← stopped session do
+            return false
+          let expected :=
+            expectedRuns buffer
+              (plainAliases.map (fun (_, name) => (name, [])) ++ [(ReplApi.activateName, [])])
+          saw (says early "repl none" && says runs expected)
+              s!"early {early}; runs {runs}; expected {expected}" },
+    { name :=
+        "phase 6 review: agent-stop in a REPL buffer before its session's open is linked ends the conversation stopped, and the open then stops that session instead of running it"
+      run :=
+        withConversation context packages Fake.fixture (extra := #[chatBufferPackage])
+          fun session fake _ => do
+          unless ← openedUnlinked session do
+            return false
+          let early ← chatOf session
+          session.ask [.run Acp.Conversation.stopName]
+          session.step
+          let lines ← conversationLines session
+          let quiescent ← fake.quiescent
+          let table ← tableText session
+          saw
+              (says early "repl none" && lines.contains "-- session ended: session stopped" &&
+                quiescent &&
+                table.endsWith "|session stopped")
+              s!"early {early}; lines {lines}; quiescent {quiescent}; table {table}" },
+    { name :=
+        "phase 6 review: closing a REPL buffer before its session's open is linked leaves no conversation behind once that open is handled"
+      run :=
+        withConversation context packages Fake.fixture fun session fake fakes => do
+          unless ← openedUnlinked session do
+            return false
+          -- The close is asked before any fake steps, so the open the
+          -- session job then posts is handled after the close.
+          session.send (.run BuffersApi.closeName)
+          let ran ← stepFakes fakes
+          session.step
+          let store ← storeProbe session
+          let quiescent ← fake.quiescent
+          let table ← tableText session
+          saw (ran && says store "store: []" && quiescent && table.endsWith "|buffer closed")
+              s!"ran {ran}; store {store}; quiescent {quiescent}; table {table}" },
+    { name :=
+        "phase 6 review: an acp-repl-open of record 1's tag naming a buffer that has closed links no mirror and runs no session"
+      run :=
+        withConversation context packages Fake.fixture (extra := #[lateOpenPackage])
+          fun session fake _ => do
+          unless ← started session do
+            return false
+          session.ask [.run BuffersApi.closeName]
+          session.step
+          let closed ← storeProbe session
+          session.ask [.run lateOpenName]
+          session.step
+          let store ← storeProbe session
+          let quiescent ← fake.quiescent
+          let pumps :=
+            (← session.output.get).filter fun line =>
+              line.startsWith "job " && says line s!" {Acp.Repl.pumpJob}: started"
+          saw (says closed "store: []" && says store "store: []" && quiescent && pumps.size == 1)
+              s!"closed {closed}; store {store}; quiescent {quiescent}; pumps {pumps}" }]
 
 /-- The checks that every opener reaches the REPL (the module docs). -/
 def openerChecks (context : HostContext) (packages : Array Package) : List Check :=

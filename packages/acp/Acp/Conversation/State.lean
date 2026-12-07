@@ -145,6 +145,12 @@ structure Conversation where
   session's mirror (`Acp/Repl/Chat.lean`): its buffer is then the REPL
   buffer, which the REPL draws. -/
   repl : Option Nat := none
+  /-- Whether it is a REPL buffer's mirror (`Acp/Repl/Chat.lean`): set when
+  the REPL is asked for its buffer, before any session of it is linked, so
+  every command in that buffer is the REPL's alias from the first, its
+  session linked or not (`Acp/Conversation.lean`, "The chat is a REPL
+  buffer"). -/
+  chat : Bool := false
   deriving DecidableEq, Repr
 
 namespace Conversation
@@ -487,7 +493,8 @@ def encode (conversation : Conversation) : Value :=
       ("turn", optional .nat conversation.turn), ("awaiting", .bool conversation.awaiting),
       ("ended", optional .str conversation.ended), ("replaying", .bool conversation.replaying),
       ("item", optional AgentRecord.encodeItem conversation.item),
-      ("name", optional .str conversation.name), ("repl", optional .nat conversation.repl)]
+      ("name", optional .str conversation.name), ("repl", optional .nat conversation.repl),
+      ("chat", .bool conversation.chat)]
 
 /-- A natural number's tree. -/
 def nat? : Value → Option Nat
@@ -562,9 +569,19 @@ def decode : Value → Option Conversation
     let name ← optional? str? (field fields "name")
     -- A tree written before the field was added holds none: no REPL session.
     let repl ← optional? nat? (field fields "repl")
+    -- A tree written before the field was added holds none: no REPL
+    -- buffer's mirror.
+    let chat ←
+      match field fields "chat" with
+      | .null =>
+        some false
+      | .bool value =>
+        some value
+      | _ =>
+        none
     return {
         number, agent, location, buffer, session, sessionId, mode, modes, settings, title, usage,
-        items, whole, turn, awaiting, ended, replaying, item, name, repl }
+        items, whole, turn, awaiting, ended, replaying, item, name, repl, chat }
   | _ => none
 
 end Conversation
