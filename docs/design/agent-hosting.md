@@ -193,12 +193,17 @@ no Cargo; after updating the checkout, run it again. The fixture set
 
 ### Sessions and the conversation, as built (acp-agents phase 5)
 
-Since repl-mode phase 6 the chat is a REPL buffer, and the conversation
-buffer this section describes is reached by no command (its code stays
-until phase 7): what it says of the session, the commands' names and the
-store holds over a mirror, and what it says of the buffer is the REPL's;
-"The chat on the REPL, as built (repl-mode phase 6)", below, says what
-changed, and [repl.md](repl.md) is the buffer.
+Since repl-mode phase 6 the chat is a REPL buffer, and phase 7 deleted the
+conversation buffer this section first described: its major mode
+`agent-conversation`, its job `agent-session`, its posts `agent-opened`
+and `agent-events`, and the modules that drew it, wrote it item by item,
+rendered its Markdown and held its input region, its prompt history and
+its follow rule. What this section says of the session, the commands'
+names and the store holds over the chat's mirror; the buffer is the
+REPL's ([repl.md](repl.md), and "What moved from acp, and where it is
+pinned" there for where each old rule went and which check pins it).
+"The chat on the REPL, as built (repl-mode phase 6)", below, says how the
+chat runs on it.
 
 The conversation is `acp`'s (`packages/acp/Acp/Conversation.lean` and the
 modules under `Acp/Conversation/`), written over the editor API and
@@ -231,60 +236,48 @@ service alone: its setup (`Acp.setup`) registers what follows.
   path the queue's answer shares ("Permissions, as built"), and the
   command a pending request's option span runs, with the ticket and the
   option's id as two arguments so an id is never split;
-  `agent-send-input` sends the input region's text as `agent-prompt` sends
-  a prompt, its refusals `agent-prompt`'s, and empties the region ("The
-  input region", below); `agent-previous-prompt` and `agent-next-prompt`
-  (ex names the same) walk the input region back and forward through the
-  session's sent prompts ("The prompt history", below); `agent-cancel`
-  cancels the turn in flight;
-  `agent-stop` cancels the session's job by its key, ending its child;
-  `agent-activate`, the mode's `activate`, runs `agent-send-input` with the
-  cursor in the input area and `agent-follow-call` anywhere else;
+  `agent-send-input`, `agent-previous-prompt` and `agent-next-prompt` (ex
+  names the same) run the REPL's `repl-send`, `repl-previous-input` and
+  `repl-next-input`, and `agent-cancel` its `repl-interrupt`, so the
+  input region and the prompt history are the REPL's;
+  `agent-stop` stops the session through the backend's own stop;
+  `agent-activate`, the minor mode `agent-chat`'s `activate`, runs
+  `agent-follow-call` on a tool call's row and `repl-activate` anywhere
+  else;
   `agent-follow-call` follows the location of the tool call on the cursor's
   row as its span does; `agent-show-output <id>`, which a call's
-  hidden-lines span runs, shows that call's output whole; and
-  `agent-next-turn`, `agent-previous-turn`, `agent-next-code`,
-  `agent-previous-code` and `agent-copy-code` move around the
-  conversation and copy a code block ("Moving around a conversation",
-  below); and `agent-set-option [setting [value]]`, with its continuation
+  hidden-lines span runs, shows that call's output whole;
+  `agent-next-turn` and `agent-previous-turn` run the REPL's turn keys;
+  and `agent-next-code`, `agent-previous-code` and `agent-copy-code` move
+  between the chat's code blocks and copy one ("Moving around a
+  conversation", below); and `agent-set-option [setting [value]]`, with its continuation
   `agent-set-option-value`, sets one of the session's settings ("Setting
   one, and the mode line, as built", below). Each but `agent-activate`,
   `agent-follow-call`, `agent-show-output`, `agent-set-option-value` and
   those five has an ex name. **No command, job or handler sends
   `session/set_mode`, and only `agent-set-option`, on the user's order,
   sends a configuration option**: the session keeps the mode the user's
-  Claude settings give it, and the buffer shows the mode the session
-  reports, from `session/new` and each `current_mode_update`. The
+  Claude settings give it, and the REPL's status shows the mode the
+  session reports, from `session/new` and each `current_mode_update`. The
   conversation keeps the agent's latest list of settings
   (`Conversation.settings`), from the open and each settings event,
   replaced whole, and the mode line shows its model and effort.
-- **One post a batch.** The session job (`agent-session`, registered over
-  `AgentsApi.Agent`) opens the session, posts it, and loops on `next`:
-  each batch, everything the service held when it was taken, is **one**
-  post of `agent-events`, so one editor-queue event, one turn of the loop
-  and one published scene. After each post the job sleeps
-  `Acp.Conversation.batchPause`, 50 ms, on the job clock (JobM's `sleep`,
-  as compile's run does): the library's timers in the editor, the fake
-  clock on a stepped host. So, per take: on a stepped host every event
-  queued between two turns, into a parked `next` or across a pause, is in
-  one batch; on a real host the job takes at most once a pause, about
-  twenty posts a second a session, each carrying everything since the last
-  take, never one event a post. A post cannot wait until the loop has
-  handled it, so no take can include what arrives after it; that holds
-  per take, and is all the docs promise. Each order goes out from a job of
-  its own (`agent-send`), whose reply its command applies. A REPL buffer
-  on acp's backend batches the same way, with no post a batch from acp:
-  acp's pump applies each agents batch at its service `acp-repl`, which
-  queues, and repl's session job takes everything queued in one `next`,
-  posts one `repl-events` and sleeps `Repl.batchPause`, so agents batches
-  arriving in the pause join one REPL batch ("acp as a REPL backend, as
-  built", below).
+- **One post a batch, the REPL's.** acp's pump (`acp-repl-session`)
+  applies each agents batch at its service `acp-repl`, which queues, and
+  repl's session job takes everything queued in one `next`, posts one
+  `repl-events` and sleeps `Repl.batchPause` on the job clock, so agents
+  batches arriving in the pause join one REPL batch and a session posts
+  at most about twenty times a second ("acp as a REPL backend, as built",
+  below; [concurrency.md](concurrency.md)). acp itself sleeps between no
+  batches: its pump takes the next as soon as one is applied. A setting's
+  set and a mode go out from a job of their own (`agent-send`), whose
+  reply its command applies.
 - **The conversation's state is a store** (`Acp.Conversation.store`, in
   the unscoped store, so it survives a reload of config; a restart drops
   it on purpose, and a resumed session's items come back from the agent,
-  "The agent table and resume, as built" below), and the buffer is written
-  from it after each change (`Acp/Conversation/State.lean`, `Render.lean`,
-  `Redraw.lean`; "The buffer, written item by item", below): a chunk joins the
+  "The agent table and resume, as built" below), and each change of the
+  mirror is handed the REPL as items (`Acp/Conversation/State.lean`,
+  `Acp/Repl/Map.lean`): a chunk joins the
   message of its id in its own turn, after the last prompt or replayed
   user's message, so a new turn's message that reuses an earlier turn's
   id is a message of its own (a resumed session's new reply was once
@@ -294,94 +287,19 @@ service alone: its setup (`Acp.setup`) registers what follows.
   pre-run diff of the edit's own strings is replaced by the whole file's,
   a permission request is pending until the service withdraws it or acp's
   answer to it is taken, both final, and a turn's end marks no ticket.
-- **The buffer** is read-only, named `*agent: <agent> <label>*`, in the
-  session's workspace and the major mode `agent-conversation` (`activate`,
-  `next-item` and `previous-item`, and the localleader's `p`, `s`, `P`,
-  `N`, `c`, `k`, `]`, `[` and `y`; `toggle` is the core's folds
-  mode's, since every tool call is a foldable range, and `next-link` and
-  `previous-link`, with `activate` on a link, are the core's links mode's,
-  whose keymaps go first in a buffer with links), and shown where the display
-  rules say for the opener `agent-start`. Its text is the transcript, then
-  the input region's marker row and the input region, the buffer's
-  editable tail ("The input region", below). It is ordinary buffer text, so
-  evil's motions and search work in it. The cursor rule is read over the
-  transcript: a view whose cursor, collapsed, is on the transcript's last
-  line follows its end, one in the input area stays where it was against
-  the region, where the core keeps it, and every other keeps its
-  selection's two ends, each at its row and column, clamped to the new
-  text, so a cursor keeps its column and a selection being made (`v` and a
-  motion) keeps the text between its ends. A view whose selection is not
-  collapsed is kept even on the last line, so streamed output does not
-  take the selection away (task agent-conversation-visual-selection). A view that
-  follows, whose cursor is on the transcript's last line or in the input
-  area, has its scroll placed so that the transcript's newest row is
-  shown, and every other keeps its cursor's row and its top row
-  ("Autoscroll", below). `agent-start` puts the cursor in the input
-  region. Closing it stops the session (`BuffersApi.Closing`).
-- **The buffer, written item by item** (agent-chat-interface phase 1).
-  It is written whole once, when `agent-start` makes it or a session is
-  resumed into it, and after that spliced: each change rewrites only what
-  differs between the conversation before and after it
-  (`Acp/Conversation/Redraw.lean`, `Redraw.plan`), each write one
-  `BufferId.spliceRichText` of one byte range
-  ([text-and-display.md](text-and-display.md), "The rich-text description,
-  as built"). A chunk rewrites its message, a tool call or a request to
-  see its output whole its item, a `usage`, `title` or `mode` event the
-  header, and a new item is inserted at the transcript's end, before the
-  input region's marker (phase 7); nothing else's bytes are
-  edited, and folding or unfolding a call writes nothing at all. What the buffer
-  shows is kept as extents, the bytes and rows of the header and of each
-  item as last written, in the unscoped store `acp-conversation-shown`
-  (plain numbers: the rich-text description is never serialised), and
-  the map of rows `agent-follow-call` reads is derived from them, so no view
-  runs to find a row and the map describes the buffer as written, even
-  after a reload changed the view; with no record, or one of another
-  conversation or item count, it is a fresh render's
-  (`Redraw.rowMapFor`). A record that disagrees with the
-  buffer (another item count, another byte total) is written whole again
-  and recorded afresh. The cursor rule holds around every write, whole or
-  spliced (`Acp.Generated.keepingCursors`). The queue and the agents list
-  are still written whole, from their own descriptions.
-- **Messages and prompts render as Markdown** (agent-chat-interface phase
-  2). The view's `prompt` and `message` are handed the core's
-  rendered-markdown description of their text (`Doc.richText`, through
-  `Markdown.renderDocument` and `Markdown.appendDocument`;
-  [text-and-display.md](text-and-display.md), "Rendered markdown, as
-  built"): prose in the prose face, a fence in the monospace face with its
-  language's highlighting, a table aligned by align-to stops and a link a
-  followable span to its destination. The default returns it, a prompt's
-  behind `> `, and a replayed user's message is shown as a prompt is.
-  **Agent text launches nothing**: every item is rendered with a `file:`
-  link made the location of its path (`Rendered.options`,
-  `fileUrls := .location`; [text-and-display.md](text-and-display.md),
-  "Rendered markdown, as built"), so following one opens the file in the
-  editor and never hands the URL to the system opener, which could start
-  the `.app` or run the `.command` it names. A prompt-injected agent's
-  `[README.md](file:///tmp/x.command)` hides its destination behind its
-  text, and a file the agent wrote has no quarantine flag. An `https` or
-  `mailto` link is a URL in the document, and the description the view is
-  handed asks before it opens one (`Rendered.described`; phase 6,
-  "Following references and links", below).
-  `acp` keeps one document an item on the buffer, under `item <i>`
-  (`Buffer.documents`, which no rich-text write drops), and extends it on
-  a chunk (`Acp/Conversation/Rendered.lean`, `step`), so a streamed reply
-  renders only its tail's blocks (`Doc.rendered`); it renders only the
-  items a redraw writes (`Redraw.renders`, the list the plan writes from).
-  A refused parse, as before the declared grammars' registration has
-  answered, drops the item's document and shows its text as one plain
-  line, as before. Each piece's fold keys are scoped by its item
-  (`ConversationView.scope`: `item <i>: code 1`, the header's `header:
-  …`), so the folds of two messages never share a key and a toggled one
-  keeps its state across a re-render of its own message. A changed
-  message is still spliced over its whole extent: the render is
-  incremental, the buffer edit is not. The header's five fields and a
-  turn's end are drawn in faces of the core's vocabulary of their own
-  (`agent.header.agent`, `.root`, `.title`, `.mode`, `.usage`,
-  `agent.turn-marker`), none setting a family, so the header stays
-  monospace. Markdown faces stay out of tool output, which is never
-  rendered as Markdown (below), and out of the input region, which is
-  never rendered and holds no part (phase 7, "The input region", below).
-  Following a `path:line` reference or a link is phase 6's, below.
+- **The buffer is the REPL's** ([repl.md](repl.md), "The REPL buffer"
+  and "Rich output"): named `*agent: <agent> <label>*` and made free by
+  the REPL, in the session's workspace, its items written one by one, a
+  prompt or a message as its rendered Markdown, every item rendered with
+  a `file:` link made the location of its path, so agent text launches
+  nothing (`Repl/Rendered.lean`), and each view kept or following by the
+  REPL's rule. acp draws its own items, a tool call, a permission request
+  and a note, through the chosen view (`Acp/Repl/Render.lean`). The
+  queue and the agents list, which acp still writes whole, keep every
+  view's cursor, selection and top row at their row and column, clamped
+  (`Acp.Generated.keepingCursors`, pinned by `AcpTest.generatedChecks`).
+  Closing a chat's buffer stops the session through the REPL and drops
+  its mirror (`BuffersApi.Closing`).
 - **Tool calls fold, show their output in place, and link**
   (agent-chat-interface phase 3; `Acp/Conversation/View.lean`,
   `toolCallRich`, `permissionRich`):
@@ -389,8 +307,8 @@ service alone: its setup (`Acp.setup`) registers what follows.
     its content, `[-] <kind>: <title> (<status>) <location>` and then each
     item of it, under one fold over all its rows, keyed `tool call`,
     declared folded, whose placeholder is the summary row as `[+] …`. The
-    reader scopes the key by the item (`item <i>: tool call`), so a call
-    rewritten by an update keeps the user's toggle (`Fold.merge`). `TAB` is
+    REPL scopes the key by the item's id, so a call rewritten by an update
+    keeps the user's toggle (`Fold.merge`). `TAB` is
     the core's `fold-toggle` ([text-and-display.md](text-and-display.md),
     "Folds, as built"), which never touches the text; the conversation
     keeps no fold state, and a tree of the store written before, holding
@@ -399,9 +317,9 @@ service alone: its setup (`Acp.setup`) registers what follows.
   - **Output is cut, never lost.** Each text of a call's output longer
     than the view's `outputLines` (ten) shows its first lines up to it,
     then the row `  (<k> more lines)`, a span that runs
-    `agent-show-output <id>`: the conversation then keeps the call in
-    `whole` and rewrites that call's item alone, every line shown, its
-    fold's state kept. The field is handed the limit (`some outputLines`,
+    `agent-show-output <id> <n>`: the session then keeps the call whole
+    and replaces that call's REPL item alone, every line shown, its fold's
+    state kept. The field is handed the limit (`some outputLines`,
     or none once whole), so config changes the count without rebuilding
     the field, and the conversation's root, beside it in one structure
     (`ToolCallShown`), against which the output's references resolve
@@ -420,8 +338,9 @@ service alone: its setup (`Acp.setup`) registers what follows.
     conversation's place on the jump list and visits the file in the
     editor; no agent path reaches the system opener. A folded call's
     placeholder holds no link (the core hides links under a shown fold),
-    so `RET` there runs the mode's `activate`, `agent-follow-call`, which
-    follows the same target the same way. `path:line` text inside tool
+    so `RET` there runs `agent-chat`'s `activate`, `agent-activate`, which
+    finds the call from the fold covering the row and follows the same
+    target the same way (`agent-follow-call`). `path:line` text inside tool
     output is linked by phase 6 (below); the summary row keeps this
     absolute-only rule.
   - **A permission's options answer it.** While a request is pending each
@@ -430,52 +349,35 @@ service alone: its setup (`Acp.setup`) registers what follows.
     (`user`) as typing it, in the conversation of the buffer that holds
     it; once withdrawn, answered or closed its row has no links.
 - **Moving around a conversation** (agent-chat-interface phase 4;
-  `Acp/Conversation/Navigate.lean`, the commands in
-  `Acp/Conversation.lean`). The keys follow the mode's roles and the
-  localleader, so each input scheme puts them where its own list buffers
-  have them:
+  `Acp/Conversation/Navigate.lean` and `Acp/Repl/Keys.lean`, the commands
+  in `Acp/Conversation.lean`). The turns are the REPL's: its turn keys go
+  from input row to input row ([repl.md](repl.md), "Turn movement"), and
+  `agent-next-turn` and `agent-previous-turn` run them. The code keys are
+  `agent-chat`'s, under the localleader:
 
-  | Key (test scheme / Vim) | Role or localleader | Command | What it does |
+  | Key (test scheme / Vim) | Localleader | Command | What it does |
   |---|---|---|---|
-  | `C-n` / `j` | `next-item` | `agent-next-turn` | the cursor to the first byte of the next turn |
-  | `C-p` / `k` | `previous-item` | `agent-previous-turn` | the cursor to the first byte of the previous turn |
-  | `C-c ]` / `SPC m ]` | localleader `]` | `agent-next-code` | the cursor to the first byte of the next code block, revealed |
-  | `C-c [` / `SPC m [` | localleader `[` | `agent-previous-code` | the cursor to the first byte of the previous code block, revealed |
-  | `C-c y` / `SPC m y` | localleader `y` | `agent-copy-code` | the code block at the cursor, without its fence lines, line-wise into the unnamed register, so `p` puts it |
+  | `C-c ]` / `SPC m ]` | `]` | `agent-next-code` | the cursor to the first byte of the next code block, revealed |
+  | `C-c [` / `SPC m [` | `[` | `agent-previous-code` | the cursor to the first byte of the previous code block, revealed |
+  | `C-c y` / `SPC m y` | `y` | `agent-copy-code` | the code block at the cursor, without its fence lines, line-wise into the unnamed register, so `p` puts it |
 
-  Under the Vim scheme `j` and `k` are these roles in normal state only: in
-  the visual states a role's key is the state's own (`Bound.role`,
-  `docs/design/keymaps-and-modes.md`, "Mode keys"), so `v j y` and
-  `V j y` select and yank code as anywhere else.
-
-  - **A turn** starts at the first byte of a prompt's item, a prompt or a
-    replayed user's message, and runs to the next; the start's note
-    belongs to none.
-  - **A code block** is a fold that a prompt's or a message's own
-    description keys with the core Markdown's code key
-    (`Markdown.codeKey`, picked by `Markdown.isCodeKey`;
+  - **A code block** is a fold of the REPL buffer whose key, scoped by
+    item, holds the core Markdown's code key (`Markdown.isCodeKey`;
     [text-and-display.md](text-and-display.md), "Rendered markdown, as
-    built"), over exactly a fence's content rows. An indented block
-    declares no fold, so it is none. A config view that wraps or returns
-    the rendered description keeps its code blocks; one that builds its
-    own text, dropping the rendered Markdown's folds, has none
-    (`AgentsApi/View.lean`).
+    built"), over exactly a fence's content rows (`Acp.Repl.codeBlocks`).
+    An indented block declares no fold, so it is none.
   - **Moves never wrap and are no jumps.** Next is the first start strictly
     after the cursor's head, previous the last strictly before it, so
-    previous from inside a turn or a block goes to its own start. At
-    either end the command says `no turn after the cursor` (or `before`,
-    or `no code block …`) and leaves the cursor; the jump list is not
-    touched, as `link-next` does not touch it. A code-block move reveals
-    its landing (`BufferId.reveal`), so a folded block is shown.
+    previous from inside a block goes to its own start. At either end the
+    command says `no code block after the cursor` (or `before`) and leaves
+    the cursor; the jump list is not touched, as `link-next` does not
+    touch it. A move reveals its landing (`BufferId.reveal`), so a folded
+    block is shown.
   - **The copy** is the first block whose rows meet the cursor's row, on
     its placeholder too when folded; it says `copied <k> lines`, writes no
     text and no clipboard, and off every block says `no code block at the
     cursor` and leaves the register. The register is the core's unnamed
     one (`Register.unnamedName`, `"`), which evil's `p` puts.
-  - **Positions** come from the rule `agent-follow-call` reads rows by:
-    the items' starts from the extents record, or a fresh render's when it
-    is missing or stale (`Redraw.startsFor`), the documents the buffer
-    keeps (`Rendered.kept`) and the view's own folds, so no command renders.
 - **Following references and links** (agent-chat-interface phase 6;
   `Acp/Conversation/References.lean`, `Acp/Conversation/OpenUrl.lean`).
   The conversation adds no binding for links: the keys are the core's
@@ -487,7 +389,7 @@ service alone: its setup (`Acp.setup`) registers what follows.
   | `M-n` / `] l` | `next-link` | `link-next` | the cursor to the first byte of the next followable span; a folded call's output is skipped |
   | `M-p` / `[ l` | `previous-link` | `link-previous` | the same, backwards |
   | `RET` on a span | `activate` | `link-follow` | a location visited as a jump; a URL asks `Open <url>? (y or n) ` (`agent-open-url`, `agent-open-url-confirm`); a command run |
-  | `RET` off a span | `activate` | `agent-activate` | the tool call's location (phase 3, `agent-follow-call`), or in the input area a send (phase 7) |
+  | `RET` off a span | `activate` | `agent-activate` | the tool call's location (phase 3, `agent-follow-call`), or elsewhere the REPL's `repl-activate`, which sends from the input area |
   | — / `C-o` | the scheme's jump back | `jump-backward` | back to the conversation after a followed location |
 
   - **What is linked, and where.** One rule, the core's
@@ -497,7 +399,7 @@ service alone: its setup (`Acp.setup`) registers what follows.
     and the `path:line[:column]` that starts a `path:line:text` token, a
     grep or ripgrep `-n` line's shape. In prompts and messages it is the
     rendered-markdown view's (prose and code spans, never fenced code),
-    beside the Markdown links. In a tool call it reads each shown row of a
+    beside the Markdown links, rendered by the REPL. In a tool call it reads each shown row of a
     text of the call's output (`References.outputLinks`, through the
     default view's `textRows`), at the row's offsets: not the summary row,
     whose place keeps phase 3's absolute-only rule, not a diff's rows,
@@ -520,9 +422,11 @@ service alone: its setup (`Acp.setup`) registers what follows.
     cursor to the reference. A bare `file:` token in output is not linked
     at all, and prose keeps phase 2's `file:` rule.
   - **An agent's URL is shown and confirmed before it is opened.** Every
-    `.url` target of agent-derived text, a rendered prompt's or message's
-    description (`Rendered.described`) and a tool output's references, is
-    made the command `agent-open-url <url>` (`References.guardUrls`).
+    `.url` target of agent-derived text is made the command
+    `agent-open-url <url>`: a tool output's references by acp
+    (`References.guarded`), and a rendered Markdown item's by the REPL,
+    since acp's backend names `agent-open-url` as its `urlCommand`
+    (repl-mode phase 6).
     Following it refuses a text the system opener would not be handed and
     otherwise asks `Open <url>? (y or n) `, the whole destination,
     whatever the link's text said; `y` or `yes`, trimmed, in any case,
@@ -532,253 +436,18 @@ service alone: its setup (`Acp.setup`) registers what follows.
     one rule, one extra key, no look-alike reasoning. Echoing the
     destination on landing was rejected: `link-next` is the core's and
     says nothing on landing, and an echo would not stop a `RET`. A config
-    view's own links are not rewritten; one that wraps the rendered
-    description keeps the guarded targets. A scheme reference
+    view's own links in a tool call are not rewritten. A scheme reference
     (`rdm:task/x`) is left as it is, since its resolver acts inside the
     editor.
   - **Moves** never wrap and are no jumps, and a link whose start a shown
     fold holds is passed over, so a folded call's output is reached once
     `TAB` unfolds it (the core's rules, `Editor/Links.lean`); following a
     location is a jump.
-- **The input region** (agent-chat-interface phase 7;
-  `Acp/Conversation/Input.lean`, the commands in `Acp/Conversation.lean`).
-  A prompt is typed at the end of the conversation buffer, as claude-repl's
-  protected `claude> ` prompt was, as well as in the minibuffer
-  (`agent-prompt`, unchanged):
-
-  | Key (test scheme / Vim) | Role or localleader | Command | What it does |
-  |---|---|---|---|
-  | `RET` / `RET` in the input area | `activate` | `agent-activate` → `agent-send-input` | sends the region's text, trimmed, as a prompt, and empties the region |
-  | `RET` / `RET` on the transcript | `activate` | `agent-activate` → `agent-follow-call` | as before; on a link the links mode's `link-follow` goes first |
-  | `C-c s` / `SPC m s` | localleader `s` | `agent-send-input` | the same send, wherever the cursor is |
-
-  - **Now the REPL's.** The input region's rule lives in the default
-    package `repl` ([repl.md](repl.md), "The input region"), and the chat
-    moves onto it when it becomes a REPL backend (repl-mode phase 6); this
-    copy stays until phase 7 deletes it.
-  - **The layout.** The generated part is the transcript (the header, its
-    empty row and the items, each ended by a line feed) followed by the
-    marker `-- prompt: `, with no line feed, under `agent.turn-marker`
-    (`Input.marker`, a constant of `acp`'s, not a view field, so no config
-    view can make it empty or end it with a line feed). The buffer's
-    editable tail ([text-and-display.md](text-and-display.md), "As built:
-    read-only buffers and an editable tail") starts at the marker's end:
-    `makeBuffer` gives the buffer a tail from 0, and the first write moves
-    it there. The input region is what the user types after the marker, on
-    its row and on any rows below. A marker on a row of its own would have
-    left an empty region as the empty row after the buffer's last line
-    feed, where a normal-state cursor cannot rest, and `A` and `o` on the
-    marker row would have inserted before the marker's generated line
-    feed; with no line feed, an empty region is reached with ordinary keys.
-  - **Editing.** The core's rules decide (phase 5's guard): `G A`, or `A`
-    on the marker row, types at the boundary, which is the tail's; `o` on
-    the marker row opens a row of its own; `cc`, `S`, `dd`, `I` and `0`
-    work on every input row after the first. Backspace at the region's
-    start, which would delete the marker's last byte, is refused, and so
-    are `cc`, `S`, `dd`, `I` and `i` on the marker row, each starting in the
-    marker; `d$` or `D` from the region's start clears that row. Any edit
-    of the transcript is refused, and one spanning the boundary is refused
-    whole. In insert state `RET` inserts a line break, so a prompt runs
-    over several rows; sending from insert state is `Escape` then `RET`.
-  - **The send** (`sendInputCommand`): the region's text, the text port's
-    slice from the generated part's end (`BufferId.generatedEnd`) to the
-    text's end, trimmed of surrounding ASCII whitespace
-    (`Input.promptOf?`), so a draft started with `o` sends without its
-    leading line feed. It goes through `agent-prompt`'s own path
-    (`sendPrompt`), so a refusal is the same text, prefix included:
-    `agent-prompt: the session is not open yet` or `agent-prompt: a turn
-    is in flight`; a blank region says `agent-prompt: no prompt`. Once the
-    order started, the prompt is shown in the transcript and the region is
-    emptied by an ordinary command edit from the boundary, which the guard
-    allows, leaving the cursor at the region's start. On any refusal the
-    region is left exactly as it was. `activate` sends with the cursor in
-    the input area, at or after the transcript's end (`Input.inInput`), so
-    on the marker's row or in the region; anywhere else it follows the
-    call. Links and folds are parts, which the core keeps in the generated
-    part, so no link is ever in the region and `RET` on one is the links
-    mode's.
-  - **No Markdown in the region.** The region is never handed to the
-    rendered-markdown view (`Rendered.renderItems` renders items only), the
-    core places no part in the tail, and the marker's span stops at the
-    boundary, so typed `**bold**` or `# heading` is drawn as plain text in
-    the buffer's default face.
-  - **Writes and cursors.** The redraw plans over the generated part's end
-    (`Redraw`'s `generatedLength`): `whole` writes the transcript and the
-    marker, a new item is inserted at the transcript's end, before the
-    marker, and the record agrees when its length and the marker's are the
-    generated part's, so a streamed chunk still writes its message alone.
-    No write reaches the region, so a draft survives every write, item by
-    item and whole. `Acp.Generated.keepingCursors` reads the follow rule
-    over the transcript, the generated part less its `trailer` (the
-    marker): a cursor on the transcript's last line follows its end, one in
-    the region stays where the core keeps it, at its offset within the
-    region, and one on the marker's row keeps its distance from the
-    region, so a user who just sent from normal state, whose cursor rests
-    on the marker's last byte, stays in the input area as the reply
-    streams in.
-  - **Store, reload and restart.** The region's text lives in the buffer's
-    text alone: neither the conversation store nor the extents record holds
-    it. A reload of config keeps the buffer, and with it the draft. The
-    session restore keeps no read-only buffer, so a restart loses the
-    draft with the conversation buffer, as it loses the transcript, and
-    `agent-visit` makes a new buffer with an empty region.
-  - **What builds on it.** The prompt history (phase 8) reads the
-    conversation's prompt items and replaces the region with
-    `Input.regionOf` and `Input.replaceRegion`; autoscroll (phase 9) is
-    built in `keepingCursors` ("Autoscroll", below).
-  - **Tests**: `AcpTest.inputChecks` (the marker, the input area and the
-    trim), `AcpTest.redrawChecks` (the plan over the generated part, its
-    incremental property with the marker), `AcpTest.Linked`'s
-    `inputChecks` (each criterion on the stepped host over `agents-api`'s
-    fake) and `resumeChecks`' check that a resumed session's new buffer
-    ends with an editable input region; the core's guard is
-    `ModelTest.editableTailChecks`', and `BufferId.generatedEnd`
-    `ModelTest.richTextTailChecks`'.
-- **The prompt history (agent-chat-interface phase 8;
-  `Acp/Conversation/History.lean`, the commands in
-  `Acp/Conversation.lean`).** Each session keeps a history of the prompts
-  it sent, which the input region is walked back and forward through, as
-  claude-repl's `M-p`/`M-n` walked its input ring:
-
-  | Key (test scheme / Vim) | Role or localleader | Command | What it does |
-  |---|---|---|---|
-  | `C-c P` / `SPC m P` | localleader `P` | `agent-previous-prompt` | replaces the input region's text with the prompt sent before the one shown (the newest first), and puts the cursor at the region's end |
-  | `C-c N` / `SPC m N` | localleader `N` | `agent-next-prompt` | replaces it with the next newer sent prompt, and past the newest with the text the region held before the walk began |
-
-  - **Now the REPL's.** The history's rule lives in `repl`, kept per
-    backend across restarts ([repl.md](repl.md), "The history"), on the
-    same `P` and `N`; the chat moves onto it in repl-mode phase 6.
-  - **What the history is.** It is derived from the conversation's
-    `.prompt` items, oldest first, never stored again, so it is per
-    session by construction. Both send paths, the region's
-    `agent-send-input` and `agent-prompt`, push a prompt item, so both
-    enter it. Consecutive duplicates collapse to one entry; a prompt
-    repeated apart is kept where it was sent. No entry is blank, since
-    neither path sends a blank prompt, and there is no cap. It lives as
-    the conversation's items do: a reload keeps it, and a closed buffer or
-    a restart loses it. A session resumed after a restart starts with an
-    empty history: its replayed user messages are `.userMessage` items and
-    are left out.
-  - **The walk.** `History.Walk` holds the conversation's number, its
-    count of sent prompts when the walk began (the raw prompt items, which
-    grow on every send even when a resent duplicate collapses), how far
-    back from the newest it shows, the region's text when it began (the
-    draft) and what it last put in the region. It is kept in the unscoped
-    `walkStore` (`acp-conversation-walk`) by number, beside `shownStore`,
-    with no codec across a restart, and closing the buffer drops it. A
-    walk is live only while its count is the conversation's and its shown
-    text is the region's, so a send by either path, or an edit in the
-    region, ends it with no hook: the next `P` begins again from the
-    newest, an edited region becoming the draft, so an edit is never lost
-    (unlike comint, which keeps its index across an edit). `N` with no
-    live walk is refused.
-  - **A press** replaces the region (`Input.replaceRegion`) and places
-    the calling view's cursor at its end (`Jumps.placeCursor`), wherever
-    the cursor was. It sends nothing, so it works while a turn is in
-    flight or after the session stopped. At the oldest entry `P` says
-    `agent-previous-prompt: no earlier prompt`, and with no live walk `N`
-    says `agent-next-prompt: no newer prompt`; either leaves the region,
-    the cursor and the walk as they were.
-  - **Why `P` and `N`.** A mode binds only roles and localleader suffixes,
-    and claude-repl's `M-p`/`M-n` are the links mode's `previous-link`
-    and `next-link` in the test scheme, whose keymaps go first in a buffer
-    with links. Routing `C-p`/`k` by position would trap the cursor in the
-    region, where it already means "to the last turn". It is one mode's
-    action, so a leader suffix, not a role. `P` pairs with `p` ("prompt
-    the agent"); walking from evil's insert state is `Escape` first.
-  - **Tests**: `AcpTest.historyChecks` (the entries, the walk, its resets,
-    a resent duplicate among them, and its tree),
-    `AcpTest.claudeCodeChecks`' registration check (the mode's two
-    suffixes), and `AcpTest.Linked`'s `historyChecks` (the keys over three
-    prompts, both send paths and the resets, and two sessions apart, on
-    the stepped host over `agents-api`'s fake).
-- **Autoscroll (agent-chat-interface phase 9; `Acp/Generated/Follow.lean`,
-  the wiring in `Acp.Generated.keepingCursors`).** The conversation view
-  follows new output while its cursor is in the input area or on the
-  transcript's last line, stops following when the cursor moves elsewhere,
-  and resumes when it returns, as claude-repl's autoscroll followed until
-  the cursor left the end.
-  - **Now the REPL's.** The follow rule lives in `repl`, where only the
-    input area follows and a send lands the sending view on its reply
-    ([repl.md](repl.md), "The follow and landing rules"); the chat moves
-    onto it in repl-mode phase 6.
-  - **What "shows the newest output" means.** After a write, and after the
-    loop's follow before the next scene: the transcript's last row is the
-    visual row that holds `transcriptEnd - 1`, the transcript's final line
-    feed (on a buffer with no tail, the text's last byte); a view shows the
-    newest output when that row's start (`Scroll.Area.rowStart`) is the
-    start of one of the rows it shows from its anchor
-    (`Scroll.Area.rows`); and a view keeps its scroll position when its
-    anchor is at the same row and column of the text as before the write.
-  - **Follow is stateless.** Whether a view follows is decided at each
-    write from where its cursor is and whether its selection is collapsed
-    (`Follow.kind`, `Follow.follows`), and no per-view flag is kept. A
-    view whose selection is not collapsed is kept, not followed, on the
-    last line too. A cursor moved back into the region is in
-    the input area at the next write, so it follows. A flag would need
-    rules of its own to set and reset, would have to be kept per window
-    and dropped when the window closes, kept in step with motions that
-    never pass through acp, and would disagree with the cursor the moment
-    the user moves.
-  - **A view that follows** (its cursor on the last line, on the marker or
-    in the region) has its scroll anchor placed after the write and the
-    cursor placements: kept when the transcript's last row is among the
-    rows it shows, the least movement, and otherwise at
-    `Scroll.lineTo .bottom` of the later of its cursor and the
-    transcript's last byte (`Follow.target`). For a view in the input area
-    that puts its cursor's row last, the transcript's last row above it;
-    for one on the last line, that line's last visual row, the cursor at
-    its start above it, so a line that wraps as it streams is followed
-    too. A view with no text rows (no rectangle, or no height above its
-    bottom row) is skipped before any snapshot or request, as the loop's
-    follow skips it, so the 0×0 stepped stage and the headless fixture
-    make no more display requests than before. A follower's cursor still
-    goes to the start of the last line.
-  - **A kept view keeps its selection**: both ends of its primary range
-    are read as points before the write and put back after it, each at its
-    row, clamped to the transcript's last line, and its column, clamped to
-    the row's length (`Follow.keptPoint`, the rule of the top row below).
-    An end in the input area is left where the core keeps it: an anchor
-    in the draft, from `v` there and `k` up into the transcript, keeps its
-    place in the draft as the transcript above it grows. So a chunk that
-    streams in while a selection is being made rewrites only bytes after
-    it and leaves the selection, and what `y` would yank, as it was
-    (`selectionChecks`).
-  - **A kept view keeps its top row** as it keeps its cursor: its anchor's
-    point is read before the write and the anchor placed after it at that
-    row, clamped to the transcript's last line, and that column, clamped
-    to the row's length (`Follow.keptPoint`). A chunk's splice of the
-    range that holds the anchor, or a whole write, sends the anchor to the
-    range's start; putting it back by row means neither the top row nor
-    the cursor moves, so the loop's follow leaves it too. It is the row
-    rule phase 1 chose for the cursor: when the header gains a row above
-    the view, both keep their row numbers. The permission queue and the
-    agents list keep their top rows the same way.
-  - **`agent-start`, and `agent-visit`'s resume into a new buffer, put the
-    cursor in the input region** (`displayInRegion`): the view that shows
-    the new buffer has its cursor placed at the region's start, so it
-    follows from the session's first output and the user can type at
-    once. A resume into a buffer that exists already, and `agent-visit` of
-    a shown session, keep each view where the user left it.
-  - **Limits.** When the rows from the transcript's last row to the
-    cursor's row do not fit the view (a draft taller than the view, or one
-    line taller than it), the cursor's row wins, as it does for every
-    view. There is no centring, `scrolljump` or per-view follow setting.
-    The core reports no view's Vim state to acp, so a selection just begun
-    with `v` on the transcript's last line, before any motion, is
-    collapsed and still follows the next chunk.
-  - **The loop's follow** (`Loop.followed`, `Scroll.follow`) is left as it
-    is and runs after this, before each scene, holding the cursor and the
-    scroll margin.
-  - **Tests**: `AcpTest.generatedFollowChecks` (the sort, stateless, the
-    target, `shown` and the clamp), `AcpTest.Linked`'s `autoscrollChecks`
-    (each criterion on the stepped host over `agents-api`'s fake, with a
-    sized frame read through `test-probe-scroll`, and the cursor
-    `agent-start` leaves in the region), `selectionChecks` (a selection
-    and a cursor's column kept across a splice and a whole write, one
-    with its anchor in the draft among them, and a selection on the last
-    line kept) and `resumeChecks`' check that a resumed session's new
-    buffer has its cursor at the region's start.
+- **The input region, the prompt history and autoscroll**
+  (agent-chat-interface phases 7 to 9) are the REPL's since repl-mode
+  phase 6, and acp's copies were deleted in phase 7: [repl.md](repl.md),
+  "The input region", "The history" and "The follow and landing rules".
+  The chat's keys reach them through the aliases above.
 - **How each item is shown is a choice** (`AgentsApi.ConversationView`,
   `AgentsApi/View.lean`): a structure of pure functions, one an item kind,
   each returning the core's rich-text description (`Editor.RichText`: text
@@ -801,78 +470,41 @@ service alone: its setup (`Acp.setup`) registers what follows.
   bullet above. The reader terminates each
   field's text (`ConversationView.terminated`): a non-empty text with no
   final line feed is ended with one, and an empty text shows no rows, so a
-  view cannot merge an item's last row into the next item's, and the map
-  of rows `agent-follow-call` reads stays true.
-- **Tests**: the pure parts in `acp-test`; the commands on the stepped host
-  over `agents-api`'s fake in `acp`'s linked test
-  (`AcpTest/Linked/Acp/Conversation.lean`: the reply, tool call and final
-  diff; no `setMode` and the registration's command as the child's; a
-  thousand events in one turn and one scene; an answer and a cancel forced
-  in both orders; `incrementalChecks`: a batch that appends to one message
-  rewrites only that message's rows, the toggle role folding a call from
-  any of its rows with the text revision unchanged, the cursor rule in
-  four runs, and a config view built from the
-  default with the message field replaced, whose span, link and fold reach
-  the buffer at the message's offsets; `renderedChecks`, on a stage whose
-  syntax tree answers the core's Markdown fixtures: a reply recorded from
-  a Claude Code session (`tests/markdown/agent-reply.md`) drawn as the
-  core renders it at the message's place with its table's stops and its
-  link, a streamed reply rendering only its tail by its document's count
-  of block renders, and a refused parse showing the plain text;
-  `toolCallChecks`: an unfolded call's tool-output and diff faces in the
-  buffer, a long output cut and then shown whole by `RET` on its
-  hidden-lines row, writing the call alone, and a call's location
-  followed, unfolded through its span and folded through `RET`, into
-  `notes.txt` on its line with the conversation's place on the jump list;
-  `navigationChecks`: `C-n` and `C-p` walking two turns, `C-c ]` and
-  `C-c [` walking `code.md`'s four fences and revealing a folded one, each
-  landing read as the cursor's byte, and `C-c y` putting the rust block
-  line-wise in the unnamed register and refusing an indented block;
-  `followChecks`: `M-n` and `M-p` walking a message's link and reference
-  and a call's two output references in order, passing over the folded
-  call's output, `RET` on each reference opening its file on its line and
-  the jump back (`test-jump-back`, the call `C-o` makes) returning the
-  cursor to it, and `RET` on the message's link showing
-  `Open https://example.com? (y or n) `;
-  in `AcpTest/Linked/Acp/Permissions.lean`, `optionSpanChecks`: an
-  option's span hands the fake exactly the answer typing `agent-answer`
-  does, and answers only its own request; and, in
-  `AcpTest/Linked/Acp/Table.lean`, `agent-visit` on a two-row listed
-  session's second row); the plan's own checks
-  (`AcpTest.redrawChecks`: each kind of change writes what it should, a
-  call's fold keeping its key across a rewrite, and
-  every plan of a session's steps spliced in turn gives exactly the whole
-  render, parts and map of rows with it, rendered Markdown among them,
-  and the item starts a command reads); where turns and code blocks are,
-  the moves and the copy (`AcpTest.navigateChecks`), the core's code key
+  view cannot merge an item's last row into the next item's. The chat's
+  prompts and messages are not the view's to draw: the REPL renders them
+  as Markdown items, a sent prompt behind its own `> `.
+- **Tests**: the pure parts in `acp-test`; the commands on the stepped
+  host over `agents-api`'s fake and `repl-api`'s open fake in `acp`'s
+  linked test (`AcpTest/Linked/Acp/Conversation.lean`: the commands'
+  refusals, the settings kept and set, the settings transient, a start
+  request; `AcpTest/Linked/Acp/Chat.lean`: the aliases, the chat's keys
+  over the REPL buffer's folds, the openers; in
+  `AcpTest/Linked/Acp/Permissions.lean`, `optionSpanChecks`: an option's
+  span hands the fake exactly the answer typing `agent-answer` does, and
+  answers only its own request); the moves and the copy over given block
+  ranges (`AcpTest.navigateChecks`), the code blocks and the call on a
+  row read from folds (`AcpTest.replKeysChecks`), the core's code key
   (`ModelTest.markdownFoldChecks`) and evil's `p` putting a register set
-  under the core's unnamed name (`EvilTest.evilRegisterChecks`);
-  the default view's (`AcpTest.defaultViewChecks`: each header field's and
-  a turn's end's face, a message the description it is handed and a
-  prompt the same behind `> `, and a tool call's fold, faces, cut output,
+  under the core's unnamed name (`EvilTest.evilRegisterChecks`); the
+  default view's (`AcpTest.defaultViewChecks`: each header field's and a
+  turn's end's face, a message the description it is handed and a prompt
+  the same behind `> `, and a tool call's fold, faces, cut output,
   hidden-lines span and location span, its output's references resolved
   against the root and a URL guarded, and a pending permission's option
-  spans); the reader handing a call the root (`AcpTest.renderChecks`);
-  the rendering's (`AcpTest.renderedChecks`,
-  on the stepped loop over the models: a streamed reply's document after
-  each chunk the core's own chain's, and an agent's `file:` links, in a
-  prompt and a message, locations and never URLs, and the description
-  handed the view holding no URL target); the guard and the output's
-  references (`AcpTest.referencesChecks`); the confirmation, the URL at
-  `url-open` on `y` alone (`AcpTest.openUrlChecks`); the core's rendering of
-  `file:` links by its options and its reference rule, the
-  `path:line:text` form among it (`ModelTest.markdownTargetChecks` and
-  `markdownLinkChecks`); the core's rendering of the recorded
-  reply (`ModelTest.markdownReplyChecks`); and the headless fixture
+  spans); acp's items as the REPL draws them
+  (`AcpTest.replRenderChecks`); the guard and the output's references
+  (`AcpTest.referencesChecks`); the confirmation, the URL at `url-open` on
+  `y` alone (`AcpTest.openUrlChecks`); the kept view of the queue and the
+  list (`AcpTest.generatedChecks`); the registration, the old buffer's
+  mode, job and posts not among it (`AcpTest.claudeCodeChecks`); the
+  core's rendering of `file:` links by its options and its reference
+  rule, the `path:line:text` form among it (`ModelTest.markdownTargetChecks`
+  and `markdownLinkChecks`); and the headless fixture
   `packages/acp/tests/headless/conversation/`, run stepped only, since
   through the CLI it would start the user's real adapter. It gets its
   service fake and its setup from the packages' fixture supports
   (`AgentsApiTest/FixtureSupport.lean`, `AcpTest/FixtureSupport.lean`;
-  `docs/dev-practices/headless-mode.md`, "A package's fixtures"). No check
-  of this phase runs a session on a real host, so the mark that a parked
-  `next` holds no activity unit is not needed yet (rdm task
-  `acp-session-outside-mark-for-next`, before a conversation runs on a real
-  host in a check or a CLI fixture).
+  `docs/dev-practices/headless-mode.md`, "A package's fixtures").
 
 ### Permissions, as built (acp-agents phase 6)
 
@@ -896,10 +528,10 @@ does everything that acts.
   kind or an id and ask when none is offered, so it writes no proof.
 - **The default asks.** `acp` registers `PermissionPolicy.ask` under
   `default`, and the reader falls back to it when nobody registered one.
-- **When it runs.** Once, as a batch is applied (`agent-events`): each
+- **When it runs.** Once, as a batch is applied (`acp-repl-events`): each
   permission request the batch leaves pending, of a conversation that has
   not ended, is decided (`Acp/Permissions/Policy.lean`). A choice is sent
-  by `agent-send` as the indexed option's own id, with the origin
+  by `acp-repl-answer` as the indexed option's own id, with the origin
   `policy`; an `ask` sends nothing, and the request waits in the queue. A
   request still pending after a reload or a change of policy is not
   decided again: it stays the user's. A policy's answer and the user's can
@@ -968,9 +600,10 @@ does everything that acts.
   backend ("acp as a REPL backend, as built") takes the same path: each
   batch that holds a request, a withdrawal or the session's end is handed
   to the editor (`acp-repl-events`) and through `Acp.Permissions.settle`,
-  the one function the chat's `agent-events` calls too, so the configured
-  policy decides each request it leaves pending and its records are
-  written as the chat's. Its records name the session `repl=<n>` where a
+  the one function to the policy and the log (the old buffer's
+  `agent-events` called it too, until repl-mode phase 7), so the
+  configured policy decides each request it leaves pending and its
+  records are written as the chat's were. Its records name the session `repl=<n>` where a
   chat's name `conversation=<n>` (`Acp.Permissions.Holder`), every other
   field the same. Its answers, the user's from an item's option span or
   the policy's, are audited `answered` or `refused` by their origin; and
@@ -1206,8 +839,8 @@ importing `acp`.
   agent-launcher-and-list phase 1 (none sends nothing). That phase also
   added the user's name for the session (`name`, kept as the record's
   `userName`) and `visit`: true by default, the conversation shown where
-  the display rules say for `agent-start`, its cursor at the start of the
-  input region; false, its buffer made and nothing shown, the focused view
+  the display rules say for `agent-start`, its cursor where the REPL
+  places it; false, its buffer made and nothing shown, the focused view
   and its cursor left where they were. The arguments are the kind's word,
   the root, the agent, the prompt as an optional, the item, the name as
   an optional and `visit` last, read wholly. The port grows by its fields,
@@ -1235,14 +868,12 @@ importing `acp`.
   prompt given and blank. A typed `agent-start` says its refusals through the same
   function.
 - **The first prompt is sent once the session has opened, never before,
-  and once.** In `acp`, the session job carries it in its arguments and
-  hands it to the editor thread only in its `agent-opened` post, made once
-  the service answered the open; `agent-opened` applies the opening, then
-  sends it through `sendPrompt`, the one path of `agent-prompt` and
-  `agent-send-input`, so it is shown, recorded in the agent table and
-  labelled with its turn by the reply as a typed prompt is. A refused open
-  posts no opening, so the prompt is never sent; a loaded session is sent
-  none.
+  and once.** In `acp`, `agent-start` hands it to the REPL as the open
+  request's first input (`ReplApi.Open.input`), which the REPL sends once
+  its session has started, as a typed send, so it is shown, recorded in
+  the agent table and labelled with its turn by the reply as a typed
+  prompt is (repl-mode phase 6). A refused open makes no buffer, so the
+  prompt is never sent; a resumed session is sent none.
 - **The start contract** (`AgentsApiTest/Linked/StartContract.lean`) holds
   an implementation to this on the stepped host over the service's fake:
   nothing is asked of the service before the calling command's jobs step,
@@ -1386,8 +1017,8 @@ starts it through the start request
   and two agents: what `agent-new` offers and opens on before and after a
   launch; `RET` reaching a probe `agent-start` registered after acp's,
   which keeps the request it is handed, so only a start by name, as
-  `AgentsApi.start` runs it, is seen, with the cursor in the input region
-  and no order sent; `s` leaving the focused buffer and cursor as they
+  `AgentsApi.start` runs it, is seen, with the cursor at the start of the
+  new buffer and no order sent; `s` leaving the focused buffer and cursor as they
   were; and a given name in the header and in `agent-list`.
 
 ### A session's record for the list, as built (agent-launcher-and-list phase 2)
@@ -1761,8 +1392,8 @@ pinned by `acp`'s `lake test`; the jobs, commands and service are wiring.
   batch, kept to its number, agent, workspace, session id, end and
   pending requests, with the batch. The pump posts it,
   `acp-repl-events <n> <permit>`, and the command hands it to
-  `Acp.Permissions.settle`, the one function the chat's `agent-events`
-  calls: the policy chosen at `AgentsApi.PermissionPolicy` decides each
+  `Acp.Permissions.settle`, the one function to the policy and the log:
+  the policy chosen at `AgentsApi.PermissionPolicy` decides each
   request the batch leaves pending, once, and the batch's records are
   audited, the session named `repl=<n>` ("Permissions, as built", "REPL
   sessions share the policy and the log"). An answer the policy chose is
@@ -1845,12 +1476,12 @@ drawn as its source.
 Since repl-mode phase 6 an agent's chat is a REPL buffer on acp's backend
 ([repl.md](repl.md), "The open request and the chat"): `agent-start`, the
 launcher's `RET` and `s`, a package's `AgentsApi.start` and `agent-visit`'s
-resume each ask the REPL to open one, and no command reaches the old
-conversation buffer, whose code stays, unused, until phase 7. What the
-sections above say of the buffer itself (its header, its input region,
-its history, its scroll, its rows) is now the REPL's; what they say of the
-session, the table, the permissions and the settings still holds, over a
-mirror.
+resume each ask the REPL to open one. The old conversation buffer, which
+no command reached since this phase, was deleted in phase 7 with its
+mode, job and posts ([repl.md](repl.md), "What moved from acp, and where
+it is pinned"). What the sections above say of the session, the table,
+the permissions and the settings holds over a mirror; the buffer itself
+is the REPL's.
 
 - **The open** (`Acp/Conversation.lean`, `startCommand`): `agent-start`
   mints the agent table's record's id, then asks `ReplApi.open` for a
@@ -1953,8 +1584,9 @@ requests and draws nothing): the conversation's, the table's, the
 permissions' and the launcher's checks ported to it, `chatKeyChecks`
 (the keys, and the refusals of `agent-follow-call` and the code keys and a
 folded block's reveal, in a REPL buffer), `aliasChecks` (each alias runs exactly the REPL command D11 names, as the
-open fake keeps each run), `openerChecks` and `oldBufferUnreachedChecks`
-(`AcpTest/Linked/Acp/Chat.lean`); and on the real REPL by the fixtures
+open fake keeps each run), and `openerChecks` (`AcpTest/Linked/Acp/Chat.lean`), and since phase 7
+`claudeCodeChecks`' pin that none of the old buffer's mode, job and posts
+is registered; and on the real REPL by the fixtures
 `conversation`, `chat-vim`, `chat-queue` and `chat-resume`
 (`packages/acp/tests/headless/`).
 

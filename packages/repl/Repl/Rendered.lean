@@ -10,7 +10,8 @@ import Std.Data.HashSet
 Each Markdown item of a REPL's transcript is rendered through the core's
 rendered-markdown view (`Editor/Markdown/View.lean`), and its description
 handed to the layout as data (`Render.Rendered`, `Repl/Render.lean`). Moved
-from acp's `Acp/Conversation/Rendered.lean` and generalised from a
+from acp's former `Acp/Conversation/Rendered.lean` (deleted in repl-mode
+phase 7) and generalised from a
 conversation's prompts and messages to repl-api items.
 
 - **A backend's URLs** (`guardUrls`): a backend that names the command its

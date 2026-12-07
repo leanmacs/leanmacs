@@ -612,25 +612,125 @@ unattended default (2026-12-06); the owner may revise any of them.
   arguments; `RET` off every link still reaches `repl-activate`, so the
   region still sends.
 
-### What moved from acp
+### What moved from acp, and where it is pinned
 
-- `Acp/Conversation/Rendered.lean`'s `Step`, `step`, `options`,
-  `renderItem`/`renderItems` and `kept` → `Repl/Rendered.lean`
-  (`renderItem`, `renderPieces`, `kept`).
-- `Acp/Conversation/Redraw.lean`'s `Extent`, `Shown`, `Write`, `Plan`,
-  `whole`, `renders`, `plan`, `rowMapFor`/`startsFor` (as `layoutFor`) and
-  the codec → `Repl/Redraw.lean`, generalised from a header and agent items
-  to the pieces of a transcript of repl-api items.
-- `AgentsApi.ConversationView.scope`'s and `terminated`'s rules →
-  `Repl/Render.lean` (`scopeFolds`, `terminated`).
-- `Acp.Generated.splice` → `Repl.Generated.keepingCursors` over a plan's
-  writes.
+Phase 4 lifted acp's buffer rules into `repl`, and phase 7 deleted acp's
+copies, with the checks that pinned them. Each rule now lives in one
+`repl` module; each behaviour those checks pinned that still holds is
+pinned by the check named, and each that no longer holds is named as
+dropped.
 
-What did not move: the URL guard (`References.guardUrls`,
-`agent-open-url`), the header, the tool calls' `whole` set and the row map
-of tool-call ids. acp's copies stay until phase 7. A Markdown item's kept
-document is dropped with the buffer, not when `repl-clear` drops the item,
-as acp's are.
+- **The input region**, acp's `Acp/Conversation/Input.lean` →
+  `Repl/Input.lean`.
+  - The marker with no line feed, its one span stopping at the boundary,
+    and the input area at or after the transcript's end:
+    `ReplTest.inputChecks`, with the marker `> `.
+  - The region sent trimmed, none when blank: `ReplTest.inputChecks`. The
+    chat's `agent-send-input` runs `repl-send`:
+    `AcpTest.Linked.aliasChecks`.
+- **The prompt history**, acp's `Acp/Conversation/History.lean` →
+  `Repl/History.lean`.
+  - Oldest first, consecutive duplicates collapsed, previous, next and the
+    draft put back, a walk ended by an edit, a send or a resent duplicate,
+    and the walk's tree: `ReplTest.historyChecks`. The chat's `P` and `N`
+    reach it: `aliasChecks`.
+  - Only sends enter it, never an agent's message, a note or a replayed
+    user's message: `repl` records only sends (`Record.send`,
+    `ReplTest.recordChecks`).
+  - Changed: the history is per backend, not per conversation (settled
+    rule 7).
+- **The redraw item by item**, acp's `Acp/Conversation/Redraw.lean` →
+  `Repl/Redraw.lean`.
+  - One write per changed item, an append writing its item alone, an item
+    inserted before the marker, a whole write when the record disagrees,
+    the writes spliced in turn equal to the whole render, the record's
+    codec and `layoutFor`'s source: `ReplTest.redrawChecks` and
+    `ReplTest.Linked.redrawChecks`.
+  - A toggled fold kept across a rewrite: `ReplTest.Linked.redrawChecks`
+    (a rich item whose fold was toggled keeps it shown when replaced) and
+    `ReplTest.renderChecks` (folds scoped by item key).
+  - A tool call asked whole rewriting its item: `AcpTest.replRenderChecks`
+    (drawn uncut) and `AcpTest.Linked.chatKeyChecks` (`agent-show-output`
+    replaces the item).
+  - Dropped: the header's own write (the REPL draws no header;
+    rdm:task/repl-status-header) and the map of rows of tool-call ids (a
+    call is found from its fold: `AcpTest.replKeysChecks`,
+    `chatKeyChecks`).
+- **Markdown streaming**, acp's `Acp/Conversation/Rendered.lean` →
+  `Repl/Rendered.lean`.
+  - A step keeping, extending or rendering a document, the streamed chain
+    equal to the core's, documents kept apart, none on a refused parse,
+    and `kept`: `ReplTest.renderedChecks` and `ReplTest.Linked.renderedChecks`
+    (criterion 2).
+  - `file:` links made locations, `https` still a URL:
+    `ReplTest.renderedChecks`.
+  - An agent's URL guarded through `agent-open-url`:
+    `ReplTest.renderedChecks` (the URL command's span),
+    `ReplTest.Linked.renderedChecks` (D8) and `AcpTest.claudeCodeChecks`
+    (the registration's `urlCommand`); the confirmation itself,
+    `AcpTest.openUrlChecks` and `AcpTest.referencesChecks`.
+  - Dropped: a prompt and a message rendered alike. The REPL shows a sent
+    input as a plain `> ` row and renders no Markdown in it.
+- **The follow rule**, acp's `Acp/Generated/Follow.lean` →
+  `Repl/Generated/Follow.lean`.
+  - The region and trailer sorts, a stateless sort, a following view's
+    scroll target and `shown`: `ReplTest.followChecks`.
+  - A selection that is not collapsed kept: `ReplTest.followChecks`
+    (`through`), `ReplTest.landingChecks` (a selection drops the landing)
+    and `ReplTest.Linked.replChecks` (a selection across a write).
+  - acp keeps the one rule its queue and agents list still need: every
+    view of a buffer it generates is kept, each end of its selection and
+    its top row back at their row and column, clamped, the last line's as
+    every other's (`Acp.Generated.keptPoint`, `keepingCursors`):
+    `AcpTest.generatedChecks`.
+  - Dropped on purpose: a cursor on the transcript's last line follows
+    (only the input area follows, "The follow and landing rules").
+- **Moving around a conversation**, the view-render half of acp's
+  `Acp/Conversation/Navigate.lean` → `Repl/Navigate.lean` and acp's
+  `Acp/Repl/Keys.lean`.
+  - A turn starts at an input, a replayed user's message among them:
+    `ReplTest.renderChecks` (turn starts at an opening input item) and
+    `AcpTest.replMapChecks` (a replayed user's message is an input item of
+    its own id).
+  - `after` and `before` over turns: `ReplTest.navigateChecks`; the chat's
+    turn keys reach them: `aliasChecks`.
+  - Code blocks from the Markdown's code folds, in order:
+    `AcpTest.replKeysChecks`, and the keys `]`, `[` and `y` with the
+    reveal and the refusals: `chatKeyChecks`.
+  - acp keeps the moves over block ranges, the block at the cursor and
+    its copy (`after`, `before`, `codeAt`, `copied`), pinned over block
+    ranges given directly by `AcpTest.navigateChecks`.
+  - Dropped: a fenced prompt's block behind `> ` (an input is no Markdown
+    in the REPL) and a config view that wraps the description keeping its
+    blocks (blocks are read from the buffer's folds, not from the view).
+- **The buffer's description**, acp's `Acp/Conversation/Render.lean` →
+  `Repl/Render.lean`.
+  - A tool call under one fold scoped by its item, the view's line count,
+    none once whole, the root handed to a call: `AcpTest.replRenderChecks`
+    and `ReplTest.renderChecks` (scoped folds).
+  - A field's text with no final line feed terminated:
+    `ReplTest.renderChecks` (an item ending in a line feed gets no second
+    one, an empty item no row).
+  - A queued request's lines: `AcpTest.queueChecks`. The header's and the
+    usage's fields: `AcpTest.replMapChecks` (the status fields, the usage
+    line).
+  - Dropped: the whole-buffer description with its map of rows, and a
+    styled view's `message` field placed in the buffer (the chat draws a
+    message as a Markdown item, not through the view's `message`).
+- **The old buffer itself**, its mode `agent-conversation`, its job
+  `agent-session` and its posts `agent-opened` and `agent-events`: gone,
+  so phase 6's check that nothing reached them went with them. The
+  registration check, `AcpTest.claudeCodeChecks`, pins that acp registers
+  none of them.
+
+`AgentsApi.ConversationView.scope`'s and `terminated`'s rules are
+`Repl/Render.lean`'s (`scopeFolds`, `terminated`), and `Acp.Generated.splice`
+became `Repl.Generated.keepingCursors` over a plan's writes.
+
+What did not move: the URL guard's command (`agent-open-url`, which a
+backend names as its `urlCommand`), the tool calls' `whole` set and the
+default view, which draws acp's items. A Markdown item's kept document is
+dropped with the buffer, not when `repl-clear` drops the item.
 
 ## The open request and the chat (phase 6)
 
@@ -727,9 +827,9 @@ in `agent-chat` from those.
 ## Ownership
 
 The input region, the prompt history, the turn movement and the follow
-rule are `repl`'s. `acp`'s agent chat moves onto them when it becomes a
-backend (phases 6 and 7) and then deletes its own copies, which stay until
-phase 7 (owner decision, 2026-12-05).
+rule are `repl`'s. `acp`'s agent chat moved onto them when it became a
+backend (phase 6), and phase 7 deleted acp's own copies (owner decision,
+2026-12-05; "What moved from acp, and where it is pinned").
 
 ## Settled rules (defaults, 2026-12-06)
 
@@ -833,7 +933,8 @@ conventions; the owner may revise any of them.
 - **Phase 6** (built) adds the open request, the start's buffer and tag,
   the backend's minor mode applied and its `urlCommand`, and moves the
   agent chat onto the REPL, resume included (above).
-- **Phase 7** deletes acp's old conversation buffer.
+- **Phase 7** (built) deleted acp's old conversation buffer, its mode, job
+  and posts, and its copies of the rules phase 4 lifted (above).
 - **Phases 8 and 9** are the Lean backends, the editor's environment and a
   project's.
 - **Phase 10** is send-to-REPL from a source buffer.
@@ -852,7 +953,7 @@ conventions; the owner may revise any of them.
   Letting a source's triggers depend on the buffer would end both; it is a
   core change, out of phase 3's scope.
 - **A guard on a backend's URLs.** acp asks before opening a URL an agent
-  wrote (`References.guardUrls`, `agent-open-url`); `repl` followed an
+  wrote (`References.guarded`, `agent-open-url`); `repl` followed an
   `https` link through the core's `link-follow` alone (R5). Answered in
   phase 6: a backend names the command its URLs run
   (`Registration.urlCommand`), and acp names `agent-open-url`.

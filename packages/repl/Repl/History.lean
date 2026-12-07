@@ -7,8 +7,9 @@ What the localleader's `P` and `N` walk from a REPL buffer's input region
 (docs/design/repl.md, "The history"). Pure: the effectful side
 (`Repl.lean`, `walkHistory`) feeds these the backend's entries, the walk the
 REPL holds and the region's text, and acts on the `Step`. The walk's rules
-are lifted unchanged from the agent conversation's
-(`packages/acp/Acp/Conversation/History.lean`); what it walks is a stored
+are lifted unchanged from acp's former conversation buffer's
+(`Acp/Conversation/History.lean`, deleted in repl-mode phase 7); what it
+walks is a stored
 history instead of a conversation's items.
 
 - **The history is kept per backend name** (`Entries`), across sessions

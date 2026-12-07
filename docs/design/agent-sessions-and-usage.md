@@ -145,10 +145,11 @@ the view or a face, so config overrides it as it overrides a field today.
 | Runs of tool calls | one summary row each, back to back | unchanged rows, with `itemGap` only before the first and after the last of a run, so a run reads as one block |
 | Notes | `-- <text>` | unchanged text, `agent.note` face (dim, smaller size) |
 
-Removing `> ` and the turn markers changes the text, so the navigation
-commands that find turns (`Acp/Conversation/Navigate.lean`,
-`Redraw.startsFor`) must keep finding them from the item map, not from
-the text; they already do, and the tests pin it.
+Removing `> ` and the turn markers changes the text, so the turn keys
+must keep finding turns from the items, not from the text; they do, since
+the chat is a REPL buffer, whose turn keys read its layout's input rows
+(`Repl.Render.Layout.turnStarts`, docs/design/repl.md, "Turn movement"),
+and the tests pin it.
 
 **4. Later: block fills (core).** A tinted background behind a whole
 prompt, or a rule down its left edge, needs a fill per view behind a row

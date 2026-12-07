@@ -4,9 +4,9 @@ import Editor.RichText
 # A REPL buffer's input region
 
 The rules of the input region at the end of a REPL buffer
-(docs/design/repl.md, "The REPL buffer"), pure, lifted from the agent
-conversation's (`packages/acp/Acp/Conversation/Input.lean`) with its marker
-changed. The effectful side, which reads and clears the region, is
+(docs/design/repl.md, "The REPL buffer"), pure, lifted from acp's former
+conversation buffer's (`Acp/Conversation/Input.lean`, deleted in repl-mode
+phase 7) with its marker changed. The effectful side, which reads and clears the region, is
 `Repl.lean`'s.
 
 - **The layout.** The buffer's generated part is the transcript, each row

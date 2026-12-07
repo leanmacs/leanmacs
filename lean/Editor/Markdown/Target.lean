@@ -71,8 +71,8 @@ its later appends:
   an agent wrote: the system opener can start a program or run a script a
   `file:` URL names, and a link's text hides its destination, so a
   prompt-injected agent's `[README.md](file:///tmp/x.command)` would run the
-  script on a follow. A conversation renders its prompts and messages so
-  (`acp`'s `Acp/Conversation/Rendered.lean`).
+  script on a follow. A REPL renders its Markdown items so, an agent chat's
+  among them (`repl`'s `Repl/Rendered.lean`).
 
 A `file:` URL names a location (`fileLocation?`) when, after the scheme, in
 any case, it has either no authority or an empty or `localhost` one

@@ -2,8 +2,9 @@
 # Moving between a REPL's turns
 
 What `repl-next-turn` and `repl-previous-turn` read (`Repl.lean`), pure,
-lifted from the agent conversation's
-(`packages/acp/Acp/Conversation/Navigate.lean`): the positions are the
+lifted from acp's former conversation buffer's turn moves
+(`Acp/Conversation/Navigate.lean`, before repl-mode phase 7): the
+positions are the
 first bytes of the turns' input rows (`Repl.Render.Layout.turnStarts`).
 
 - **Moving** (`after`, `before`) goes to the first position strictly after

@@ -2692,23 +2692,28 @@ phase 5 runs a session on a real host (rdm task
 `acp-session-outside-mark-for-next` marks the long poll outside before one
 does).
 
-**A conversation's job posts once a batch, paced by the job clock**
-(acp-agents phase 5; `packages/acp/Acp/Conversation.lean`). The
-conversation's session job posts each batch `next` answers, everything the
-service held when it was taken, as one invocation (`agent-events`, its
-events written as arguments by `agents-api`'s `AgentsApi/Arguments.lean`),
-so one editor-queue event, one turn and one published scene; then it
-sleeps `batchPause`, 50 ms, on the job clock (`sleep`, a wait on the timer
+**An agent chat's batches are the REPL's, paced by the job clock**
+(acp-agents phase 5, repl-mode phases 5 to 7; `packages/acp/Acp/Repl.lean`,
+`packages/repl/Repl.lean`). acp's pump (`acp-repl-session`) applies each
+batch `next` answers, everything the service held when it was taken, at
+its service `acp-repl`, which queues it, and takes the next at once: acp
+sleeps between no batches. The REPL's session job takes everything queued
+in one `next`, posts it as one invocation (`repl-events`), so one
+editor-queue event, one turn and one published scene, then sleeps
+`Repl.batchPause`, 50 ms, on the job clock (`sleep`, a wait on the timer
 service: the fake clock on a stepped host, which only a check or a
-script's `advance` moves), as compile's run does. So it takes at most once
-a pause, and what the agent sends meanwhile waits in the service for the
-next take. On a stepped host every event queued between two turns is in
-one take, into a parked `next` or across the pause; on a real host each
-take is one turn and one scene. A post cannot wait until the loop has
-handled it, so a take cannot include what arrives after it; nothing here
-promises more than that, per take. Pinned on the stepped host
-(`packages/acp/AcpTest/Linked/Acp/Conversation.lean`, AC3: a thousand
-events in ten pieces, both ways, one memory-queue event and one scene).
+script's `advance` moves), as compile's run does. So agents batches
+arriving in the pause join one REPL batch, and on a real host a session
+posts at most about twenty times a second. A post cannot wait until the
+loop has handled it, so a take cannot include what arrives after it;
+nothing here promises more than that, per take. The pause is `repl`'s:
+`repl`'s own stage moves its fake clock past it after each batch
+(`stepTurn`, `paused`; `packages/repl/ReplTest/Linked/Support/Stage.lean`),
+and acp's linked stage, whose open fake stands in for the REPL and
+whose session job, like acp's pump, takes the next batch at once, moves
+no clock for a batch. Until repl-mode phase 7 acp's old conversation buffer
+had its own session job, which posted `agent-events` and slept a pause of
+its own.
 
 **A language session is one job run, and a restart a new one**
 (lsp-diagnostics-runner phase 5; `packages/lsp/Lsp/Session.lean`). A
@@ -2716,7 +2721,7 @@ session of a root and a language is one run of the job `lsp-session`,
 keyed `lsp-session <language> <root>`: it starts the server, which hands
 its child to the crate, posts the session's start, then loops on `next`,
 posting each batch once and sleeping `batchPause`, 50 ms, on the job clock,
-as a conversation's job does (above), and ends with a command that says
+as the REPL's session job does (above), and ends with a command that says
 how the run ended. A restart after a crash is a new job of the same key,
 started by that command: a job has no request that ends one child of its
 own, and the old job has ended, so its child has, by `Handle.conclude`,

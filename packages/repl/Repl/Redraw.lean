@@ -13,7 +13,8 @@ the last redraw wrote. It is plain data, never rich text, so the store that
 keeps it encodes it as a tree (`Shown.encode`, `shownStore`), and no
 rich-text description is serialised. Pure.
 
-Moved from acp's `Acp/Conversation/Redraw.lean` and generalised from a
+Moved from acp's former `Acp/Conversation/Redraw.lean` (deleted in
+repl-mode phase 7) and generalised from a
 conversation's header and agent items to the pieces of a transcript of
 repl-api items: pieces in place of a header and items, piece keys in place
 of indices, an insertion at the next kept piece in place of the
@@ -52,7 +53,7 @@ tail, which no write reaches; the marker is written by `whole` alone.
 - **`layoutFor`** is where things are in the buffer of a transcript whose
   record is `shown?` (`Render.Positions`): read from the record's extents
   when it describes the transcript (`Shown.describes`: its number and its
-  keys), and otherwise from a fresh render, as acp's `rowMapFor` and
+  keys), and otherwise from a fresh render, as acp's former `rowMapFor` and
   `startsFor` read theirs.
 
 Pinned by `ReplTest.redrawChecks`, `layoutFor` by `ReplTest.layoutForChecks`;

@@ -3,8 +3,9 @@
 
 The pure rules `Repl.Generated.keepingCursors` applies to each view of a
 REPL buffer around each write (`Repl/Generated.lean`; docs/design/repl.md,
-"The follow and landing rules"). They are lifted from the agent
-conversation's (`packages/acp/Acp/Generated/Follow.lean`) and changed so
+"The follow and landing rules"). They are lifted from acp's former
+conversation buffer's (`Acp/Generated/Follow.lean`, deleted in repl-mode
+phase 7) and changed so
 that only the input area follows. It imports nothing of the editor's: the
 wiring reads the cursors, the rows and the scroll anchors, and places them.
 
@@ -13,8 +14,8 @@ wiring reads the cursors, the rows and the scroll anchors, and places them.
   the generated part's end is in the region (`region`), and one in
   `[transcriptEnd, generatedEnd)` on the trailer's bytes (`trailer`), which
   keeps its distance back from the generated part's end. Every other head
-  is kept on its row (`kept`), the transcript's last line included: acp's
-  rule that a cursor on the last line follows is dropped, since a turn's
+  is kept on its row (`kept`), the transcript's last line included: the
+  old buffer's rule that a cursor on the last line follows is dropped, since a turn's
   first output line is often the transcript's last, and following it would
   scroll the reply away from the reader.
 - **Follow is stateless.** Whether a view follows (`follows`: the region
