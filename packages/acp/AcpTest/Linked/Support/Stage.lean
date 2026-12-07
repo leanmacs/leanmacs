@@ -1007,7 +1007,7 @@ def files : FileModel :=
     worktreeMarker .empty
 
 /-- Runs `check` against a host stepped on the check's thread over a stepped
-stage of `context`'s elaborator with no config, handed `stagePackages
+stage of `context`'s elaborator with the config `config`, handed `stagePackages
 packages extra`, whose service `agents` is a fake over `script` and whose
 agent's child is `agentChild`. With `state`, the host has that state
 directory, its session journal the recording fake
@@ -1022,16 +1022,19 @@ is refused. `check` is handed the session, the fake and the stage's
 fakes. `attach` stands in for the workspace's attach, and `children` are
 the scripts the process fake runs, `agentChild` alone unless a check
 gives others, `model` the file fake's model, `files` unless a check
-gives another, and `repl` the REPL's packages (`stagePackages`). -/
+gives another, `repl` the REPL's packages (`stagePackages`), and
+`config` the config files the stage's source holds in memory
+(`memorySource`), none unless a check gives some. -/
 def withConversation (context : HostContext) (packages : Array Package) (script : Fake.Script)
     (check : Session → Fake → Stage.Fakes → IO Bool) (state : Option System.FilePath := none)
     (extra : Array Package := #[]) (markdown : Bool := false)
     (attach : Package := attachPackage (Workspace.Found.ofMarker root))
     (children : Array Process.StreamScript := #[agentChild]) (model : FileModel := files)
-    (repl : Array Package := #[ReplApiTest.OpenFake.package]) : IO Bool := do
+    (repl : Array Package := #[ReplApiTest.OpenFake.package])
+    (config : List (String × String) := []) : IO Bool := do
   let fake ← Fake.new script
   let stage ←
-    Stage.new context context.elaborator (memorySource [])
+    Stage.new context context.elaborator (memorySource config)
         { packages := stagePackages packages extra attach repl }
   let model := (state.map model.withDirectory).getD model
   let stage ← stage.stepped model { streams := children } (packageFakes := #[fake.packageFake])

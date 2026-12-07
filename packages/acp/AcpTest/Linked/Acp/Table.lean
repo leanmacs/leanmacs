@@ -91,8 +91,10 @@ every wait is a step to rest.
   they were (criterion 3); a session not open is previewed read-only from
   its record, nothing sent to its agent (`requestsBeyondNext`) and nothing
   asked of the REPL (`test-probe-open-fake`), and `o` then resumes it by
-  the one `session/load` (criterion 4); and the every-project list
-  previews another project's session as a project's list does.
+  the one `session/load` (criterion 4); the every-project list
+  previews another project's session as a project's list does; and under
+  a config's display rule that sends the preview's buffer to a window it
+  focuses (`focusingRule`), the focus goes back to the list.
 - **Supporting**: a load the agent refuses is recorded and tried again by
   the next visit; a resume the REPL refuses (a set with no REPL) is said
   under `agent-visit` and keeps no mirror, the record left as it was; closing a list buffer drops it; `agent-list` refuses a
@@ -955,6 +957,12 @@ def previewedIn (said focused shown : String) : Bool :=
   let windows := windowsIn said
   windows.contains (focused, true) && windows.contains (shown, false)
 
+/-- A config whose one display rule sends what `agent-list-preview` shows
+to a new window at the end of the stack and focuses it, as the preview
+asks no rule to. -/
+def focusingRule : String :=
+  s!"def setup : SetupM Unit := do\n  displayRule \{ opener := some \"{Acp.Table.previewName}\", target := .stack, focus := true }\n"
+
 /-- The checks of the agents list's preview (agent-launcher-and-list phase
 6, the module docs). -/
 def previewChecks (context : HostContext) (packages : Array Package) : List Check :=
@@ -1114,6 +1122,23 @@ def previewChecks (context : HostContext) (packages : Array Package) : List Chec
           saw
               (says said s!"{Acp.Table.previewName}: on" &&
                 previewedIn shown "*agents: every project*" "*agent: claude-code other@main*")
+              s!"said {said}; shown {shown}" },
+    { name :=
+        "phase 6 review: under a display rule that sends agent-list-preview's buffers to a new window of the stack and focuses it, n shows the row's REPL buffer in that window and the focus goes back to the list"
+      run :=
+        withConversation context packages Fake.table (config := [("init", focusingRule)])
+          fun session _ _ => do
+          unless ← workingAndIdle session do
+            return false
+          session.ask [.run closeOthers]
+          session.step
+          let said ← echoAfter session Acp.Table.previewName
+          pressLocal session "n"
+          let shown ← windowsOf session
+          saw
+              (says said s!"{Acp.Table.previewName}: on" &&
+                windowsIn shown ==
+                  #[("*agents: example*", true), ("*agent: claude-code example@example*", false)])
               s!"said {said}; shown {shown}" }]
 
 /-- Every check of the agent table, list and resume. -/
