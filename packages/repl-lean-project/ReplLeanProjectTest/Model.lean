@@ -1,6 +1,7 @@
 import ReplLeanProjectTest.Check
 import ReplLeanProjectTest.ReplLeanProject.Lakefile
 import ReplLeanProjectTest.ReplLeanProject.Protocol
+import ReplLeanProjectTest.ReplLeanProject.Session
 
 /-!
 # The test driver of the package `repl-lean-project`
@@ -11,12 +12,14 @@ imports the test modules and runs their checks:
 
 - `protocolChecks`: the repl's wire format (`ReplLeanProject/Protocol.lean`);
 - `lakefileChecks`: finding the nearest lakefile
-  (`ReplLeanProject/Lakefile.lean`).
+  (`ReplLeanProject/Lakefile.lean`);
+- `sessionChecks`: a session's pure rules (`ReplLeanProject/Session.lean`).
 -/
 
 /-- Every check of the test driver, in the order they run. -/
 def ReplLeanProjectTest.checks : List ReplLeanProjectTest.Check :=
-  ReplLeanProjectTest.protocolChecks ++ ReplLeanProjectTest.lakefileChecks
+  ReplLeanProjectTest.protocolChecks ++ ReplLeanProjectTest.lakefileChecks ++
+    ReplLeanProjectTest.sessionChecks
 
 /-- Runs the checks and prints each that failed; the exit status is 1 when
 one did. -/

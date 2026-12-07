@@ -1,5 +1,5 @@
 import ReplLeanProject.Lakefile
-import ReplLeanProject.Protocol
+import ReplLeanProject.Session
 
 /-!
 # The Lean project backend
@@ -10,5 +10,6 @@ the directory of the nearest lakefile (docs/design/repl.md, "The Lean
 project backend"). Its modules:
 
 - `ReplLeanProject/Protocol.lean`: the repl's wire format, pure;
-- `ReplLeanProject/Lakefile.lean`: finding the nearest lakefile.
+- `ReplLeanProject/Lakefile.lean`: finding the nearest lakefile;
+- `ReplLeanProject/Session.lean`: a session's pure rules.
 -/

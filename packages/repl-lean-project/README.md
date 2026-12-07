@@ -8,5 +8,6 @@ streaming child of the process service.
 Its design record is the section "The Lean project backend" of
 [repl.md](../../docs/design/repl.md).
 
-Its `lake test` runs the repl's wire format (`protocolChecks`) and
-finding the nearest lakefile (`lakefileChecks`).
+Its `lake test` runs the repl's wire format (`protocolChecks`),
+finding the nearest lakefile (`lakefileChecks`) and a session's pure
+rules (`sessionChecks`).
