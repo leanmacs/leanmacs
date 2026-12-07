@@ -3689,26 +3689,28 @@ def dispatchRunCommandChecks : List Check :=
 its end (`startJobIfUnfinished`, `Editor/Api.lean`; `Editor/Loop.lean`,
 "Jobs from commands"), on the editor's models, with commands delivered as
 a job's command is (`Loop.deliver`) and the job `after` registered: a
-command that gives up, breaks off or is refused, or that runs a command
-that gives up, hands back the start with what the echo area says after its
-label as its last argument, after the starts of its own a command that
-broke off hands back; a command that runs to its end hands back only its
-own starts. -/
+command that gives up, breaks off, is refused or is interrupted, or that
+runs a command that gives up, hands back the start with what the echo area
+says after its label as its last argument, after the starts of its own a
+command that broke off hands back; one that is superseded hands it back
+with what the echo area says, which has no label; a command that runs to
+its end hands back only its own starts. -/
 def dispatchUnfinishedChecks : List Check :=
   let commands : List (String × Dispatched) := [("quitter", fun _ => giveUp "nothing here")]
   let handed : Loop.Keys TestScheme.scheme :=
     { dispatchKeys [] commands with registered := { jobs := (· == "after") } }
-  -- What delivering `command` under the label `job 1 test` hands back: the
-  -- starts, the echo area, how the step says it ended, and whether the
-  -- loop's state is left with an empty outbox.
-  let delivered (command : EditorM Unit) :
-    Option (Array JobStart × String × Option Loop.Ending × Bool) :=
+  -- What delivering `command` under the label `job 1 test`, from the state
+  -- `prepare` makes of one holding `ab`, with the watch `watch`, hands
+  -- back: the starts, the echo area, how the step says it ended, and
+  -- whether the loop's state is left with an empty outbox.
+  let delivered (command : EditorM Unit) (prepare : EditorState → EditorState := id)
+    (watch : WatchModel := {}) : Option (Array JobStart × String × Option Loop.Ending × Bool) :=
     let program : EditorM (Array JobStart × String × Option Loop.Ending × Bool) := do
-      let loop : TestLoop := { state := ← holding "ab" #[⟨2, 2⟩] }
+      let loop : TestLoop := { state := prepare (← holding "ab" #[⟨2, 2⟩]) }
       let stepped ← loop.deliver handed "job 1 test" command
       return (stepped.starts, stepped.loop.state.echo, stepped.ended,
           stepped.loop.state.outbox == {})
-    (program.runModel editorModel).1.toOption
+    (program.runModel { editorModel with watch }).1.toOption
   let asking : EditorM Unit := do
     discard <| startJobIfUnfinished "after" [.nat 7]
     discard <| startJob "after" [.nat 1]
@@ -3756,6 +3758,32 @@ def dispatchUnfinishedChecks : List Check :=
             some
               (#[after [.nat 7, .str "nothing here"]], "job 1 test: nothing here",
                 some (.gaveUp "nothing here"), true) },
+    { name :=
+        "a command that asks for a job if it does not run to its end and then is interrupted at a request hands back that start, with `interrupted` as the last argument, and none of its own"
+      run :=
+        pure <|
+          let interrupted : EditorM Unit := do
+            asking
+            discard <| createText "late"
+          delivered interrupted (watch := { arrivesAfter := some 0 }) ==
+            some
+              (#[after [.nat 7, .str "interrupted"]], "job 1 test: interrupted", some .interrupted,
+                true) },
+    { name :=
+        "a command that asks for a job if it does not run to its end and then is superseded, editing a buffer whose file changed on disk unbeknown to the user, hands back that start, with what the echo area says of the change as the last argument, and none of its own"
+      run :=
+        pure <|
+          -- The buffer 0 holds `notePath`, found changed on disk and not told.
+          let changed (state : EditorState) : EditorState :=
+            let (_, state) := state.attachFile ⟨0⟩ notePath (some noteStamp) .lf
+            (state.markChanged ⟨0⟩ noteStamp (some { noteStamp with size := 10 }) false).2
+          let editing : EditorM Unit := do
+            asking
+            let some target := (← editorState).focusedTarget? | throw .noSuchText
+            Loop.insert target "x"
+          let reason := FileJobs.changedOnDisk notePath
+          delivered editing changed ==
+            some (#[after [.nat 7, .str reason]], reason, some (.gaveUp reason), true) },
     { name :=
         "a command that asks for a job if it does not run to its end and then runs to its end hands back its own starts alone, and leaves the state's outbox empty"
       run := pure <| delivered asking == some (#[after [.nat 1]], "", some .finished, true) },

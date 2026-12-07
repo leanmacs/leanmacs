@@ -575,8 +575,10 @@ registered command:
 - `dispatchUnfinishedChecks`: a job a command asks for if it does not run
   to its end (`startJobIfUnfinished`, `Editor/Api.lean`) is handed back,
   with what the echo area says after the command's name as its last
-  argument, when the command gives up, breaks off or is refused, or runs a
-  command that gives up, and not when it runs to its end;
+  argument, when the command gives up, breaks off, is refused or is
+  interrupted, or runs a command that gives up, with what the echo area
+  says of the change on disk when it is superseded, and not when it runs
+  to its end;
 - `dispatchLastCommandChecks`: the loop records the invocation of a
   command that ran to its end as the last command
   (`EditorState.lastCommand`), which the next command reads with its name
