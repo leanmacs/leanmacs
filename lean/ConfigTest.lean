@@ -104,7 +104,8 @@ show:
   prints its value with `ToString`, else `Repr`, nothing for `Unit`, and a
   type with neither is an error at the term, errors are at the input's own
   line and column, an `open` holds in the next input, and an input that
-  declares `initialize` is refused;
+  declares `initialize` is refused before any of it runs: an `#eval`
+  before or after it, or with it under `set_option … in`, writes no file;
 - `evaluationContractChecks`: the evaluation port's contract
   (`Editor/Evaluation/Contract.lean`) held of that real adapter, each
   install a root elaborated by the real elaborator, as `model-test` holds

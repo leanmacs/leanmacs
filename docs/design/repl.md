@@ -870,8 +870,14 @@ adapter hold (`Editor/Evaluation/Contract.lean`, `ModelTest` and
   and nothing for `Unit`; a type with neither is an error at the term. It
   keeps no environment. Any other term is evaluated as `#eval` of it.
 - **Commands** run through Lean's frontend on the slot's environment. An
-  input that declares `initialize` is refused, its slot unchanged: an
-  initializer would run in the editor's own process.
+  input that declares `initialize` is refused before any of it is
+  elaborated, its slot unchanged: evaluating a declaration that reads such
+  a constant would end the editor's process. Its commands are parsed first
+  without being elaborated, so an `#eval` before or after the
+  `initialize`, or one nested under `set_option … in`, never runs
+  (`ConfigTest.evaluateChecks`). A command that only expands to
+  `initialize`, through a macro the same input declares, is seen after
+  elaboration, as config's is, with the input's `#eval`s already run.
 - **Messages become items**: information (what `#eval`, `#check` and
   `#print` say) an `output` item; a warning or an error a `diagnostic`
   item at the input's own line and column. A program's printed value is a
@@ -939,6 +945,9 @@ not the reload's.
 - Input that overflows the interpreter's stack aborts the editor, as config
   does ([lean-runtime.md](lean-runtime.md), "An exception from the
   interpreter ends the process").
+- An `initialize` that only a macro of the same input expands to is
+  refused after the input was elaborated, so an `#eval` in it that reads
+  the constant still ends the editor.
 - `#eval` of an `IO` action runs it on the evaluation job's thread with no
   guard, and an elaboration or evaluation that never ends holds its job: an
   interrupt ends the turn, but the job runs on.

@@ -49,9 +49,19 @@ decisions (`packages/repl-lean-editor`).
   `Elaborate.options` (`Elab.async false`) on the slot's environment and
   scopes, and the after slot holds what they leave, errors and all: what
   the session keeps is its own decision.
-- **An input that declares `initialize`** gets an error, and its after
-  slot holds the slot's environment unchanged, for the reason
-  `Elaborate.lean` gives: evaluating it aborts the process.
+- **An input that declares `initialize` is refused before any of it is
+  elaborated**, for the reason `Elaborate.lean` gives: evaluating a
+  declaration that reads such a constant aborts the process, and in a REPL
+  an `#eval` in the same input is the usual case. Its commands are parsed
+  first, on the slot's environment and scopes, without being elaborated
+  (`refusedInitializes`): an `initialize` or `builtin_initialize`, at the
+  top or nested (`set_option … in`), is an error at its own line and
+  column, nothing of the input runs, not even an `#eval` before it, and
+  the after slot holds the slot's environment unchanged. Parsing first
+  sees the syntax alone, so a command that only expands to `initialize`
+  (a macro the same input declares) is caught after the input was
+  elaborated, as config's refusal is (`Elaborate.initialised`), with its
+  `#eval`s run.
 - Lean's messages become `Evaluation.Message`s: information (the output of
   `#eval`, `#check`, `#print`) stays information.
 
@@ -211,8 +221,44 @@ def runTerm (held : Held) (input : String) (term : Syntax) : IO Came := do
     return { messages := ← messagesOf evaluated.messages,
              after := { environment := evaluated.env, scopes := evaluated.scopes } }
 
-/-- Elaborates the commands `input` on `held`. -/
+/-- The commands of `input` from `state` on, parsed on `pmctx` and not
+elaborated, each the `initialize` (or `builtin_initialize`) it holds,
+nested ones (under `set_option … in`) among them, with those after it. A
+stretch the parser refuses is skipped, as Lean's frontend skips it. -/
+partial def initializesFrom (context : Parser.InputContext) (pmctx : Parser.ParserModuleContext)
+    (state : Parser.ModuleParserState) (found : Array Syntax) : Array Syntax :=
+  let (command, state, _) := Parser.parseCommand context pmctx state {}
+  if Parser.isTerminalCommand command then found
+  else
+    let found :=
+      match command.find? (·.isOfKind ``Lean.Parser.Command.initialize) with
+      | some declared => found.push declared
+      | none => found
+    initializesFrom context pmctx state found
+
+/-- Why `input` is refused before any of it is elaborated: an error at each
+`initialize` its commands declare, parsed on `held`'s environment and
+scopes; none when they declare none. -/
+def refusedInitializes (held : Held) (input : String) : Array Evaluation.Message :=
+  let context := Parser.mkInputContext input source
+  let scope := held.scopes.headD { header := "", opts := Elaborate.options }
+  let pmctx : Parser.ParserModuleContext :=
+    { env := held.environment, options := scope.opts, currNamespace := scope.currNamespace,
+      openDecls := scope.openDecls }
+  (initializesFrom context pmctx {} #[]).map fun declared =>
+    let position := context.fileMap.toPosition (declared.getPos?.getD 0)
+    { severity := .error, line := position.line, column := position.column, text := refusal }
+where
+  /-- What each refused `initialize` says. -/
+  refusal : String :=
+    "`initialize` declares an initializer, which the editor's REPL may not evaluate: it would end the editor; nothing of the input ran"
+
+/-- Elaborates the commands `input` on `held`, after refusing the whole of
+it when it declares `initialize` (`refusedInitializes`). -/
 def runCommands (held : Held) (input : String) : IO Came := do
+  let refused := refusedInitializes held input
+  unless refused.isEmpty do
+    return { messages := refused, after := held }
   let context := Parser.mkInputContext input source
   let frontend ← Elab.IO.processCommands context {} (stateOf held)
   let after := frontend.commandState

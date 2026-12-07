@@ -159,6 +159,29 @@ def evaluateChecks (context : Context) : List Check :=
         saw
             (outcome.failed && (shownMessages outcome).any (·.contains "initialize") &&
               after.failed)
-            s!"{shownMessages outcome}, {shownMessages after}" }]
+            s!"{shownMessages outcome}, {shownMessages after}" },
+    { name :=
+        "an input that declares initialize is refused before any of it runs: an #eval that writes a file, before the initialize or after it, alone or under set_option … in, writes nothing, and the refusal is at the initialize's line"
+      run := do
+        let (real, slot) ← evaluating context
+        IO.FS.withTempDir fun directory => do
+            let writes (name : String) : String :=
+              s!"#eval IO.FS.writeFile \"{(directory / name).toString}\" \"ran\""
+            let plain ←
+              evaluated real slot
+                  s!"{writes "before"}\ninitialize counter : IO.Ref Nat ← IO.mkRef 0\n{writes "after"}"
+            let nested ←
+              evaluated real slot
+                  s!"{writes "nestedBefore"}\nset_option pp.all true in\ninitialize nested : IO.Ref Nat ← IO.mkRef 0"
+            let written ←
+              ["before", "after", "nestedBefore"].filterM fun (name : String) =>
+                  (directory / name).pathExists
+            let refusedAt (outcome : Evaluation.Outcome) (line : Nat) : Bool :=
+              outcome.failed &&
+                outcome.messages.all fun message =>
+                  message.severity == .error && message.line == line &&
+                    message.text.contains "initialize"
+            saw (written.isEmpty && refusedAt plain 2 && refusedAt nested 3)
+                s!"written {written}, {shownMessages plain}, {shownMessages nested}" }]
 
 end ConfigTest
