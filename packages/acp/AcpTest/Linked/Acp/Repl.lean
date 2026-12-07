@@ -1,5 +1,6 @@
 import AcpTest.Acp.Permissions.Audit
 import AcpTest.Linked.Support.Audit
+import AcpTest.Linked.Support.List
 import AcpTest.Linked.Support.Stage
 import ReplApi.Backend
 import ReplApiTest.Contract
@@ -51,6 +52,11 @@ thread (`Contract.inJob`).
   session `cancel`, and the turn ends interrupted.
 - **An agent config does not define**: a backend named after it refuses its
   start, `no such agent`, and the agents fake is handed nothing.
+- **A resume of a record whose agent config no longer defines**
+  (`goneRecordPackage`): `agent-visit` of a record of `gone-agent`, as one
+  renamed or removed from config leaves, links its mirror, then the pump
+  refuses it, `no such agent`, and ends the mirror and the record with
+  those words, the agents fake handed nothing.
 - **A start cancelled while the session opens** (`startPackage`): the
   start parked in `awaitOpened`, its post of `acp-repl-open` on the host's
   queue, the host takes the post, which starts the pump, then the cancel,
@@ -487,6 +493,28 @@ def replAnswerRefusalChecks (context : HostContext) (packages : Array Package) :
                         "answered\trepl=1\tticket=1\toption=allow-once\tby=user"])
                 s!"{echo}; {answered}; held {repr held}; orders {repr orders}" }]
 
+/-- The agent no config defines, as one renamed or removed from config
+since its record was kept. -/
+def goneAgent : String :=
+  "gone-agent"
+
+/-- The name of the check's command that adds to the workspace's table a
+record of `goneAgent`, not running, whose session `sess-0001` the agent's
+store holds, and says its id. -/
+def goneRecordName : String :=
+  "test-repl-gone-record"
+
+/-- The package of `test-repl-gone-record`. -/
+def goneRecordPackage : Package :=
+  { name := "test-repl-gone-record"
+    setup := do
+      commandWith goneRecordName fun _ => do
+          let id ← Acp.Table.mint
+          let added ←
+            Acp.Table.add
+                { id, agent := goneAgent, location := .local root, sessionId := some "sess-0001" }
+          message s!"gone record: {id} {added}" }
+
 /-- The checks of acp's REPL backend. -/
 def replChecks (context : HostContext) (packages : Array Package) : List Check :=
   (ReplApiTest.Contract.properties.map fun property =>
@@ -653,6 +681,30 @@ def replChecks (context : HostContext) (packages : Array Package) : List Check :
               fun echo fake => do
               let log ← fake.log
               saw (says echo "no such agent true" && log.isEmpty) s!"{echo}; log {log.size}" },
+      { name :=
+          "a resume of a record whose agent config no longer defines is refused, no such agent, and ends the mirror it linked and the record, asking the agent nothing"
+        run :=
+          withConversation context packages Fake.resumable (extra := #[goneRecordPackage])
+            fun session fake _ => do
+            session.ask [.reload]
+            session.ask [.open opened]
+            session.step
+            session.ask [.run goneRecordName]
+            session.step
+            let added ← session.echo
+            unless ← exStepped session s!"{Acp.Conversation.visitName} 1" do
+              return false
+            settledAfter session
+            let table ← tableText session
+            let lines ← conversationLines session
+            let log ← fake.log
+            saw
+                (says added "gone record: 1 true" &&
+                  table ==
+                    s!"1|sess-0001|{goneAgent} 1|{goneAgent}|{root}|idle|nothing|no such agent" &&
+                  lines.contains "-- session ended: no such agent" &&
+                  log.isEmpty)
+                s!"{added}; table {table}; lines {lines}; log {log.size}" },
       { name :=
           "a start cancelled before the pump reports the session open, as closing a REPL buffer whose session is starting cancels it, ends the pump, which kills the agent's child"
         run :=

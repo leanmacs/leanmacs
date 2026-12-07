@@ -52,8 +52,9 @@ REPL backend, as built"). Every decision is pure (`Acp/Repl/State.lean`,
 - **`acp-repl-open <n> <agent> <root> [resume] [tag] [buffer]`** links the
   session to its mirror (`Acp.Repl.link`), resolves the agent by name
   (`AgentsApi.Agent.named`) and starts the pump with its data, or with
-  none, which the pump reports as a refused open; when its buffer has
-  closed, or its mirror was stopped before the link, it starts
+  none, which the pump reports as a refused open, `no such agent`, ending
+  the mirror it linked with those words, as a refused open does; when its
+  buffer has closed, or its mirror was stopped before the link, it starts
   `acp-repl-halt` instead, so the session is stopped and never run; **`acp-repl-stop <n>
   [ticket…]`** cancels the pump, which ends the child as `agent-stop`
   does, audits `closed` the tickets the stop closed, and ends the mirror.
@@ -286,8 +287,11 @@ def pumpWork (views : Array ConversationView) (arguments : List Argument) : Work
   let some agent := agent?
     |
     do
-      discard <| Job.done (.refused session "no such agent")
-      return pure ()
+      let words := "no such agent"
+      discard <| Job.done (.refused session words)
+      -- The mirror `acp-repl-open` linked ends with the refusal, as an open
+      -- the agent refused ends it.
+      return stepMirror session (onEnded · session words)
   let reply ←
     match resume with
     | none =>

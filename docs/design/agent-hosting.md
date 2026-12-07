@@ -1937,7 +1937,9 @@ mirror.
   it and marks the record resuming. A refused open is said under
   `agent-visit` and leaves no mirror and the record as it was; a refused
   load is the mirror's end, and the next visit tries again in a new
-  buffer.
+  buffer. A record whose agent config no longer defines (renamed or
+  removed) is resumed the same way, and the pump refuses it, `no such
+  agent`, which ends the mirror and the record with those words.
 - **No header yet**: the REPL draws none, so the title, the usage and the
   mode are the REPL's status fields, the model and the effort stay on the
   mode line, and the item's label and the name are in the agents list and
