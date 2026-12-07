@@ -13,8 +13,8 @@ import ReplApi.Open
 # The open fake: a model of the REPL taking an open request
 
 A package, published for other packages' tests, that registers the REPL's
-commands another package runs (`repl-open`, `repl-send`,
-`repl-interrupt`), in place of the REPL's, so a backend package that opens
+commands another package runs (`repl-open` and every name of
+`ReplApi.runNames`), in place of the REPL's, so a backend package that opens
 REPL buffers with `ReplApi.open` and runs the REPL's commands as aliases is
 tested with no REPL in its set. It is the model of the open request: the
 open contract (`ReplApiTest/Linked/OpenContract.lean`) holds it and the
@@ -41,14 +41,21 @@ REPL to the same properties.
   queues it, and ordered once after the turn ends (`Opened.advance`). With
   no text it says so, sending nothing: the fake has no input region.
 - **`repl-interrupt`** orders an interrupt of the buffer's session.
+- **The rest of `ReplApi.runNames`** (`repl-activate`, `repl-previous-input`,
+  `repl-next-input`, `repl-next-turn`, `repl-previous-turn`) do nothing
+  but be kept: the fake has no input region, history or turns to move
+  through.
 - **Closing an opened buffer** (`BuffersApi.Closing`) orders the stop,
   cancels the session job and drops the buffer's record.
 
 Each order is handed to the backend by the job `repl-open-fake-order`. The
 fake keeps, in unscoped stores, each request it took (`requests`), each
-session's events, by buffer (`events`), and each order it gave, by buffer
-(`orders`), oldest first. What it decides of a buffer's sends is pure
-(`Opened`), pinned by `ReplApiTest.openFakeChecks`.
+session's events, by buffer (`events`), each order it gave, by buffer
+(`orders`), and each run of a command of `ReplApi.runNames`, with the
+buffer it ran in and its arguments (`runs`), oldest first, so a backend's
+test sees exactly which of the REPL's commands its aliases ran. What it
+decides of a buffer's sends is pure (`Opened`), pinned by
+`ReplApiTest.openFakeChecks`.
 -/
 
 namespace ReplApiTest.OpenFake
@@ -220,6 +227,14 @@ def orderStore : Store (Array (Nat × Order)) :=
     | .nat buffer :: rest => (Order.ofArguments? rest).map (buffer, ·)
     | _ => none
 
+/-- Each run of a command of `ReplApi.runNames`: the buffer it ran in, its
+name and its arguments, oldest first. -/
+def runStore : Store (Array (Nat × String × List Argument)) :=
+  argumentsStore "repl-api-open-fake-runs"
+    (fun (buffer, name, arguments) => .nat buffer :: .str name :: arguments) fun
+    | .nat buffer :: .str name :: arguments => some (buffer, name, arguments)
+    | _ => none
+
 /-- Each request the fake took, oldest first. -/
 def requests : EditorM (Array Open) := do
   return (← editorState).workspaces.getUnscoped requestStore
@@ -231,6 +246,16 @@ def events : EditorM (Array (Nat × ReplApi.Event)) := do
 /-- Each order the fake gave, with its buffer, oldest first. -/
 def orders : EditorM (Array (Nat × Order)) := do
   return (← editorState).workspaces.getUnscoped orderStore
+
+/-- Each run of a command of `ReplApi.runNames`, with the buffer it ran in
+and its arguments, oldest first. -/
+def runs : EditorM (Array (Nat × String × List Argument)) := do
+  return (← editorState).workspaces.getUnscoped runStore
+
+/-- Keeps the run of the command `name` with `call`. -/
+def keepRun (name : String) (call : Call) : EditorM Unit := do
+  let held := (← editorState).workspaces.getUnscoped runStore
+  Workspace.setUnscoped runStore (held.push (call.target.window.buffer.index, name, call.arguments))
 
 /-- The record of the buffer `buffer`, if the fake opened it. -/
 def opened? (buffer : Nat) : EditorM (Option Opened) := do
@@ -386,6 +411,7 @@ def openCommand (call : Call) : EditorM Unit := do
 
 /-- The fake's `repl-send <text>` (the module docs). -/
 def sendCommand (call : Call) : EditorM Unit := do
+  keepRun sendName call
   let some opened ←
     opened?
         call.target.window.buffer.index | message s!"{sendName}: {call.target.buffer.name} is not a REPL buffer"
@@ -405,6 +431,7 @@ def sendCommand (call : Call) : EditorM Unit := do
 /-- The fake's `repl-interrupt`: orders an interrupt of the buffer's
 session. -/
 def interruptCommand (call : Call) : EditorM Unit := do
+  keepRun interruptName call
   let some opened ←
     opened?
         call.target.window.buffer.index | message s!"{interruptName}: {call.target.buffer.name} is not a REPL buffer"
@@ -427,6 +454,9 @@ def package : Package :=
       commandWith openName openCommand
       commandWith sendName sendCommand
       commandWith interruptName interruptCommand
+      for name in runNames do
+        unless name == sendName || name == interruptName do
+          commandWith name (keepRun name)
       commandWith startedName startedCommand
       commandWith eventsName eventsCommand
       Extension.workJob ReplApi.Backend sessionJob sessionWork

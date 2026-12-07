@@ -675,10 +675,14 @@ cannot import `repl`, an implementation package.
   still asks `Open <url>? (y or n)`. This closes the open question of a
   guard on a backend's URLs.
 - **An open fake and an open contract**: `ReplApiTest.OpenFake` registers
-  `repl-open`, `repl-send`, `repl-interrupt` and a closing hook, drawing
-  nothing, so a backend package's tests run its aliases with no REPL; the
-  open contract (`ReplApiTest/Linked/OpenContract.lean`) holds it and
-  `repl` to the same properties.
+  `repl-open`, every command repl-api names for others to run
+  (`ReplApi.runNames`: `repl-send` and `repl-interrupt` order the session,
+  the rest are only kept, with each run's buffer and arguments, in
+  `OpenFake.runs`) and a closing hook, drawing nothing, so a backend
+  package's tests see which of the REPL's commands its aliases ran, with
+  no REPL; the open contract (`ReplApiTest/Linked/OpenContract.lean`)
+  holds it and `repl` to the same properties, among them that each name
+  of `ReplApi.runNames` is registered.
 
 The chat itself, acp's mirror of each session and its commands, is
 [agent-hosting.md](agent-hosting.md), "The chat on the REPL, as built

@@ -34,9 +34,11 @@ a workspace, its buffers getting the minor mode `contract-keys`) over
 input as an output item and ends on the next step; the command
 `contract-open`, which asks for the check's request with `ReplApi.open`;
 `contract-send-one` and `contract-send-two`, which run `repl-send` with the
-texts `one` and `two` on their own target; and `contract-probe`, which says
-what is made of the requested name. Every step of a check moves the
-stage's clock past any pause a session job keeps between batches
+texts `one` and `two` on their own target; `contract-probe`, which says
+what is made of the requested name; and `contract-commands`, which says
+which of the REPL's commands repl-api names for others to run
+(`ReplApi.runNames`) no command is registered under. Every step of a check
+moves the stage's clock past any pause a session job keeps between batches
 (`contractPause`) before stepping to rest.
 
 1. An open request makes exactly one buffer of the asked name, with the
@@ -54,6 +56,9 @@ stage's clock past any pause a session job keeps between batches
    context has no workspace at its root, are refused with `repl-open`'s
    words (`OpenRefusal.describe`), and open nothing: no buffer of the name
    and no start.
+6. Every command repl-api names for another package to run
+   (`ReplApi.runNames`) is registered, so an alias of one is never
+   `no such command`, on the model as on the REPL.
 -/
 
 namespace ReplApiTest.Linked
@@ -121,6 +126,11 @@ focused view shows it>; shown <whether any window shows it>`. -/
 def callerProbe : String :=
   "contract-probe"
 
+/-- The name of the caller's command that says which of `ReplApi.runNames`
+no command is registered under: `commands: missing [<names>]`. -/
+def callerCommands : String :=
+  "contract-commands"
+
 /-- The caller package (the module docs). -/
 def callerPackage (request : Open) : Package :=
   { name := "repl-api-open-caller"
@@ -149,7 +159,11 @@ def callerPackage (request : Open) : Package :=
             message
                 s!"probe: count {named.length}; minors {buffer.minors.toList}; root {root}; index {index}; focused {call.target.window.buffer.index == index}; shown {shown}"
           | [] =>
-            message "probe: count 0" }
+            message "probe: count 0"
+      commandWith callerCommands fun _ => do
+          let registered ← commandNames
+          let missing := runNames.filter (!registered.contains ·)
+          message s!"commands: missing {missing}" }
 
 /-- The file fake's model: `/work/example` holding an empty
 `lakefile.lean`. -/
@@ -337,6 +351,13 @@ def openContractChecks (context : HostContext) (implementation : Array Package) 
       { openRequest with backend := "nobody" } (.noBackend "nobody"),
     refusedOpen context implementation
       "open contract 5: a request whose workspace has no workspace at its root is refused with repl-open's words, and opens nothing"
-      { openRequest with context := .workspace "/work/nowhere" } (.noWorkspaceAt "/work/nowhere")]
+      { openRequest with context := .workspace "/work/nowhere" } (.noWorkspaceAt "/work/nowhere"),
+    { name :=
+        "open contract 6: every command repl-api names for another package to run is registered"
+      run :=
+        withOpenStage context implementation openRequest fun session _ => do
+          inOpenWorkspace session
+          let said ← ranCaller session callerCommands
+          saw (holds said "commands: missing []") s!"said {said}" }]
 
 end ReplApiTest.Linked

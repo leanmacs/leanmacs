@@ -34,10 +34,11 @@ They are read wholly. They are never persisted: `open` writes them and
 `repl-open` reads them within one command.
 
 The names of the REPL's commands another package runs (`sendName` and the
-others below) are this package's, so a backend's minor mode can run them as
-aliases with no import of the REPL. `repl-send` takes a text: with a
-non-blank one it sends that text, queued mid-turn as any send, and leaves
-the input region alone; with none it sends the region.
+others below, all of them listed by `runNames`) are this package's, so a
+backend's minor mode can run them as aliases with no import of the REPL.
+`repl-send` takes a text: with a non-blank one it sends that text, queued
+mid-turn as any send, and leaves the input region alone; with none it sends
+the region.
 
 Pinned by `ReplApiTest.openChecks`; the open contract
 (`ReplApiTest/Linked/OpenContract.lean`) holds the REPL and the open fake
@@ -80,6 +81,12 @@ def nextTurnName : String :=
 /-- The REPL's command that moves to the previous turn. -/
 def previousTurnName : String :=
   "repl-previous-turn"
+
+/-- The names of the REPL's commands another package runs (the module
+docs), each of which the REPL registers. -/
+def runNames : List String :=
+  [sendName, activateName, interruptName, previousInputName, nextInputName, nextTurnName,
+    previousTurnName]
 
 /-- A request for a REPL buffer (the module docs). -/
 structure Open where
