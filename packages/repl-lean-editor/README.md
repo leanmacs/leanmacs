@@ -12,3 +12,8 @@ service that holds the sessions (`serviceChecks`), repl-api's contract
 over a pure driver of the backend, the service's state and the
 evaluation port's model (`contractChecks`), and what the package
 registers (`packageChecks`).
+
+Its linked test, `ReplLeanEditorTest/Linked.lean`, runs the backend on a
+stepped stage over the real elaborator and the real evaluation adapter:
+repl-api's contract (`contractChecks`), the evaluations an input comes to
+(`backendChecks`), and a config reload under a session (`reloadChecks`).
