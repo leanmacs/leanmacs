@@ -7,9 +7,10 @@ contract check. The REPL buffer is built (phase 2): the default package
 input region's send queue and its completion hook are built (phase 3).
 Rich output is built (phase 4): Markdown items rendered, rich content drawn
 with its faces, folds and command spans, and the buffer written item by
-item. Every
-real backend is a later phase of rdm:roadmap/repl-mode; nothing evaluates
-scratch input yet.
+item. acp is a backend (phase 5), and the agent chat is a REPL buffer
+opened through `repl-api`'s open request, with its backend's minor mode
+(phase 6, "The open request and the chat"). The Lean backends are later
+phases of rdm:roadmap/repl-mode; nothing evaluates scratch input yet.
 
 A REPL buffer evaluates what is typed into its input region and shows the
 result above it, as Emacs's `comint` and `ielm` do. It must look and behave
@@ -64,7 +65,8 @@ Its registration (`Registration`, plain data) is:
 - `startsIn`: what its sessions are started in, the editor, a directory or
   a workspace;
 - `minorMode`, the minor mode its buffers get, if any: how `acp` adds its
-  agent-only keys in phase 6;
+  agent-only keys (phase 6, "The agent chat's minor mode");
+- `urlCommand`, the command its items' URLs run, if any (phase 6);
 - `completionTriggers`, the characters after which the REPL asks for
   completions (phase 3 reads them).
 
@@ -307,8 +309,9 @@ it shows and every rule it follows is decided by pure modules under
 | Command | Test scheme | Vim | What it does |
 |---|---|---|---|
 | `repl [backend]` (ex) | none | none | Opens the REPL of a backend (above). Refused with `repl: no REPL backend is registered` and `repl: no backend named <x>`. |
+| `repl-open` | none | none | Opens a new REPL buffer and session for an open request (phase 6, "The open request and the chat"); another package runs it through `ReplApi.open`. |
 | `repl-activate` (role `activate`) | `RET` | `RET` | In the input area, `repl-send`; elsewhere, `repl-goto-input`. |
-| `repl-send` (ex) | `C-c s` | `SPC m s` | Sends the region, trimmed; mid-turn, queues it (phase 3, "The send queue"). An empty region resumes a paused queue. Refused, the region kept, with `no input` (nothing queued either), `the session is not started yet` and `the session has ended`. On acceptance the input is recorded in the history, its turn or queued row written and the region emptied. |
+| `repl-send [text]` (ex) | `C-c s` | `SPC m s` | With a text, sends that text and leaves the region alone (phase 6). Otherwise sends the region, trimmed; mid-turn, queues it (phase 3, "The send queue"). An empty region resumes a paused queue. Refused, the region kept, with `no input` (nothing queued either), `the session is not started yet` and `the session has ended`. On acceptance the input is recorded in the history, its turn or queued row written and the region emptied. |
 | `repl-interrupt` (ex) | `C-c c` | `SPC m c` | Orders an interrupt, pausing the send queue, or says `no turn in flight`. |
 | `repl-restart` (ex) | `C-c r` | `SPC m r` | Orders a stop and starts a fresh session of the same backend and context in the same buffer once it has ended; at once when it has. |
 | `repl-clear` (ex) | `C-c l` | `SPC m l` | Empties the transcript, keeping the region, the session, the history and the send queue; refused mid-turn. |
@@ -629,6 +632,82 @@ of tool-call ids. acp's copies stay until phase 7. A Markdown item's kept
 document is dropped with the buffer, not when `repl-clear` drops the item,
 as acp's are.
 
+## The open request and the chat (phase 6)
+
+Phase 6 lets another package open a REPL buffer and makes the agent chat
+one. Everything a backend package needs is `repl-api`'s, since a backend
+cannot import `repl`, an implementation package.
+
+- **The open request** (`ReplApi/Open.lean`): `ReplApi.Open`, the backend
+  to start, the context, the session to resume, the opener's tag, the
+  buffer's name, a first input, `visit` and the opener, with its arguments
+  codec, read wholly; `ReplApi.open` runs `repl-open` by name, as
+  `AgentsApi.start` runs `agent-start`. `repl-open` always makes a new
+  buffer and starts a new session in it, named `freeName` of the name
+  given (else `bufferName`), in the context's workspace; it puts the first
+  input in the send queue (`Record.opening`), sent once the session has
+  started, never before and once; and it shows the buffer by the display
+  rules for the opener, the cursor at the region's start, when `visit`,
+  and otherwise only makes it. Its refusals are
+  `ReplApi.OpenRefusal.describe`'s: no request, `no backend named <x>`
+  and `no workspace at <root>`, each opening nothing.
+- **A start carries its buffer and tag**: `ReplApi.Start.buffer`, the REPL
+  buffer the session is shown in, and `Start.tag`, the opener's opaque
+  tag, handed over unchanged. The record keeps the tag and the first
+  start's resume; a restart starts afresh with the same tag and buffer
+  and no resume.
+- **The backend's minor mode is applied**: `makeBuffer` adds
+  `Registration.minorMode` to every buffer of that backend, and only to
+  them.
+- **`repl-send [text]`**: with a non-blank text it sends that text,
+  queued mid-turn as any send, and leaves the region alone and the history
+  unrecorded; with none it sends the region, as before. The names of the
+  commands other packages run as aliases (`sendName`, `activateName`,
+  `interruptName`, the history's and the turns') are `repl-api`'s.
+- **The fold-key layout** is `repl-api`'s (`ReplApi/Layout.lean`):
+  `itemKey`, `<id>#<n>`, `foldKey`, `<item>: <key>`, and `FoldKey.parse?`,
+  so a backend's minor mode reads the REPL buffer's folds by the
+  interface's rule, not `repl`'s.
+- **A backend may name the command its URLs run**
+  (`Registration.urlCommand`): `repl` turns each link of that backend's
+  items whose target is a URL into a span running that command with the
+  URL (`Rendered.guardUrls`). acp names `agent-open-url`, so the chat
+  still asks `Open <url>? (y or n)`. This closes the open question of a
+  guard on a backend's URLs.
+- **An open fake and an open contract**: `ReplApiTest.OpenFake` registers
+  `repl-open`, `repl-send`, `repl-interrupt` and a closing hook, drawing
+  nothing, so a backend package's tests run its aliases with no REPL; the
+  open contract (`ReplApiTest/Linked/OpenContract.lean`) holds it and
+  `repl` to the same properties.
+
+The chat itself, acp's mirror of each session and its commands, is
+[agent-hosting.md](agent-hosting.md), "The chat on the REPL, as built
+(repl-mode phase 6)".
+
+### The agent chat's minor mode
+
+acp's backend names the minor mode `agent-chat` (`Acp/Repl/Keys.lean`),
+which only its buffers get. It fills the role `activate` with
+`agent-activate` (a tool call's row follows the call; anywhere else
+`repl-activate`, so `RET` in the region still sends) and binds, under the
+localleader:
+
+| Key | Command |
+|---|---|
+| `p` | `agent-prompt` |
+| `k` | `agent-stop` |
+| `]`, `[` | `agent-next-code`, `agent-previous-code` |
+| `y` | `agent-copy-code` |
+| `o` | `agent-settings` |
+
+It fills neither `next-item` nor `previous-item`, so the Vim scheme's `j`
+and `k` stay line motions, and it binds none of `repl`'s localleader keys.
+Taken in an agent REPL buffer, under the localleader: `repl`'s `s c r l
+P N t T i Q` and `agent-chat`'s `p k ] [ y o`; and, in the Vim scheme,
+`repl`'s `C-n` and `C-p`. Every other localleader key is free:
+rdm:roadmap/agent-launcher-and-list phases 5 and 6 bind their session keys
+in `agent-chat` from those.
+
 ## Ownership
 
 The input region, the prompt history, the turn movement and the follow
@@ -734,11 +813,11 @@ conventions; the owner may revise any of them.
   buffer item by item, above.
 - **Phase 5** (built) makes `acp` a backend: its sessions in a package's
   Lean service, its items as rich content drawn by the chat's view, and
-  its permission requests answered from the REPL. A REPL buffer's own
-  resume route waits for phase 6; until then a config backend whose
-  start names the resume runs acp's load path.
-- **Phases 6 and 7** add its registration with a minor mode, resume and
-  the rest of the chat's move.
+  its permission requests answered from the REPL.
+- **Phase 6** (built) adds the open request, the start's buffer and tag,
+  the backend's minor mode applied and its `urlCommand`, and moves the
+  agent chat onto the REPL, resume included (above).
+- **Phase 7** deletes acp's old conversation buffer.
 - **Phases 8 and 9** are the Lean backends, the editor's environment and a
   project's.
 - **Phase 10** is send-to-REPL from a source buffer.
@@ -757,6 +836,7 @@ conventions; the owner may revise any of them.
   Letting a source's triggers depend on the buffer would end both; it is a
   core change, out of phase 3's scope.
 - **A guard on a backend's URLs.** acp asks before opening a URL an agent
-  wrote (`References.guardUrls`, `agent-open-url`); `repl` follows an
-  `https` link through the core's `link-follow` alone (R5). Whether `repl`
-  grows a guard before the chat moves over is for phases 5 to 7.
+  wrote (`References.guardUrls`, `agent-open-url`); `repl` followed an
+  `https` link through the core's `link-follow` alone (R5). Answered in
+  phase 6: a backend names the command its URLs run
+  (`Registration.urlCommand`), and acp names `agent-open-url`.

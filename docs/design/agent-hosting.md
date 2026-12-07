@@ -193,6 +193,13 @@ no Cargo; after updating the checkout, run it again. The fixture set
 
 ### Sessions and the conversation, as built (acp-agents phase 5)
 
+Since repl-mode phase 6 the chat is a REPL buffer, and the conversation
+buffer this section describes is reached by no command (its code stays
+until phase 7): what it says of the session, the commands' names and the
+store holds over a mirror, and what it says of the buffer is the REPL's;
+"The chat on the REPL, as built (repl-mode phase 6)", below, says what
+changed, and [repl.md](repl.md) is the buffer.
+
 The conversation is `acp`'s (`packages/acp/Acp/Conversation.lean` and the
 modules under `Acp/Conversation/`), written over the editor API and
 `agents-api` alone, so `acp`'s tests run it with no Rust; how each item is
@@ -1829,6 +1836,100 @@ refusals: at the session, by the agents session, and of its report after
 a stop) and the fixtures `packages/acp/tests/headless/repl-*`, whose
 fixture harness registers no Markdown grammar, so a Markdown item there is
 drawn as its source.
+
+### The chat on the REPL, as built (repl-mode phase 6)
+
+Since repl-mode phase 6 an agent's chat is a REPL buffer on acp's backend
+([repl.md](repl.md), "The open request and the chat"): `agent-start`, the
+launcher's `RET` and `s`, a package's `AgentsApi.start` and `agent-visit`'s
+resume each ask the REPL to open one, and no command reaches the old
+conversation buffer, whose code stays, unused, until phase 7. What the
+sections above say of the buffer itself (its header, its input region,
+its history, its scroll, its rows) is now the REPL's; what they say of the
+session, the table, the permissions and the settings still holds, over a
+mirror.
+
+- **The open** (`Acp/Conversation.lean`, `startCommand`): `agent-start`
+  mints the agent table's record, adds it (its item and user name) and
+  saves its conversation, noted `starting <agent> in <root>`, then asks
+  `ReplApi.open` for a buffer named `*agent: <agent> <workspace>*` on the
+  backend named after the agent when one is registered, else `claude-code`'s,
+  in the workspace at the root, tagged with the record
+  (`Acp.Repl.Tag`, `<record> <agent>`), its first prompt the request's
+  `input` and its `visit` the request's. The REPL always makes a new
+  buffer and a new session, so two starts in one workspace are two
+  chats. The buffer it made, found by its free name, is kept as the
+  conversation's at once (`openRepl`), so the commands find the
+  conversation in it before its session is open.
+- **The tag** (`Acp/Repl/Chat.lean`): the backend's `start` runs the tag's
+  agent when tagged, its own otherwise, and hands the tag and the buffer
+  to `acp-repl-open`, whose command links the record's conversation to the
+  service's session `n` and the buffer (`Acp.Repl.link`). An untagged
+  start, a typed `:repl claude-code`, mints a record of its own for the
+  workspace at its root, so every session is in the agent table. A
+  restart, tagged the same, relinks the same record.
+- **The mirror** (`Acp/Chat.lean`): each REPL session has one entry in the
+  conversation store, its `number` the record's, its `buffer` the REPL's,
+  its `repl` the service's session, fed in order by posts from the
+  backend's jobs: `acp-repl-opened <n> <loaded> <opened>` (the pump, once
+  open), `acp-repl-events <n> <time> <batch> [permit]` (every batch, then
+  its permit to the policy and the audit log, as in phase 5),
+  `acp-repl-prompted <n> <text> [turn | refusal]` (an input's reply) and
+  `acp-repl-ended <n> <how>` (the pump's end or loss, a refused open or
+  load, and the stop); an answer the agent took marks the request
+  answered (`acp-repl-sent`). Each is a pure step of `Acp.Repl`
+  (`onOpened`, `onEvents`, `onPrompted`, `onAnswered`, `onEnded`) that
+  gives the mirror and the agent table's changes. The store's `update` no
+  longer redraws a buffer: it saves, writes the settings' readout and
+  redraws the queues and the lists. The table, the list, the queue, the
+  visit's decision, the settings transient, `agent-set-option` and the
+  mode line read the mirror as they read the conversation.
+- **The commands** in a REPL buffer find their mirror first and say
+  `<name>: <buffer> is not a conversation buffer` without one.
+  `agent-prompt <text>` runs `repl-send <text>` (so a prompt mid-turn is
+  queued, never refused), `agent-send-input` `repl-send`, `agent-cancel`
+  `repl-interrupt`, `agent-previous-prompt`/`agent-next-prompt` the REPL's
+  history keys and `agent-next-turn`/`agent-previous-turn` its turn keys;
+  their refusals are the REPL's, in its words. `agent-activate` follows a
+  tool call on its row and runs `repl-activate` anywhere else.
+  `agent-follow-call` and the code commands read the REPL buffer's folds
+  (`ReplApi.FoldKey.parse?`, `Acp.Repl.callAt`, `codeBlocks`).
+  `agent-show-output` starts `acp-repl-show-output`, which asks the
+  service to show a call whole (`Request.showWhole`) and hands back the
+  redrawn call. `agent-answer` and the queue's answers go through
+  `Acp.Repl.answer`, its refusal said in the echo area. `agent-stop`
+  starts `acp-repl-halt`, the backend's own stop: the session ends
+  `session stopped` and the buffer stays. The settings commands are
+  unchanged over the mirror.
+- **The minor mode `agent-chat`** (`Acp/Repl/Keys.lean`), named in the
+  backend's registration, gives the chat's buffers their agent-only keys;
+  [repl.md](repl.md), "The agent chat's minor mode", lists them and the
+  keys left free.
+- **Closing** the chat's buffer: the REPL orders the stop, which ends the
+  pump and the agent's child and audits the stop's tickets `closed`.
+  acp's closing hook only drops the mirror and records the session
+  stopped, `buffer closed`; it closes no ticket and cancels no job, so
+  nothing is audited twice.
+- **Resume**: `agent-visit` of a record not running saves a fresh mirror
+  and asks `ReplApi.open` with the session's id, the record's tag and
+  opener `agent-visit`, always a new buffer, in which the agent's history
+  is replayed before any turn; a refused load is the mirror's end, and
+  the next visit tries again in a new buffer.
+- **No header yet**: the REPL draws none, so the title, the usage and the
+  mode are the REPL's status fields, the model and the effort stay on the
+  mode line, and the item's label and the name are in the agents list and
+  the buffer's name (rdm:task/repl-status-header).
+
+Pinned by the pure `replChatChecks` (the tag and the mirror's steps) and
+`replKeysChecks` (the mode and the folds' code blocks and calls), the
+registration in `claudeCodeChecks`, and the linked checks over
+`repl-api`'s open fake (`ReplApiTest.OpenFake`, which takes open
+requests and draws nothing): the conversation's, the table's, the
+permissions' and the launcher's checks ported to it, `chatKeyChecks`,
+`openerChecks` and `oldBufferUnreachedChecks`
+(`AcpTest/Linked/Acp/Chat.lean`); and on the real REPL by the fixtures
+`conversation`, `chat-vim`, `chat-queue` and `chat-resume`
+(`packages/acp/tests/headless/`).
 
 ### Upgrading the SDK
 
