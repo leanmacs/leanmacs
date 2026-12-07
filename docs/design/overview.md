@@ -124,11 +124,11 @@ what not to add.
   compiled frames are skipped. Don't add a guard, a terminate or signal
   handler, or a C++ source to the glue to catch it; see
   [lean-runtime.md](lean-runtime.md).
-- **Config is elaborated behind a port, and two adapters link Lean's
+- **Config is elaborated behind a port, and three adapters link Lean's
   frontend.** The config session's decisions are plain Lean, tested by
   `lake test` on a pure model of the elaborator port, with no elaborator.
-  Two modules link Lean's parser and elaborator, each an adapter of a port
-  the session core defines, and no other module does:
+  Three modules link Lean's parser and elaborator, each an adapter of a
+  port the core defines, and no other module does:
   - `Editor/Config/Elaborate.lean` answers the elaborator port: it turns a
     config file into a module with Lean's own frontend. The model and it
     are held to one contract (`Editor/Config/Elaborator/Contract.lean`).
@@ -136,13 +136,18 @@ what not to add.
     port, the names a `lakefile.toml` requires, with Lake's TOML loader,
     which parses with Lean's parser and elaborates what it parsed. It is
     the only module that names a Lake type. Lake is not run.
+  - `Editor/Config/Evaluate.lean` answers the evaluation port
+    (`Editor/Evaluation.lean`), which a REPL's jobs ask: it elaborates an
+    input on an environment of the config in force, with the same
+    frontend. The model and it are held to one contract
+    (`Editor/Evaluation/Contract.lean`).
 
-  Both are core modules that the hosts import (`Editor/Headless.lean`), so
+  All three are core modules that the hosts import (`Editor/Headless.lean`), so
   the core's root reaches them (`Editor/Core.lean`,
   `.agents/rules/structure.md`, "Core imports"), and every executable that links
-  one links the other: the editor, `config-test` and `ffi-test`. Neither is
-  part of the config base: `Editor` (`Editor.lean`) imports neither, so
-  config cannot name them, and `model-test` links neither. No module the
+  one links the others: the editor, `config-test` and `ffi-test`. None is
+  part of the config base: `Editor` (`Editor.lean`) imports none, so
+  config cannot name them, and `model-test` links none. No module the
   base or `model-test`'s root reaches imports `Lean` or Lake by another
   path either (`.agents/rules/structure.md`, "Core imports"): the build's own
   linters, which import `Lean`, are a library outside `Editor` that the

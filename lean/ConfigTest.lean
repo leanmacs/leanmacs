@@ -6,7 +6,9 @@ import ConfigTest.Editor.Completion.Keys
 import ConfigTest.Editor.Config.Directory
 import ConfigTest.Editor.Config.Elaborate
 import ConfigTest.Editor.Config.Elaborator.Contract
+import ConfigTest.Editor.Config.Evaluate
 import ConfigTest.Editor.Config.Lakefile.Toml
+import ConfigTest.Editor.Evaluation.Contract
 import ConfigTest.Editor.Extension
 import ConfigTest.Editor.Face
 import ConfigTest.Editor.Headless
@@ -94,6 +96,19 @@ show:
 - `elaboratorContractChecks`: the elaborator port's contract
   (`Editor/Config/Elaborator/Contract.lean`) held of that real elaborator,
   as `model-test` holds it of the port's model;
+- `evaluateChecks`: the real evaluation adapter
+  (`Editor/Config/Evaluate.lean`) on the environment of a root declaring
+  `fromConfig`: `#eval`, `#check` and `#print` say what they say as
+  information at the input's own line and column, a bare term of another
+  type is evaluated as `#eval` of it, a bare `EditorM` term's program
+  prints its value with `ToString`, else `Repr`, nothing for `Unit`, and a
+  type with neither is an error at the term, errors are at the input's own
+  line and column, an `open` holds in the next input, and an input that
+  declares `initialize` is refused;
+- `evaluationContractChecks`: the evaluation port's contract
+  (`Editor/Evaluation/Contract.lean`) held of that real adapter, each
+  install a root elaborated by the real elaborator, as `model-test` holds
+  it of the port's model;
 - `lakefileChecks`: a lakefile's requires read with Lake's TOML loader, the
   generated lakefile read back, and the core's copy of Lake's casing rule
   against Lake's own;
@@ -585,6 +600,8 @@ def checks : List (CheckGroup Context Check) :=
         defaultConfigChecks context ++
         lspChecks context ++
         extensionChecks context ++
+        evaluateChecks context ++
+        evaluationContractChecks context ++
         -- Last, the checks whose config imports `Lean`: the base the checks
         -- share then holds it, and every environment made from that base
         -- after them costs a few times more.

@@ -160,6 +160,31 @@ abbrev EvaluationHandler :=
 
 namespace Evaluation
 
+/-- How the value of an `EditorM α` term an input gives is printed: with
+`α`'s `ToString`, else its `Repr`, and nothing for `Unit`, as Lean's
+`#eval` prints. A type with neither has no instance, so a term of it is an
+error at the term. -/
+class Shown (α : Type) where
+  /-- The printed value, or none. -/
+  shown : α → Option String
+
+/-- `Unit` prints nothing. -/
+instance : Shown Unit :=
+  ⟨fun _ => none⟩
+
+/-- A value with `ToString` prints with it. -/
+instance (priority := mid) {α : Type} [ToString α] : Shown α :=
+  ⟨fun value => some (toString value)⟩
+
+/-- A value with `Repr` and no `ToString` prints with its `Repr`. -/
+instance (priority := low) {α : Type} [Repr α] : Shown α :=
+  ⟨fun value => some (reprStr value)⟩
+
+/-- The program an input's `EditorM α` term is run as: `program`, its value
+printed (`Shown`). -/
+def printing {α : Type} [Shown α] (program : EditorM α) : EditorM (Option String) :=
+  Shown.shown <$> program
+
 /-- No evaluation: every request is refused `absentReason`. It is what a job
 runner has when it was given none (`Job.Services.evaluation`). -/
 def absent : EvaluationHandler := fun request => pure (request.thrown absentReason)

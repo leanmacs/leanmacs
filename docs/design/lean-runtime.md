@@ -1141,6 +1141,7 @@ TOML loader.
 | The reducer that serialises reloads and installs their outcomes | `lean/Editor/Config/Reload.lean` |
 | Handing a display the theme a reload installed | `lean/Editor/Config/Display.lean` |
 | The elaborator port answered by Lean's elaborator | `lean/Editor/Config/Elaborate.lean` |
+| The evaluation port answered by Lean's elaborator: a REPL's input elaborated on an environment of the config in force | `lean/Editor/Config/Evaluate.lean` |
 | The source port answered by a config directory, and the directory read and written as a Lake package | `lean/Editor/Config/Directory.lean` |
 | The headless loop: the editor thread, the reload job, the output, and the command loop run against the library with a display recorder | `lean/Editor/Headless.lean` |
 
@@ -1150,10 +1151,11 @@ TOML loader.
   runs, replacement by owner, the store rule and the serialising of reloads
   are plain Lean with no `import Lean`, tested by `lake test` on a pure
   model of the elaborator port and hand-written fakes of the others
-  (`ModelTest.sessionChecks`, `reloadChecks`). Two modules link Lean's
+  (`ModelTest.sessionChecks`, `reloadChecks`). Three modules link Lean's
   parser and elaborator, each an adapter: `Elaborate.lean`, which turns a
-  config file into a module, and `Lakefile/Toml.lean`, which reads a
-  lakefile's requires with Lake's TOML loader
+  config file into a module, `Lakefile/Toml.lean`, which reads a
+  lakefile's requires with Lake's TOML loader, and `Evaluate.lean`, which
+  elaborates a REPL's input on an environment of the config in force
   ([overview.md](overview.md), "Rules of the boundary"). `config-test`
   checks them, the directory source and the whole host against the real
   collaborators (`mise run ffi-test`).
