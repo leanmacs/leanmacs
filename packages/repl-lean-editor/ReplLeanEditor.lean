@@ -1,0 +1,13 @@
+import ReplLeanEditor.Session
+
+/-!
+# The Lean editor backend
+
+The library of the package `repl-lean-editor`: the REPL backend
+`lean-editor`, which elaborates each input on an environment of the config
+in force, inside the editor's own interpreter, through the core's
+evaluation port (`Editor/Evaluation.lean`; docs/design/repl.md, "The Lean
+editor backend"). Its modules:
+
+- `ReplLeanEditor/Session.lean`: a session's pure rules.
+-/

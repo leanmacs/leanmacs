@@ -1,0 +1,65 @@
+# The Lean editor backend (repl-mode phase 8; docs/design/repl.md, "The Lean
+# editor backend"): the REPL backend `lean-editor`, which elaborates each
+# input on an environment of the config in force, inside the editor's own
+# interpreter, through the core's evaluation port (`Editor.Evaluation`),
+# and runs an input that is an `EditorM` term against the running editor.
+# A default package, a Lake package outside the core that the default
+# package set requires (../lakefile.toml; docs/design/packages.md, "The
+# package set and its build"). The gate's package steps build, test, lint
+# and format-check it, and run its linked test (tools/package-set.sh), and
+# review holds what it imports of the core to the rule in
+# `.agents/rules/structure.md`.
+#
+# - `ReplLeanEditor` is the package's library: a session's pure rules
+#   (`ReplLeanEditor/Session.lean`), the service that holds every session
+#   (`ReplLeanEditor/Service.lean`), the backend (`ReplLeanEditor/Backend.lean`),
+#   an input's evaluation job and its program on the editor thread
+#   (`ReplLeanEditor/Evaluate.lean`), `ReplLeanEditor/Compiled.lean`, the
+#   `Package` value, and its entry module `ReplLeanEditor/EditorPackage.lean`,
+#   which the package-set build reads. It imports nothing of `Lean`: the
+#   core's real adapter elaborates (`Editor/Config/Evaluate.lean`).
+# - `repl-lean-editor-test` is its test driver (`lake test`): the tests
+#   that need no Rust library, rooted at `ReplLeanEditorTest/Model.lean`. It
+#   is no default target, as the core's `model-test` is not.
+# - `ReplLeanEditorTest` holds the test modules, and the root of its linked
+#   test (`ReplLeanEditorTest/Linked.lean`), which runs the backend on a
+#   stepped stage over the real elaborator and the real evaluation adapter.
+#
+# Every Lean linter is on and a warning fails the build, as in the core,
+# and the build's own linters, the wait linters, are loaded as a Lean plugin
+# as the core's libraries load them (`plugins`; lean/Lint/Wait.lean).
+#
+# It is an implementation package (docs/design/extension-points.md, "Three
+# layers"): it declares no `keywords`, so no package may import its modules,
+# and the three-layer rule (.agents/rules/structure.md) holds it to that.
+#
+# After changing a `require`, run in lean/:
+#   lake -d ../packages/repl-lean-editor update --keep-toolchain
+# then the same for every set that reaches this package (../, tests/packages), and commit each lake-manifest.json.
+name = "repl-lean-editor"
+testDriver = "«repl-lean-editor-test»"
+defaultTargets = ["ReplLeanEditor", "ReplLeanEditorTest"]
+leanOptions = { linter.all = true, warningAsError = true }
+plugins = ["@editor-core/lintShared"]
+
+# The interface package this one is a backend of: the backend point, a
+# session's vocabulary, and the contract and fakes its tests run on.
+[[require]]
+name = "repl-api"
+path = "../repl-api"
+
+[[require]]
+name = "editor-core"
+path = "../../lean"
+
+[[lean_lib]]
+name = "ReplLeanEditor"
+globs = ["ReplLeanEditor.*"]
+
+[[lean_lib]]
+name = "ReplLeanEditorTest"
+globs = ["ReplLeanEditorTest.+"]
+
+[[lean_exe]]
+name = "repl-lean-editor-test"
+root = "ReplLeanEditorTest.Model"
