@@ -9,8 +9,9 @@ import Editor.Test.Models
 The tests of the real evaluation adapter (`Editor/Config/Evaluate.lean`)
 that are its own, not the port's contract: `evaluateChecks`, on an adapter
 handed the environment of a config root that declares `fromConfig`, on the
-base the checks share. The root module `ConfigTest` runs them; its module
-doc says what each shows.
+base the checks share, and on adapters the evaluation source (`Real.source`)
+installed into, with and without that root and a base. The root module
+`ConfigTest` runs them; its module doc says what each shows.
 -/
 
 namespace ConfigTest
@@ -62,6 +63,14 @@ def printedOf (outcome : Evaluation.Outcome) : Option (String ⊕ Option String)
     match (program.runModel Test.editorModel).1 with
     | .ok printed => .inr printed
     | .error refusal => .inl refusal.describe
+
+/-- The generation `real` answers, or none when it refuses to. -/
+def generationOf (real : Config.Evaluate.Real) : IO (Option Nat) := do
+  match ← real.handler .generation with
+  | .ok generation =>
+    return some generation
+  | .error _ =>
+    return none
 
 /-- The checks of the real evaluation adapter. -/
 def evaluateChecks (context : Context) : List Check :=
@@ -182,6 +191,46 @@ def evaluateChecks (context : Context) : List Check :=
                   message.severity == .error && message.line == line &&
                     message.text.contains "initialize"
             saw (written.isEmpty && refusedAt plain 2 && refusedAt nested 3)
-                s!"written {written}, {shownMessages plain}, {shownMessages nested}" }]
+                s!"written {written}, {shownMessages plain}, {shownMessages nested}" },
+    { name :=
+        "the source installs the base's environment when the files hold no root's handle, the root's when they do, each with its generation: on the base an editor name resolves and a name only the root declares does not"
+      run := do
+        let base ← context.elaborator.base none #[]
+        let root : Config.SourceFile :=
+          { module := Config.rootModule, path := "init.lean", text := declaring #["fromConfig"] }
+        let some rootHandle := (← context.elaborator.root base #[] root).handle
+          | throw (IO.userError "the root declaring fromConfig did not elaborate")
+        -- A config module's handle: the source looks only for the root's,
+        -- so the file it names is never read.
+        let moduleFile : Config.LoadedFile Config.Elaborate.Handle :=
+          { file := { module := "Config.Keys", path := "Config/Keys.lean", text := "" }
+            handle := .module `Config.Keys "Config/Keys.olean" }
+        -- Whether `#check fromConfig` and `#check Editor.EditorM` fail on a
+        -- slot of an adapter the source handed `files`, and its generation.
+        let checks (files : Array (Config.LoadedFile Config.Elaborate.Handle)) :
+          IO (Bool × Bool × Option Nat) := do
+          let real ← Config.Evaluate.Real.new
+          real.source.installed 4 (some base) files
+          let .ok started ← real.handler .start | throw (IO.userError "the start was refused")
+          let root ← evaluated real started.slot "#check fromConfig"
+          let editor ← evaluated real started.slot "#check Editor.EditorM"
+          return (root.failed, editor.failed, ← generationOf real)
+        let onBase ← checks #[moduleFile]
+        let onRoot ← checks #[moduleFile, { file := root, handle := rootHandle }]
+        saw (onBase == (true, false, some 4) && onRoot == (false, false, some 4))
+            s!"{repr onBase}, {repr onRoot}" },
+    { name :=
+        "with no base and no root's handle the source installs nothing: a start is refused for want of an environment, and the generation stays 0"
+      run := do
+        let real ← Config.Evaluate.Real.new
+        real.source.installed 4 none #[]
+        let started ← real.handler .start
+        let generation ← generationOf real
+        saw
+            ((match started with
+              | .error reason => reason == Evaluation.noEnvironment
+              | .ok _ => false) &&
+              generation == some 0)
+            s!"{repr generation}" }]
 
 end ConfigTest

@@ -106,6 +106,11 @@ show:
   line and column, an `open` holds in the next input, and an input that
   declares `initialize` is refused before any of it runs: an `#eval`
   before or after it, or with it under `set_option … in`, writes no file;
+  and the adapter as the host's evaluation source (`Real.source`) installs
+  the root's environment when the files hold the root's handle, else the
+  base's, on which an editor name resolves and the root's does not, each
+  at the generation handed, and with no base and no root installs
+  nothing, so a start is refused with `Evaluation.noEnvironment`;
 - `evaluationContractChecks`: the evaluation port's contract
   (`Editor/Evaluation/Contract.lean`) held of that real adapter, each
   install a root elaborated by the real elaborator, as `model-test` holds
