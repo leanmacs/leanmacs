@@ -24,6 +24,14 @@ backend's minor mode `agent-chat`, and draws nothing (repl-mode phase 6).
   span's command, `agent-show-output <id>` typed in the buffer, has the
   service hand back the call drawn whole, which the REPL takes as a replace
   of its item.
+- **The aliases run the REPL's commands** (`aliasChecks`, D11): in a
+  linked REPL buffer, `agent-send-input`, `agent-previous-prompt`,
+  `agent-next-prompt`, `agent-next-turn`, `agent-previous-turn` and
+  `agent-cancel`, each run by name as a key runs it, run exactly the REPL's
+  command D11 names, in that buffer, with no arguments (`repl-send`, `repl-previous-input`,
+  `repl-next-input`, `repl-next-turn`, `repl-previous-turn`,
+  `repl-interrupt`), as the open fake keeps each run
+  (`ReplApiTest.OpenFake.runs`).
 - **Every opener reaches the REPL** (`openerChecks`, AC8): a typed
   `agent-start`, a package's `AgentsApi.start`, `agent-new`'s `RET` and
   `s`, and `agent-visit`'s resume each make exactly one open request of the
@@ -125,6 +133,63 @@ def replacesPackage : Package :=
           message s!"replaces {id}: {count}"
       exCommand chatReplacesName chatReplacesName (takes := .text) }
 
+/-- The name of the check's command that says, in the echo area, each run
+of a REPL command the open fake kept, with its buffer and arguments. -/
+def chatRunsName : String :=
+  "test-chat-runs"
+
+/-- A run the open fake kept as `test-chat-runs` says it:
+`<buffer>:<name> <arguments>`. -/
+def runLine (run : Nat × String × List Argument) : String :=
+  let (buffer, name, arguments) := run
+  s!"{buffer}:{name} {repr arguments}"
+
+/-- The package of `test-chat-runs`. -/
+def runsPackage : Package :=
+  { name := "test-chat-runs"
+    setup := do
+      commandWith chatRunsName fun _ => do
+          message
+              s!"runs: [{"; ".intercalate ((← ReplApiTest.OpenFake.runs).toList.map runLine)}]" }
+
+/-- What `test-chat-runs` says. -/
+def runsOf (session : Session) : IO String := do
+  session.ask [.run chatRunsName]
+  session.echo
+
+/-- The runs `test-chat-runs` says for the buffer `buffer`: each command's
+name, then its arguments, in the order run. -/
+def expectedRuns (buffer : Nat) (runs : List (String × List Argument)) : String :=
+  s!"runs: [{"; ".intercalate (runs.map fun (name, arguments) => runLine (buffer, name, arguments))}]"
+
+/-- The aliases of D11 that take no text and the REPL's command each runs. -/
+def plainAliases : List (String × String) :=
+  [(Acp.Conversation.sendInputName, ReplApi.sendName),
+    (Acp.Conversation.previousPromptName, ReplApi.previousInputName),
+    (Acp.Conversation.nextPromptName, ReplApi.nextInputName),
+    (Acp.Conversation.nextTurnName, ReplApi.nextTurnName),
+    (Acp.Conversation.previousTurnName, ReplApi.previousTurnName),
+    (Acp.Conversation.cancelName, ReplApi.interruptName)]
+
+/-- The index of the REPL buffer the open fake made for the first request,
+as the store's mirror of record 1 says it. -/
+def chatBufferName : String :=
+  "test-chat-buffer"
+
+/-- The package of `test-chat-buffer`. -/
+def chatBufferPackage : Package :=
+  { name := "test-chat-buffer"
+    setup := do
+      commandWith chatBufferName fun _ => do
+          let buffer := (← Acp.Conversation.conversation? 1).bind (·.buffer)
+          message s!"chat buffer: {buffer}" }
+
+/-- The REPL buffer of record 1's mirror, as `test-chat-buffer` says it. -/
+def chatBufferOf (session : Session) : IO (Option Nat) := do
+  session.ask [.run chatBufferName]
+  let said ← session.echo
+  return numberAfter said "chat buffer: (some "
+
 /-- Whether any buffer is in the old major mode `agent-conversation`. -/
 def oldModeName : String :=
   "test-old-mode"
@@ -224,6 +289,27 @@ def chatKeyChecks (context : HostContext) (packages : Array Package) : List Chec
               (after == before + 1 &&
                 says unknown s!"{Acp.Conversation.showOutputName}: no tool call call-none")
               s!"before {before}; after {after}; unknown {unknown}" }]
+
+/-- The check that the aliases run the REPL's commands (the module docs). -/
+def aliasChecks (context : HostContext) (packages : Array Package) : List Check :=
+  [{  name :=
+        "phase 6 D11: in a linked REPL buffer agent-send-input, agent-previous-prompt, agent-next-prompt, agent-next-turn, agent-previous-turn and agent-cancel each run exactly the REPL's command D11 names"
+      run :=
+        withConversation context packages Fake.fixture (extra := #[runsPackage, chatBufferPackage])
+          fun session _ _ => do
+          unless ← started session do
+            return false
+          let some buffer ← chatBufferOf session | saw false "no chat buffer"
+          -- Run by name, as a key would run it: the turn commands have no
+          -- ex name.
+          for (alias, _) in plainAliases do
+            session.ask [.run alias]
+            session.step
+          let runs ← runsOf session
+          unless ← stopped session do
+            return false
+          let expected := expectedRuns buffer (plainAliases.map fun (_, name) => (name, []))
+          saw (says runs expected) s!"runs {runs}; expected {expected}" }]
 
 /-- The checks that every opener reaches the REPL (the module docs). -/
 def openerChecks (context : HostContext) (packages : Array Package) : List Check :=

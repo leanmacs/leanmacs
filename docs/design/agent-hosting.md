@@ -1926,7 +1926,8 @@ registration in `claudeCodeChecks`, and the linked checks over
 `repl-api`'s open fake (`ReplApiTest.OpenFake`, which takes open
 requests and draws nothing): the conversation's, the table's, the
 permissions' and the launcher's checks ported to it, `chatKeyChecks`,
-`openerChecks` and `oldBufferUnreachedChecks`
+`aliasChecks` (each alias runs exactly the REPL command D11 names, as the
+open fake keeps each run), `openerChecks` and `oldBufferUnreachedChecks`
 (`AcpTest/Linked/Acp/Chat.lean`); and on the real REPL by the fixtures
 `conversation`, `chat-vim`, `chat-queue` and `chat-resume`
 (`packages/acp/tests/headless/`).
