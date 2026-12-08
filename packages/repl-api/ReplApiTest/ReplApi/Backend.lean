@@ -20,7 +20,10 @@ value; nothing is listed with no package; the pure `list` and
 kept by the registry and the choice; a registration serves no source
 buffer by default (`serves`), and the place it names is kept; and the
 config directory comes first in the order the REPL tries places
-(`Place.precedence`). The backends are the fake's
+(`Place.precedence`); and a marked place's paths (`Place.markerPaths`) are
+each marker in order from the start up to `/`, nearest first, a trailing
+separator dropped, `/` with one a marker and a start that is not absolute
+with none. The backends are the fake's
 (`Fake.backend`), as the REPL's own tests register them. The test driver's
 root, `ReplApiTest/Model.lean`, runs them.
 -/
@@ -140,6 +143,27 @@ def backendChecks : List Check :=
         saw
             (markers.all fun held =>
               Place.precedence .configDirectory < Place.precedence (.marked held))
-            (repr (markers.map fun held => Place.precedence (.marked held))).pretty }]
+            (repr (markers.map fun held => Place.precedence (.marked held))).pretty },
+    { name :=
+        "the paths a marker may be at are, for the start and each directory above it up to /, nearest first, each marker in order"
+      run := do
+        let found := Place.markerPaths "/work/p/src" #["lakefile.lean", "lakefile.toml"]
+        saw
+            (found ==
+              #["/work/p/src/lakefile.lean", "/work/p/src/lakefile.toml", "/work/p/lakefile.lean",
+                "/work/p/lakefile.toml", "/work/lakefile.lean", "/work/lakefile.toml",
+                "/lakefile.lean", "/lakefile.toml"])
+            s!"{found}" },
+    { name :=
+        "a start with a trailing separator has the marker paths of one without, / has one a marker, and a start that is not absolute has none"
+      run := do
+        let markers := #["a", "b"]
+        let trailing := Place.markerPaths "/work/p/" markers
+        let root := Place.markerPaths "/" markers
+        let relative := Place.markerPaths "work/p" markers
+        saw
+            (trailing == Place.markerPaths "/work/p" markers && root == #["/a", "/b"] &&
+              relative.isEmpty)
+            s!"{trailing} {root} {relative}" }]
 
 end ReplApiTest

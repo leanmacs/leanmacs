@@ -1209,7 +1209,8 @@ The sending command (`Repl/Route.lean`, pure, and `Send.route`):
    and no marker is searched; every `marked` candidate left becomes a row of
    a search, with the paths a marker may be at from its context's directory
    (the file's for a session in the editor) up to `/`, nearest first, each
-   marker in order, as `Lakefile.find` tries them; with neither, no REPL
+   marker in order (repl-api's `Place.markerPaths`, the one walk, which
+   `Lakefile.find` searches too); with neither, no REPL
    serves the buffer.
 
 **The precedence rule.** A config directory is itself a Lake package with a
@@ -1307,7 +1308,9 @@ in `ReplTest.sourceChecks`; the delivery's transition in
 registrations and the declaration's text at three heads and none on a
 separator, over the syntax model's JSON grammar on the editor's models, in
 `ReplTest.sendModeChecks`; the place each backend serves
-in `ReplApiTest.backendChecks` (`Place.precedence`, the field's default),
+in `ReplApiTest.backendChecks` (`Place.precedence`, the field's default,
+and the marked place's walk, `Place.markerPaths`, which the route and
+`lean-project`'s `Lakefile.candidates` both call),
 `ReplLeanEditorTest.packageChecks` and `ReplLeanProjectTest.packageChecks`;
 Lean's query over the real grammar in `ContractTest.syntaxFixtureChecks`,
 over `tests/syntax/lean/Declarations.lean`; and the commands end to end on

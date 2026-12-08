@@ -34,8 +34,9 @@ language (`Registration.language`).
   - every `marked` candidate left becomes a row of `Plan.search`: its name,
     its context and the paths a marker may be at, from the context's
     directory (the file's directory for a session started in the editor)
-    up to `/`, nearest first, each marker in order (`markerPaths`), the
-    order the backend's own search tries them in;
+    up to `/`, nearest first, each marker in order (repl-api's
+    `Place.markerPaths`, the one walk, which the backend's own search
+    tries too);
   - with nothing chosen and no row, `Plan.unserved`: no REPL serves the
     buffer.
 - **The search's job** (`Job`): the sending command's name, its view, the
@@ -247,22 +248,6 @@ def candidates (backends : Array Registration) (source : Source) : Array Registr
     backends.filter fun backend => backend.serves.isSome && source.language == some backend.language
   stableSortBy (fun backend => (backend.serves.map Place.precedence).getD 0) serving
 
-/-- `directory` and each directory above it up to `/`, nearest first; none
-for a directory that is not absolute. -/
-def directories (directory : String) : Array String :=
-  if !directory.startsWith "/" then #[]
-  else
-    let parts := (directory.splitOn "/").filter (!·.isEmpty)
-    ((List.range (parts.length + 1)).reverse.map fun count =>
-        "/" ++ "/".intercalate (parts.take count)).toArray
-
-/-- The paths a marker of `markers` may be at from `directory` (the module
-docs): for each directory from it up to `/`, nearest first, each marker in
-order. -/
-def markerPaths (directory : String) (markers : Array String) : Array String :=
-  (directories directory).flatMap fun held =>
-    markers.map fun marker => if held == "/" then "/" ++ marker else held ++ "/" ++ marker
-
 /-- The directory a search from `context` starts in: the context's own, or
 `file`'s for a session started in the editor. -/
 def searchedFrom (context : Context) (file : Option String) : Option String :=
@@ -299,7 +284,8 @@ def plan (backends : Array Registration) (source : Source) : Plan :=
       | some (.marked markers) =>
         if let some directory := searchedFrom context source.directory then
           rows :=
-            rows.push { name := backend.name, context, paths := markerPaths directory markers }
+            rows.push
+              { name := backend.name, context, paths := Place.markerPaths directory markers }
       | none =>
         pure ()
     return if rows.isEmpty then .unserved else .search rows

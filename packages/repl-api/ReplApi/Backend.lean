@@ -50,6 +50,19 @@ def Place.precedence : Place → Nat
   | .configDirectory => 0
   | .marked _ => 1
 
+/-- The paths a marker of `markers` may be at from `start`, in the order
+they are tried: for `start` and each directory above it up to `/`, nearest
+first, each marker in order. A start that is not absolute has none, and
+trailing separators are dropped. The one walk of a `marked` place: the
+REPL's route searches these paths, and a backend's own search for its
+markers (`lean-project`'s lakefile) tries the same. -/
+def Place.markerPaths (start : String) (markers : Array String) : Array String :=
+  if !start.startsWith "/" then #[]
+  else
+    let parts := (start.splitOn "/").filter (!·.isEmpty)
+    ((List.range (parts.length + 1)).reverse.toArray.flatMap fun count =>
+      markers.map fun marker => "/" ++ "/".intercalate (parts.take count ++ [marker]))
+
 /-- What a backend says of itself: plain data, which the REPL lists. -/
 structure Registration where
   /-- Its name, which a choice finds it by. -/

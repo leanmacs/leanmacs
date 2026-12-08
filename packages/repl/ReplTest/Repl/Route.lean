@@ -12,7 +12,8 @@ buffer and one of another language. A file under the config directory is
 sent to the config directory's backend, though it holds a lakefile and
 though the project's backend is registered first, with no search (the
 precedence rule); a file elsewhere is searched for a lakefile from its
-context's directory up to `/`; a buffer of another language, of none or
+context's directory, at the paths repl-api's walk gives
+(`Place.markerPaths`, pinned by `ReplApiTest.backendChecks`); a buffer of another language, of none or
 with no file goes nowhere; a candidate whose context the sending command
 could not find is skipped; an empty config directory holds nothing; a
 search's job reads back as itself through its arguments; and sends are
@@ -81,17 +82,14 @@ def routeChecks : List Check :=
         saw (atRoot == .chosen "editor-like" .editor && below == .chosen "editor-like" .editor)
             s!"{(repr atRoot).pretty}, {(repr below).pretty}" },
     { name :=
-        "repl-mode phase 10 criterion 3: a file outside the config directory is searched for a lakefile from its context's directory up to /, nearest first, lakefile.lean before lakefile.toml"
+        "repl-mode phase 10 criterion 3: a file outside the config directory is searched for its backend's markers from its context's directory, the paths repl-api's walk gives"
       run := do
         let planned := plan all (leanIn "/work/example/src")
         saw
             (planned ==
               .search
                 #[{ name := "project-like", context := .directory "/work/example"
-                    paths :=
-                      #["/work/example/lakefile.lean", "/work/example/lakefile.toml",
-                        "/work/lakefile.lean", "/work/lakefile.toml", "/lakefile.lean",
-                        "/lakefile.toml"] }])
+                    paths := Place.markerPaths "/work/example" lakefiles }])
             (repr planned).pretty },
     { name :=
         "a marked backend whose session starts in the editor is searched for from the file's own directory"
@@ -105,9 +103,7 @@ def routeChecks : List Check :=
             (planned ==
               .search
                 #[{ name := "editor-marked", context := .editor
-                    paths :=
-                      #["/a/b/lakefile.lean", "/a/b/lakefile.toml", "/a/lakefile.lean",
-                        "/a/lakefile.toml", "/lakefile.lean", "/lakefile.toml"] }])
+                    paths := Place.markerPaths "/a/b" lakefiles }])
             (repr planned).pretty },
     { name :=
         "repl-mode phase 10 criterion 5: a buffer of another language, of no language, or with no file is sent nowhere, and a backend that serves no source buffer is never a candidate"
@@ -138,9 +134,7 @@ def routeChecks : List Check :=
             (editorRefused ==
                 .search
                   #[{ name := "project-like", context := .directory "/config"
-                      paths :=
-                        #["/config/lakefile.lean", "/config/lakefile.toml", "/lakefile.lean",
-                          "/lakefile.toml"] }] &&
+                      paths := Place.markerPaths "/config" lakefiles }] &&
               projectRefused == .unserved)
             s!"{(repr editorRefused).pretty}, {(repr projectRefused).pretty}" },
     { name :=

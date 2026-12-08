@@ -1,4 +1,5 @@
 import Editor.Job.Model
+import ReplApi.Backend
 import ReplLeanProject.Lakefile
 import ReplLeanProjectTest.Check
 
@@ -6,8 +7,9 @@ import ReplLeanProjectTest.Check
 # Tests: `ReplLeanProject/Lakefile.lean`
 
 `lakefileChecks`: where a session's repl runs. The candidates, pure, are
-each directory's `lakefile.lean` then its `lakefile.toml`, from the start
-up to `/`; and `find`, run on the job port's model over a file model,
+repl-api's walk of a marked place (`ReplApi.Place.markerPaths`, whose
+order and edges `ReplApiTest.backendChecks` pins) over `lakefile.lean` then
+`lakefile.toml`; and `find`, run on the job port's model over a file model,
 answers the nearest lakefile's directory, `lakefile.lean` and
 `lakefile.toml` alike, none where there is none, and passes over a
 directory named `lakefile.lean`.
@@ -39,27 +41,14 @@ def lakeDirectories : List System.FilePath :=
 /-- The checks of finding the nearest lakefile. -/
 def lakefileChecks : List Check :=
   [{  name :=
-        "the candidates are each directory's lakefile.lean then its lakefile.toml, from the start up to /, nearest first"
+        "the candidates are repl-api's marker paths of a lakefile from the start, lakefile.lean before lakefile.toml, as Lake reads them"
       run := do
         let found := Lakefile.candidates "/work/p/src"
-        let expected : Array System.FilePath :=
-          #["/work/p/src/lakefile.lean", "/work/p/src/lakefile.toml", "/work/p/lakefile.lean",
-            "/work/p/lakefile.toml", "/work/lakefile.lean", "/work/lakefile.toml", "/lakefile.lean",
-            "/lakefile.toml"]
-        saw (found == expected) s!"{found}" },
-    { name :=
-        "a start with a trailing separator has the candidates of one without, and / has its own two"
-      run := do
-        let trailing := Lakefile.candidates "/work/p/"
-        let root := Lakefile.candidates "/"
+        let walked := ReplApi.Place.markerPaths "/work/p/src" #["lakefile.lean", "lakefile.toml"]
         saw
-            (trailing == Lakefile.candidates "/work/p" &&
-              root == (#["/lakefile.lean", "/lakefile.toml"] : Array System.FilePath))
-            s!"{trailing} {root}" },
-    { name := "a start that is not absolute has no candidates"
-      run := do
-        let found := Lakefile.candidates "work/p"
-        saw found.isEmpty s!"{found}" },
+            (Lakefile.names == #["lakefile.lean", "lakefile.toml"] &&
+              found == walked.map System.FilePath.mk)
+            s!"{found}" },
     { name :=
         "find answers the directory of the nearest lakefile: a lakefile.toml above the start, and the start's own over one further up"
       run := do
