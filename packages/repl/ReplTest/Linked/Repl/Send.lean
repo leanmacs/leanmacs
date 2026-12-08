@@ -45,6 +45,11 @@ config directory is `/config`, which holds `init.lean` and a generated
   history, in the order they were sent.
 - **The keys**: opening `Main.lean` gives its buffer the minor mode
   `repl-source`, and opening `v.rs` does not.
+- **Nothing to send, no region, a block**: `repl-send-line` on `Main.lean`'s
+  blank last row says `nothing to send`, and `repl-send-region` with a
+  collapsed cursor `no region`, each opening no REPL, changing no buffer and
+  ordering nothing; a block over two rows (`test-select-block`) is sent as
+  each row's part of the rectangle, a line break between them.
 
 The root, `ReplTest/Linked.lean`, runs them.
 -/
@@ -141,6 +146,13 @@ def focusedProbe : String :=
 def mainProbe : String :=
   "test-probe-main"
 
+/-- The check's command that sets the focused view's selection to one block
+range, a rectangle from the byte its first word names, the anchor, to the
+byte its second names, the head: what `C-v` and a motion leave under the
+Vim scheme, which the stage does not run. -/
+def blockName : String :=
+  "test-select-block"
+
 /-- What a context is in the probe's words. -/
 def contextWords : Context → String
   | .editor => "editor"
@@ -179,7 +191,11 @@ def sendPackage : Package :=
       commandWith mainProbe fun _ => do
           let some id := (← editorState).findFile mainPath | message "main: none"
           let some buffer := (← editorState).buffer? id | message "main: none"
-          message s!"main: {rowsText (← buffer.text.read)}" }
+          message s!"main: {rowsText (← buffer.text.read)}"
+      commandWith blockName fun call => do
+          let some [anchor, head] := (wordsOf call).mapM String.toNat? | return
+          discard <| call.target.window.id.select { ranges := #[⟨anchor, head⟩], shape := .block }
+      exCommand blockName blockName (takes := .text) }
 
 /-- Runs `check` on a stage for the send checks (the module docs): the
 stage's files, or those without the project's lakefile when `lakefile` is
@@ -407,6 +423,48 @@ def sendChecks (context : HostContext) : List Check :=
           visit session sourcePath
           let rust ← probed session focusedProbe
           saw (main == s!"focused: Main.lean [{Repl.Send.modeName}]" && rust == "focused: v.rs []")
-              s!"{main}; {rust}" }]
+              s!"{main}; {rust}" },
+    { name :=
+        "repl-send-line on a blank line of a project's Lean file says there is nothing to send, opens no REPL and changes no buffer"
+      run :=
+        withSend context fun session fake => do
+          visit session mainPath
+          let buffers ← probed session buffersProbe
+          unless ← cursorAt session (mainRowStart 3) do
+            return false
+          let echo ← ranAfter session Repl.Send.lineName
+          let transcripts ← probed session transcriptsProbe
+          saw
+              (echo == "repl-send-line: nothing to send" && transcripts == "transcripts: " &&
+                (← probed session buffersProbe) == buffers &&
+                (← ordersOf fake).isEmpty)
+              s!"{echo}; {transcripts}" },
+    { name :=
+        "repl-send-region with a collapsed cursor says there is no region, opens no REPL and changes no buffer"
+      run :=
+        withSend context fun session fake => do
+          visit session mainPath
+          let buffers ← probed session buffersProbe
+          unless ← cursorAt session 1 do
+            return false
+          let echo ← ranAfter session Repl.Send.regionName
+          let transcripts ← probed session transcriptsProbe
+          saw
+              (echo == "repl-send-region: no region" && transcripts == "transcripts: " &&
+                (← probed session buffersProbe) == buffers &&
+                (← ordersOf fake).isEmpty)
+              s!"{echo}; {transcripts}" },
+    { name :=
+        "repl-send-region over a block of two rows sends each row's part of the rectangle, joined by a line break"
+      run :=
+        withSend context fun session fake => do
+          discard <| sendLineOf session mainPath
+          stepTurn session fake fakeProject.name
+          unless ← exStepped session s!"{blockName} 1 {mainRowStart 1 + 8}" do
+            return false
+          let echo ← ranAfter session Repl.Send.regionName
+          stepTurn session fake fakeProject.name
+          let block := firstObject ++ "\n" ++ "{\"b\": [{"
+          saw ((← sentInputs fake) == #[mainLine 0, block]) s!"{echo}; {← sentInputs fake}" }]
 
 end ReplTest.Linked

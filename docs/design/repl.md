@@ -1320,7 +1320,9 @@ a stepped stage over repl-api's fake, with two fake backends shaped like
 the real ones and the syntax model's JSON grammar standing in for Lean's,
 in `ReplTest.Linked.sendChecks`: a region, no declaration at point, the
 two places, the config directory's lakefile, a buffer no backend serves and
-a Lean file under no lakefile, a send with none running, and two sends
+a Lean file under no lakefile, a send with none running, a blank line
+(`nothing to send`) and a collapsed cursor (`no region`) changing nothing,
+a block over two rows sent as its rows joined by a line break, and two sends
 whose searches finish in the opposite order (the file fake holds the
 first's stamp until the second has been delivered) reaching the REPL in
 the order they were sent. The
