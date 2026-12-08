@@ -29,7 +29,8 @@ session's child starts, the env carried from input to input, an error as a
 diagnostic, and a project with no repl (`backendChecks`, AC2 to AC5); and
 the child's, in `ReplLeanProjectTest/Linked/ReplLeanProject/Child.lean`:
 an interrupt's reset onto a new child and a stop's kill (`childChecks`,
-AC6 to AC9). They are handed the context of a harness of
+AC6 to AC9), and a ready child that ends, or whose read or write fails,
+partway through a turn (`lostChecks`). They are handed the context of a harness of
 hosts over the real elaborator (`Editor.Test.Linked.HostContext.run`), on
 the config base `Editor` alone, since no stage elaborates a config, with
 the packages this Lake package hands a set's editor (`setPackages`). It
@@ -46,7 +47,8 @@ def ReplLeanProjectTest.Linked.checks (context : Editor.Test.Linked.HostContext)
     List ReplLeanProjectTest.Check :=
   ReplLeanProjectTest.Linked.contractChecks context ++
     ReplLeanProjectTest.Linked.backendChecks context ++
-    ReplLeanProjectTest.Linked.childChecks context
+    ReplLeanProjectTest.Linked.childChecks context ++
+    ReplLeanProjectTest.Linked.lostChecks context
 
 /-- The root's check set (`Editor.CheckGroup`): its checks (`checks`), over
 the harness's context, in a plain group, since it holds no module of the

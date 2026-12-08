@@ -1135,9 +1135,11 @@ the registration in the package's `lake test`
 `serviceChecks`, `packageChecks`); repl-api's contract over the scripted
 repl (`ReplLeanProjectTest.Linked.contractChecks`), where a session's child
 starts, the env carried from input to input, an error as a diagnostic and
-a project with no repl (`backendChecks`), and the reset and the stop
-(`childChecks`) in its linked test, on stepped stages over the file and
-process fakes. The fixture
+a project with no repl (`backendChecks`), the reset and the stop
+(`childChecks`), and a ready child that exits, or whose read or write
+fails, partway through a turn, ending the session lost in words built from
+how it ended and its standard error's tail (`lostChecks`), in its linked
+test, on stepped stages over the file and process fakes. The fixture
 `packages/repl-lean-project/tests/headless/project-eval` opens a file of a
 fixture project, `:repl lean-project` in it, sends `import Fixture` with
 `:repl-send` and `#eval foo` with `RET`, and shows `42` as output under

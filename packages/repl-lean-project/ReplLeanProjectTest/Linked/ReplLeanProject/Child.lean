@@ -25,6 +25,19 @@ being written, when the interrupt or the stop comes.
 - **AC9**: a stop of a session whose child is ready, and one with a turn in
   flight, ends the session (the turn interrupted first), kills the child,
   and no child is started after it.
+- **A ready child that fails** (`lostChecks`, each on a stage of its own
+  over one scripted child that answers the probe): one that exits partway
+  through a turn (`exitsMidTurn`), one whose read the process fake fails
+  (`readFailsMidTurn`), and one that refuses the command's write, which the
+  job reads on past to the child's end (`refusesWrite`). Each ends the turn
+  failed and then the session failed, with an error item, all three in the
+  same words, `ReplLeanProject.lost`'s over how the child ended (its exit
+  status, or the read's failure) and its standard error's tail; the process
+  fake started the command once and holds no child after. The scripted repl
+  reads a command by echoing it to its standard error (`awaitCommand`), so
+  the tail the user is shown holds each command it read, its JSON line and
+  the blank line after it (`echoedProbe`, `echoedEval`), before the child's
+  own line: the checks pin that, as the tail really holds it.
 -/
 
 namespace ReplLeanProjectTest.Linked
@@ -80,6 +93,116 @@ def writtenTo (fakes : Stage.Fakes) (text : String) : IO (Array Nat) := do
       | (_, .write child bytes) =>
         if String.fromUTF8? bytes == some text then some child.number else none
       | _ => none
+
+/-- An event in words as `describedEvent` says it, a failed turn's end and a
+failed session's end with the words they carry. -/
+def withWords : ReplApi.Event → String
+  | .turnEnded (.failed words) => s!"failed {words}"
+  | .ended (.failed words) => s!"ended failed {words}"
+  | event => describedEvent event
+
+/-- Starts a session in the project, sends it `#eval 1`, and reads its events
+to the session's end, which it reaches by itself, each with its words
+(`withWords`). -/
+def lostTurn (backend : ReplApi.Backend) : JobM String := do
+  let session ← started backend
+  match ← backend.order session (.input "#eval 1") with
+  | .error refusal =>
+    throw s!"the input was refused: {refusal.describe}"
+  | .ok () =>
+    let events ← takeUntil backend session fun event => event matches .ended _
+    return "; ".intercalate (events.map withWords).toList
+
+/-- The lines a scripted child's `awaitCommand` echoes to its standard error
+as it reads the probe: the command's line and the blank line after it
+(`ReplLeanProjectTest/Support/Replies.lean`). -/
+def echoedProbe : List String :=
+  ["{\"cmd\":\"\"}", ""]
+
+/-- The lines `awaitCommand` echoes for `#eval 1`. -/
+def echoedEval : List String :=
+  ["{\"cmd\":\"#eval 1\"}", ""]
+
+/-- A repl that answers the probe, reads `#eval 1`, writes
+`repl: out of memory` to its standard error and exits with status 134,
+before it answers. -/
+def exitsMidTurn : Process.StreamScript :=
+  { command := ReplLeanProject.command project
+    steps :=
+      (awaitCommand.push (.write .out probeReply.toUTF8) ++ awaitCommand).push
+        (.write .err "repl: out of memory\n".toUTF8)
+    exit := .code 134 }
+
+/-- A repl that answers the probe, reads `#eval 1`, writes `elaborating` to
+its standard error, then waits for a second command that is never written:
+the process fake answers the job's next read with a failure, as nothing can
+ever answer it. -/
+def readFailsMidTurn : Process.StreamScript :=
+  { command := ReplLeanProject.command project
+    steps :=
+      ((awaitCommand.push (.write .out probeReply.toUTF8) ++ awaitCommand).push
+          (.write .err "elaborating\n".toUTF8)) ++
+        awaitCommand }
+
+/-- A repl that answers the probe, closes its own standard input, pauses,
+then writes `closing` to its standard error and exits with status 2: the
+write of `#eval 1` is refused while it pauses, and the job reads on to its
+end. -/
+def refusesWrite : Process.StreamScript :=
+  { command := ReplLeanProject.command project
+    steps :=
+      awaitCommand ++
+        #[.write .out probeReply.toUTF8, .closesInput, .pause 1, .write .err "closing\n".toUTF8]
+    exit := .code 2 }
+
+/-- Runs `lostTurn` on a stage whose one child is `child`, steps to rest, and
+hands `check` what it said, unquoted, with every command the process fake
+started and every child it still holds. -/
+def onLost (context : HostContext) (child : Process.StreamScript)
+    (check : String → Array Process.Command → Nat → IO Bool) : IO Bool :=
+  withProjectStage context [(checkName, lostTurn)] #[child] fun session fakes => do
+    let echo ← ranAfter session checkName
+    session.step
+    let model ← fakes.services.processes.model
+    check echo model.started model.children.size
+
+/-- What `lostTurn` says of a session whose ready child ended, for `words`:
+the turn starts, then the error item, the turn's end and the session's end,
+each with the words `lost` builds from `words`. -/
+def lostEvents (words : String) : String :=
+  let text := ReplLeanProject.lost project words
+  s!"{checkName}: started; error {text}; failed {text}; ended failed {text}"
+
+/-- The checks of the job that owns a session's child once it is ready and
+then fails: the pump's failure branches after `ready`. -/
+def lostChecks (context : HostContext) : List Check :=
+  let command := ReplLeanProject.command project
+  [{  name :=
+        "repl-mode phase 9: a ready child that exits partway through a turn ends the turn and the session lost, in words built from its exit status and its standard error's tail (the echoed probe and command, then its own line), and nothing else starts"
+      run :=
+        onLost context exitsMidTurn fun echo starts live => do
+          let tail := "\n".intercalate (echoedProbe ++ echoedEval ++ ["repl: out of memory"])
+          let expected := lostEvents s!"it exited with status 134; its standard error ended: {tail}"
+          saw (echo == expected && starts == #[command] && live == 0)
+              s!"{echo}, started {repr starts}, live {live}" },
+    { name :=
+        "repl-mode phase 9: a read of a ready child that fails partway through a turn ends the turn and the session lost, in the read's failure and its standard error's tail, and nothing else starts"
+      run :=
+        onLost context readFailsMidTurn fun echo starts live => do
+          let tail := "\n".intercalate (echoedProbe ++ echoedEval ++ ["elaborating"])
+          let failure :=
+            (ProcessError.failed "the model's child waits for input that is never written").describe
+          let expected := lostEvents s!"{failure}; its standard error ended: {tail}"
+          saw (echo == expected && starts == #[command] && live == 0)
+              s!"{echo}, started {repr starts}, live {live}" },
+    { name :=
+        "repl-mode phase 9: a write a ready child refuses reads on to the child's end, and ends the turn and the session lost, in words built from its exit status and its standard error's tail (the echoed probe, then its own line), and nothing else starts"
+      run :=
+        onLost context refusesWrite fun echo starts live => do
+          let tail := "\n".intercalate (echoedProbe ++ ["closing"])
+          let expected := lostEvents s!"it exited with status 2; its standard error ended: {tail}"
+          saw (echo == expected && starts == #[command] && live == 0)
+              s!"{echo}, started {repr starts}, live {live}" }]
 
 /-- The checks of the job that owns a session's child. -/
 def childChecks (context : HostContext) : List Check :=

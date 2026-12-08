@@ -18,8 +18,9 @@ stepped stages over the file and process fakes, its children a scripted
 repl (`ReplLeanProjectTest/Support/Replies.lean`): repl-api's contract
 (`contractChecks`), where a session's child starts, the env carried from
 input to input, an error as a diagnostic, and a project with no repl
-(`backendChecks`), and an interrupt's reset onto a new child and a stop's
-kill (`childChecks`). No check runs a real repl.
+(`backendChecks`), an interrupt's reset onto a new child and a stop's kill
+(`childChecks`), and a ready child that exits, or whose read or write
+fails, partway through a turn (`lostChecks`). No check runs a real repl.
 
 Its headless fixture, `tests/headless/project-eval`, opens a file of a
 fixture Lake project and a REPL of `lean-project` in it, run stepped by
