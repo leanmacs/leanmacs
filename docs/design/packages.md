@@ -48,7 +48,7 @@ host registers one are in [lean-runtime.md](lean-runtime.md), "Packages".
 **No feature is in the core's Lake package** (`lean/lakefile.lean`, the
 package `editor-core`): it registers no `Package` and has no entry module
 ("A package's entry module", below). The default package set
-(`packages/lakefile.toml`) requires the core and thirty-five default
+(`packages/lakefile.toml`) requires the core and thirty-six default
 packages, in this order, each with the interface packages it requires:
 
 1. `ex` (`ex-api`, `buffers-api`, `shell-api`), `frame-commands`
@@ -108,7 +108,12 @@ packages, in this order, each with the interface packages it requires:
     which evaluates Lean on an environment of the config in force, inside
     the editor's own interpreter, through the core's evaluation port, the
     repl-mode roadmap's phase 8 ([repl.md](repl.md), "The Lean editor
-    backend").
+    backend");
+14. `repl-lean-project` (`repl-api`), the REPL's backend `lean-project`,
+    which runs leanprover-community/repl as `lake env repl` in the
+    directory of the nearest lakefile, one child a session owned by a keyed
+    job, the repl-mode roadmap's phase 9 ([repl.md](repl.md), "The Lean
+    project backend").
 
 Each has a directory under `packages/`, as each of the twenty-one interface
 packages has. "The module map", below, lists them with what each
@@ -1100,7 +1105,7 @@ by the same gate tasks as the core, through `tools/package-set.sh <step>
   package's commands, stops at the first that fails and passes its exit
   status through, and decides nothing of its own.
 - **The gate gives the steps the fixture set**, which requires the default
-  set. So the default packages, the thirty-five default packages and the
+  set. So the default packages, the thirty-six default packages and the
   twenty-two interface packages, are tested, built, formatted and run
   through it. The default set's own
   `editor` and `fixture-test` are built beside it, for the standing
@@ -2393,7 +2398,7 @@ guide quotes.
 
 | Path | What |
 |---|---|
-| `tests/packages/lakefile.toml` | The fixture set, `fixture-set`: it requires `greeting-loud`, then `greeting-api`, then `echo`, then the default set, and through it the thirty-five default packages and the twenty-two interface packages, then the opt-in packages `agents-api` and `acp` (below), after the default set so that `acp`'s ex names register after the default packages', as the default packages' fixtures, which this set's harness runs too, list them, then the opt-in interface package `lsp-api` (below), which registers nothing, then its implementation `lsp` (below), which brings its service and runs the language sessions, then `word-count`, then `repl-fakes` |
+| `tests/packages/lakefile.toml` | The fixture set, `fixture-set`: it requires `greeting-loud`, then `greeting-api`, then `echo`, then the default set, and through it the thirty-six default packages and the twenty-two interface packages, then the opt-in packages `agents-api` and `acp` (below), after the default set so that `acp`'s ex names register after the default packages', as the default packages' fixtures, which this set's harness runs too, list them, then the opt-in interface package `lsp-api` (below), which registers nothing, then its implementation `lsp` (below), which brings its service and runs the language sessions, then `word-count`, then `repl-fakes` |
 | `tests/packages/greeting-api/` | The interface package `greeting-api` (`keywords = ["editor-interface"]`): the name `greeting-reply` (`GreetingApi.replyName`) and every name it declares (`GreetingApi.names`); in its test library, the fake `GreetingApiTest.fake` and the contract check `GreetingApiTest.contractChecks`, and its test driver, which holds the fake to the contract and shows the contract refuse a package that lacks or misspells the name. It has no entry module and registers nothing |
 | `tests/packages/greeting/` | The Lake package `greeting`, an implementation of `greeting-api`: the commands `greeting-hello` and `greeting-reply` (`Greeting.lean`), the second under `GreetingApi.replyName`, its entry module, its test driver (`GreetingTest/Model.lean`, which runs `GreetingTest/Greeting.lean` and greeting-api's contract check), its linked test (`GreetingTest/Linked.lean`, with the config it loads in `tests/linked/config`) and the fixture `tests/headless/hello` |
 | `tests/packages/greeting-loud/` | The Lake package `greeting-loud`, which requires `greeting`, to register after it, and `greeting-api`, and registers `greeting-reply` again with another text, by the name `greeting-api` declares. It imports nothing of `greeting`; its tests use greeting-api's fake. Its test driver and the fixture `tests/headless/reply` |
@@ -2488,7 +2493,7 @@ formatter's host and lean-deny's host.
 `lean/lean-toolchain` is the one pin every task reads: every Lake command
 runs in `lean/`, naming another root with `--dir`. **Each Lake root outside
 `lean/` links its `lean-toolchain` to it**, a relative symbolic link (the
-default set and its fifty-seven packages, the thirty-five default
+default set and its fifty-eight packages, the thirty-six default
 packages and the twenty-two interface packages, the fixture set and its
 four packages, the writing guide's example package `word-count`, the
 empty set, the user-set fixture `tests/user-sets/hello-init`, the
@@ -5190,7 +5195,7 @@ points it registers at and reads, and the names it declares or reaches.
 | `repl-api` | interface | `buffers-api` | none | none | declares the point `ReplApi.Backend`, a choice by name (`ReplApi.Backend.named`, an `Extension.named`, and `ReplApi.Backend.registered`, which lists each name once, at its first place, with its latest value), a session's vocabulary (its start and resume, the orders `input`, `interrupt` and `stop`, the completion query, and items keyed by id of plain text, Markdown or rich text, added, appended to or replaced, in turns, with a status and an end), the protocol's model, the fake backend with its package service `repl-fake` and its backend value, and the contract every backend runs, on the fake's pure model and in jobs, and the arguments codec a session's values cross to the editor thread through (`ReplApi/Arguments.lean`); the open request (`ReplApi.Open`, `ReplApi.open`, which runs `repl-open` by name and answers the buffer made or an `OpenRefusal`, which `repl-open` hands back through the unscoped store `repl-api-open-answer` with `ReplApi.answerOpen`) and the names of the REPL's commands another package runs, the fold-key layout of a REPL buffer (`ReplApi.Layout`), a start's buffer and opener's tag, and a backend's `urlCommand`; its test library publishes the open fake (`ReplApiTest.OpenFake`, which registers `repl-open`, every name of `ReplApi.runNames`, keeping each run, its jobs and a `BuffersApi.Closing` value, for which it requires `buffers-api`) and the open contract |
 | `repl` | implementation | `repl-api`, `buffers-api`, `evil-api` | `BuffersApi.Closing` | `ReplApi.Backend` (also its registration's `minorMode`, given to the backend's buffers, and `urlCommand`, which its items' URLs run) | registers the commands `repl`, `repl-open` (the open request `ReplApi.open` runs, answered with `ReplApi.answerOpen`), `repl-send` (with a text, or the region), `repl-interrupt`, `repl-restart`, `repl-clear`, `repl-activate`, the history walk, the turn keys and `repl-goto-input`, the jobs `repl-session` and `repl-order`, and the mode `repl`, whose `C-n` and `C-p` are tuned for `EvilApi.schemeName`; keeps each REPL's record in the unscoped store `repl-sessions` through `repl-api`'s arguments codec, what each REPL's buffer shows, each piece's key and extent, in `repl-shown`, and each backend's history in `repl-history`, kept across a restart; draws Markdown items rendered, and rich items' folds and links, for the core's folds and links modes; draws the faces `repl.` |
 | `repl-lean-editor` | implementation | `repl-api` | `ReplApi.Backend` (`lean-editor`) | none | registers the backend `lean-editor` (`ReplLeanEditor/Backend.lean`), the command `repl-lean-evaluate` its order job posts an input's evaluation to, and the jobs `repl-lean-evaluate` and `repl-lean-result` (`ReplLeanEditor/Evaluate.lean`), and brings the service `repl-lean-editor` written in Lean (`ReplLeanEditor/Service.lean`), which holds every session behind one reference; a session's pure rules (`ReplLeanEditor/Session.lean`): its slot and generation, its turns and queued events, one evaluation out at a time, a reload's fresh start with its note, and all-or-nothing outcomes over the core's evaluation port (`Editor.Evaluation`) |
-| `repl-lean-project` | implementation | `repl-api` | none | none | brings the service `repl-lean-project` written in Lean (`ReplLeanProject/Service.lean`), which holds every session behind one reference, its `next` and its child's `take` long polls; the repl's wire format for the backend `lean-project` (`ReplLeanProject/Protocol.lean`): leanprover-community/repl's JSON commands, the framing of its answers into blocks, their decoding into an env and messages over the core's JSON reader (`Editor.Json`), and the tail of a child's standard error; and finding the nearest lakefile (`ReplLeanProject/Lakefile.lean`), `lakefile.lean` then `lakefile.toml`, from a session's directory up to `/`; and a session's pure rules (`ReplLeanProject/Session.lean`): its child's epoch and state, the env of its last successful input carried to the next, all-or-nothing answers, a reset on an interrupt with its note, and a child's failure ending the session with words naming its directory |
+| `repl-lean-project` | implementation | `repl-api` | `ReplApi.Backend` (`lean-project`) | none | registers the backend `lean-project` (`ReplLeanProject/Backend.lean`), started in a directory and run in that of the nearest lakefile, the command `repl-lean-project-start` that starts a session's child under the session's key, and the job `repl-lean-project-child` that owns the child, `lake env repl`, writing each command and reading its answer (`ReplLeanProject/Child.lean`), and brings the service `repl-lean-project` written in Lean (`ReplLeanProject/Service.lean`), which holds every session behind one reference, its `next` and its child's `take` long polls; the repl's wire format for the backend `lean-project` (`ReplLeanProject/Protocol.lean`): leanprover-community/repl's JSON commands, the framing of its answers into blocks, their decoding into an env and messages over the core's JSON reader (`Editor.Json`), and the tail of a child's standard error; and finding the nearest lakefile (`ReplLeanProject/Lakefile.lean`), `lakefile.lean` then `lakefile.toml`, from a session's directory up to `/`; and a session's pure rules (`ReplLeanProject/Session.lean`): its child's epoch and state, the env of its last successful input carried to the next, all-or-nothing answers, a reset on an interrupt with its note, and a child's failure ending the session with words naming its directory |
 
 Four first-party packages live under `packages/` and have no row, as they
 are not of the default set: the agents packages, opt-in (owner decision,

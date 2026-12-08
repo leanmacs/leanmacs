@@ -29,8 +29,8 @@ The root module that names the packages is generated into
 `packages/.lake/build/root/EditorSetRoot.lean`; delete it and the next
 build writes it again. Beside the editor the build writes
 `editor.oleans`, the directories the `.olean` files of the set's packages
-are in, for the default set the core's and those of its fifty-seven
-packages, the thirty-five default packages and the twenty-two interface packages,
+are in, for the default set the core's and those of its fifty-eight
+packages, the thirty-six default packages and the twenty-two interface packages,
 which the editor run directly reads and searches, all of them, to find the
 modules config is elaborated on (`lean/Editor/ModuleLookup.lean`): its
 set's base, `Editor` and then the entry module of each default package. `editor demo` shows the build works:

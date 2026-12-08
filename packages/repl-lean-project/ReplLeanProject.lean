@@ -1,5 +1,4 @@
-import ReplLeanProject.Lakefile
-import ReplLeanProject.Service
+import ReplLeanProject.EditorPackage
 
 /-!
 # The Lean project backend
@@ -13,5 +12,11 @@ project backend"). Its modules:
 - `ReplLeanProject/Lakefile.lean`: finding the nearest lakefile;
 - `ReplLeanProject/Session.lean`: a session's pure rules;
 - `ReplLeanProject/Service.lean`: the service `repl-lean-project`, which
-  holds every session behind one reference.
+  holds every session behind one reference;
+- `ReplLeanProject/Child.lean`: the job that owns a session's child, and
+  the command that starts it;
+- `ReplLeanProject/Backend.lean`: the backend, its registration and its
+  operations;
+- `ReplLeanProject/Compiled.lean`: the `Package` value;
+- `ReplLeanProject/EditorPackage.lean`: the entry module.
 -/

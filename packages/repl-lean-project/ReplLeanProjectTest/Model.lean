@@ -1,4 +1,5 @@
 import ReplLeanProjectTest.Check
+import ReplLeanProjectTest.ReplLeanProject.Backend
 import ReplLeanProjectTest.ReplLeanProject.Lakefile
 import ReplLeanProjectTest.ReplLeanProject.Protocol
 import ReplLeanProjectTest.ReplLeanProject.Service
@@ -17,14 +18,18 @@ imports the test modules and runs their checks:
 - `sessionChecks`: a session's pure rules (`ReplLeanProject/Session.lean`);
 - `serviceChecks`: the service `repl-lean-project` that holds the sessions
   (`ReplLeanProject/Service.lean`): its codec, its long polls, and the job
-  port's package contract over the stepped runner's pump.
+  port's package contract over the stepped runner's pump;
+- `packageChecks`: the package's registrations and the starts the backend
+  refuses before it asks the service (`ReplLeanProject/Backend.lean`,
+  `ReplLeanProject/Compiled.lean`).
 -/
 
 /-- Every check of the test driver, in the order they run. -/
 def ReplLeanProjectTest.checks : List ReplLeanProjectTest.Check :=
   ReplLeanProjectTest.protocolChecks ++ ReplLeanProjectTest.lakefileChecks ++
     ReplLeanProjectTest.sessionChecks ++
-    ReplLeanProjectTest.serviceChecks
+    ReplLeanProjectTest.serviceChecks ++
+    ReplLeanProjectTest.packageChecks
 
 /-- Runs the checks and prints each that failed; the exit status is 1 when
 one did. -/
