@@ -24,7 +24,11 @@ text of the syntax model's JSON grammar whose text objects query captures
 each object of an array as `declaration.outer`: a head on a top-level
 object's first byte, inside the object nested in it and on its last byte
 answers exactly that object's text, and a head on the comma between two
-objects, or in a text with no tree, answers none. The test driver's root, `ReplTest/Model.lean`, runs them.
+objects, or in a text with no tree, answers none. And the command's send
+(`Declaration.send`), its delivery a stub that makes a text of what it is
+handed: it hands on exactly the declaration at the primary range's head,
+with the anchor in another object or the primary range not the first, and
+nothing at a comma or with no selection. The test driver's root, `ReplTest/Model.lean`, runs them.
 -/
 
 namespace ReplTest
@@ -67,10 +71,37 @@ private def declarationsAt (heads : List Nat) (parsed : Bool := true) :
   | (.ok answered, _) => some answered
   | (.error _, _) => none
 
+/-- What `repl-send-declaration`'s send (`Declaration.send`) hands on from
+`selection` over `objectsText`, on the editor's models with the JSON
+grammar and the objects query as `declarationsAt` enters them, its
+delivery a stub that makes a text of what it is handed (`makes`): the
+texts it made, in order. -/
+private def declarationSent (selection : Option Selection) : Array String :=
+  let command : EditorM Unit := do
+    let text ← createText objectsText
+    Highlight.enter "json-objects" text
+        { grammar := "json", highlights := some SyntaxTreeModel.highlights
+          textObjects := some "(array (object) @declaration.outer)" }
+    Repl.Send.Declaration.send text selection makes
+  (textsOf command).extract 1
+
 /-- The checks of the mode `repl-source` and the send commands'
 registrations. -/
 def sendModeChecks : List Check :=
   [{  name :=
+        "repl-mode phase 10 criterion 2: repl-send-declaration hands on exactly the declaration at the primary range's head, not at its anchor or at another range, and hands on nothing with no selection or no declaration there"
+      run := do
+        let nested := secondStart + ((secondObject.splitOn "{\"c\"").headD "").utf8ByteSize
+        let fromFirst := declarationSent (some { ranges := #[⟨1, nested⟩] })
+        let primary :=
+          declarationSent (some { ranges := #[⟨1, 1⟩, ⟨nested, secondStart⟩], primary := 1 })
+        let comma := declarationSent (some { ranges := #[⟨1, secondStart - 3⟩] })
+        let none' := declarationSent none
+        saw
+            (fromFirst == #[secondObject] && primary == #[secondObject] && comma.isEmpty &&
+              none'.isEmpty)
+            s!"{fromFirst}, {primary}, {comma}, {none'}" },
+    { name :=
         "repl-mode phase 10: the mode repl-source's localleader suffixes are r, l and d, to the region, the line and the declaration, each described"
       run := do
         saw

@@ -22,8 +22,9 @@ config directory is `/config`, which holds `init.lean` and a generated
   backend's history.
 - **No declaration at point**: in a file the syntax tree answers no
   declaration for, `repl-send-declaration` sends nothing and says so. Which
-  text a declaration is, is pinned on the editor's models
-  (`ReplTest.sendModeChecks`): the stepped stage's fake syntax service
+  text a declaration is, and that the command hands exactly it on from the
+  primary range's head, is pinned on the editor's models
+  (`ReplTest.sendModeChecks`, over `Declaration.send` with a stub delivery): the stepped stage's fake syntax service
   learns a fresh snapshot's text but not its document, so a capture of a
   snapshot taken after the attach is refused `notAttached` there.
 - **Two places** (criterion 3): a line of `/config/init.lean` goes to a

@@ -26,7 +26,7 @@ if typed.
 - `repl-send-line` (localleader `l`, ex): the head's row, from its start to
   its content's end.
 - `repl-send-declaration` (localleader `d`, ex): the top-level declaration
-  at the head (`Declaration.at`), from the syntax tree's text objects query:
+  at the primary range's head (`Declaration.send`, over `Declaration.at`), from the syntax tree's text objects query:
   the outermost `declaration.outer` capture that holds the head's byte
   (`Declaration.choose`). Every refusal of the syntax tree port is none, and
   with none it says `repl-send-declaration: no declaration at point`.
@@ -337,14 +337,25 @@ def Declaration.at (text : TextId) (head : Nat) : EditorM (Option String) :=
     let some (start, stop) := Repl.Declaration.choose rows head | return none
     return some (← text.slice start stop)
 
-/-- `repl-send-declaration` (the module docs). -/
-def declarationCommand (call : Call) : EditorM Unit := do
-  let some (_, range) ← primary call | message s!"{declarationName}: no declaration at point"
-  match ← Declaration.at call.target.buffer.text range.head with
-  | some text =>
-    route declarationName call text
+/-- What `repl-send-declaration` does with `selection` over `text` (the
+module docs): the declaration at its primary range's head, handed to
+`send`; with no selection or no declaration there, it says there is none
+and hands on nothing. -/
+def Declaration.send (text : TextId) (selection : Option Selection) (send : String → EditorM Unit) :
+    EditorM Unit := do
+  let some range := selection.bind fun held => held.ranges[held.primary]?
+    | message s!"{declarationName}: no declaration at point"
+  match ← Declaration.at text range.head with
+  | some found =>
+    send found
   | none =>
     message s!"{declarationName}: no declaration at point"
+
+/-- `repl-send-declaration` (the module docs): `Declaration.send` over the
+view's selection, handing the declaration to `route`. -/
+def declarationCommand (call : Call) : EditorM Unit := do
+  let selection := (← call.target.window.id.selection).toOption
+  Declaration.send call.target.buffer.text selection (route declarationName call)
 
 /-- What a file's open does: a buffer whose file's language a registered
 backend serves gets the minor mode `repl-source` (the module docs). -/

@@ -1305,8 +1305,10 @@ arguments and the send order's release (`Route.Order`) in
 `ReplTest.routeChecks`; the region and the declaration rule
 in `ReplTest.sourceChecks`; the delivery's transition in
 `ReplTest.recordChecks` (`Record.deliver`); the mode, its keys, the
-registrations and the declaration's text at three heads and none on a
-separator, over the syntax model's JSON grammar on the editor's models, in
+registrations, the declaration's text at three heads and none on a
+separator, and the command's send (`Declaration.send`) handing exactly the
+declaration at the primary range's head to a stub delivery, whatever the
+anchor, over the syntax model's JSON grammar on the editor's models, in
 `ReplTest.sendModeChecks`; the place each backend serves
 in `ReplApiTest.backendChecks` (`Place.precedence`, the field's default,
 and the marked place's walk, `Place.markerPaths`, which the route and
@@ -1325,7 +1327,10 @@ the order they were sent. The
 declaration's text is not checked on the stepped stage: its fake syntax
 service learns a fresh snapshot's text but not its document, so a capture
 of a snapshot taken after the attach is refused `notAttached` there
-(rdm task `fake-syntax-service-snapshot-documents`). `repl-open`'s behaviour through `openNew` is
+(rdm task `fake-syntax-service-snapshot-documents`), so the plan's
+stepped declaration case is replaced by the model check of
+`Declaration.send`; `route`, which it hands to, is the line's and the
+region's and is checked on the stepped stage through them. `repl-open`'s behaviour through `openNew` is
 held by `ReplTest.Linked.openContractChecks`.
 
 ## Ownership
