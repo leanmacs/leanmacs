@@ -29,7 +29,9 @@ it (Q4, `Record.interrupted`), a send or an empty send resumes it (Q5),
 clearing it says how many it held (Q6, `Record.clearQueue`), a restart
 clears it and says so and a session's end pauses it (Q7), a refused input
 pauses it (Q8); an opening's first input is queued and sent once after the
-start (`Record.opening`); a restart keeps the tag and drops the resume; and a paused queue reads back through the arguments,
+start (`Record.opening`); a source buffer's delivery is queued on a
+starting record, sent once after the start, is a send of the text on an
+open one and is refused on an ended one (`Record.deliver`); a restart keeps the tag and drops the resume; and a paused queue reads back through the arguments,
 which refuse the shape before the queue. The test driver's root, `ReplTest/Model.lean`, runs
 them.
 -/
@@ -485,6 +487,37 @@ def recordChecks : List Check :=
               Record.ofArguments? opened.toArguments == some opened &&
               Record.ofArguments? before == none)
             (repr held.toArguments).pretty },
+    { name :=
+        "repl-mode phase 10 criteria 1 and 6: a delivery to a starting record queues the text, sent once by the advance after the start, never before; to an open one it is a send of the text, idle, mid-turn or with the queue paused, which it resumes; and to an ended one it is refused"
+      run := do
+        let blank : Record :=
+          { number := 1, buffer := 0, backend := "fake-project", context := .directory "/w" }
+        let some (queued, early) := accepted? (blank.deliver "first") | saw false "refused"
+        let (sent, now) := (queued.started 1).advance
+        let (_, again) := sent.advance
+        let busy : Record := { opened with turn := .inFlight }
+        let paused : Record :=
+          { (queuing opened ["a"]) with transcript := (queuing opened ["a"]).transcript.pauseQueue }
+        let same (record : Record) :=
+          accepted? (record.deliver "x") == accepted? (record.send (some "x"))
+        let resumed := accepted? (paused.deliver "b")
+        let ended : Record := { opened with phase := .ended "exited" }
+        saw
+            (early.isNone && queued.transcript.queued == #["first"] && now == some "first" &&
+              sent.turn == .pending &&
+              again.isNone &&
+              same opened &&
+              same busy &&
+              same paused &&
+              (accepted? (opened.deliver "x")).any (·.2 == some "x") &&
+              (accepted? (busy.deliver "x")).any
+                (fun (record, now) => now.isNone && record.transcript.queued == #["x"]) &&
+              resumed.any
+                (fun (record, now) =>
+                  now == some "a" && !record.transcript.paused &&
+                    record.transcript.queued == #["b"]) &&
+              refusal? (ended.deliver "x") == some .ended)
+            (repr resumed).pretty },
     { name :=
         "an opening with a first input queues it, sent once by the advance after the start, never before"
       run := do

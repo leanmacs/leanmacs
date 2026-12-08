@@ -15,7 +15,10 @@ Lean on an environment of the config in force, through the core's
 evaluation port ("The Lean editor backend"). The Lean project backend is
 built (phase 9): `lean-project` (`packages/repl-lean-project/`) runs
 leanprover-community/repl as `lake env repl` in the directory of the
-nearest lakefile ("The Lean project backend").
+nearest lakefile ("The Lean project backend"). Send to the REPL is built
+(phase 10): a source buffer's region, line or top-level declaration goes to
+the REPL its backends' registrations route it to, the config directory
+first ("Send to the REPL").
 
 A REPL buffer evaluates what is typed into its input region and shows the
 result above it, as Emacs's `comint` and `ielm` do. It must look and behave
@@ -1146,6 +1149,166 @@ fixture project, `:repl lean-project` in it, sends `import Fixture` with
 `> #eval foo`; it is stepped only, since a session's long poll keeps a
 real host from settling.
 
+## Send to the REPL (phase 10)
+
+A source buffer feeds a REPL as Emacs's send-region commands feed an
+inferior process. The commands are `repl`'s (`packages/repl/Repl/Send.lean`),
+not a backend's: each takes its text, finds the REPL that serves the buffer
+from the backends' data, and hands the text to its session as an input,
+drawn in the transcript and recorded in the backend's history as a typed
+input is.
+
+### The commands and their keys
+
+| Command | Key | Text |
+|---|---|---|
+| `repl-send-region` | localleader `r` | the view's selection, when it is a region: what each range covers, a line break between two (a block's rows) |
+| `repl-send-line` | localleader `l` | the head's row, without its line break |
+| `repl-send-declaration` | localleader `d` | the top-level declaration at the head |
+
+The keys are the minor mode `repl-source`'s locals (`SPC m r`, `SPC m l`,
+`SPC m d` under Vim), so every input scheme reaches them. The hook
+`repl-source` at `files-api`'s `FilesApi.Opened` adds the mode to a buffer
+whose file's language a registered backend serves: the hook reads the
+registrations, and names no language. Each command is an ex command too,
+so it runs by name in any buffer. The text is trimmed, and a blank one is
+refused `<command>: nothing to send`, routing nothing.
+
+A selection is a region when its shape is `line` or `block`, or one of its
+ranges has distinct ends (`Source.isRegion`); otherwise
+`repl-send-region: no region`.
+
+### The routing rule
+
+A registration says which source buffers it serves (`Registration.serves`,
+a `ReplApi.Place`): those whose language is its `language` and which lie
+under the config directory (`.configDirectory`), or in or below a directory
+that holds one of some marker files (`.marked markers`). With `none`, the
+default, it serves none: acp's chat, whose language is `markdown`, is never
+sent a Markdown file. `lean-editor` serves `.configDirectory` and
+`lean-project` `.marked Lakefile.names`, the names its own start searches
+for, so routing and the session's start read one list.
+
+The sending command (`Repl/Route.lean`, pure, and `Send.route`):
+
+1. reads the source: the buffer's language (`Buffer.language`, else
+   `languageOf` of its file), its file's directory, and the config
+   directory, `EditorState.packageSet.config`, none when empty;
+2. takes the candidates: the registered backends that serve some place in
+   the buffer's language, sorted stably by `Place.precedence`, the config
+   directory first, so registration order holds within one precedence;
+3. finds each candidate's context with `contextFor`, as `repl` does (the
+   editor; the workspace's root; or a directory backend's workspace root,
+   else the file's directory), and hands it, or its refusal, to the rule in
+   the source (`Route.Source.contexts`);
+4. plans (`Route.plan`): a buffer that visits no file is served by none,
+   since a place is a place of files; a candidate whose context
+   `contextFor` refused is skipped, since no session of it can be opened from the buffer; a
+   `configDirectory` candidate is chosen at once, with its context, when
+   the file's directory is under the config directory (`Workspace.holds`),
+   and no marker is searched; every `marked` candidate left becomes a row of
+   a search, with the paths a marker may be at from its context's directory
+   (the file's for a session in the editor) up to `/`, nearest first, each
+   marker in order, as `Lakefile.find` tries them; with neither, no REPL
+   serves the buffer.
+
+**The precedence rule.** A config directory is itself a Lake package with a
+generated lakefile ([`lean-runtime.md`](lean-runtime.md), "A config
+directory is a small Lake package"), so a config file lies under a
+lakefile too. The config directory comes first, and a match there is
+decided without a search, so a config file's text goes to `lean-editor`,
+against the running editor, never to `lean-project`.
+
+**The search runs in a job.** A file's stamp is a job's question
+(`Process.firstStamped`, `JobM`), and a command may not wait, so a search
+starts the job `repl-route`, whose arguments are the sending command, its
+view, the buffer's name, the text and the rows (`Route.Job`). It finishes
+with the delivery to the first row a marker is found for, or with
+`<command>: no REPL serves <buffer>`. A start of the job that is refused is
+said as `<command>: <refusal>`.
+
+A buffer no backend serves, of another language, of none, or with no file,
+says `<command>: no REPL serves <buffer>` at once, and nothing changes.
+
+### The delivery
+
+- **A live session**: the latest REPL of the backend and context whose
+  session has not ended, a starting one included, takes the text
+  (`Record.deliver`): on a starting record it is queued, as an open
+  request's first input is, and sent once the session starts; on an open one
+  it is a send of the text (`Record.send`), queued mid-turn, resuming a
+  paused queue. No landing is made, since no REPL view sent it.
+- **None running**: a REPL is opened with no prompt (`openNew`, which
+  `repl-open` uses too), the text its first input, and the echo area says
+  `<command>: started <buffer>`.
+- **Shown** either way by the display rules for the sending command, without
+  the focus: the cursor stays in the source. A window already showing the
+  REPL is reused and keeps its cursor; a new one has its cursor at the
+  region's start, so it follows the output.
+
+### The declaration at point
+
+The rule is `Declaration.choose` (`Repl/Source.lean`, pure): of the text
+objects query's captures round the head, asked of the syntax tree port as
+evil's objects ask (`SyntaxTree.capturesOf`), the rows named
+`declaration.outer` whose range holds the head's byte, and of those the
+outermost, so a nested capture can never shrink it. A refusal of the port
+(no tree, no query, not parsed yet) is no declaration:
+`repl-send-declaration: no declaration at point`. The command uses no
+backend.
+
+Lean's `textobjects.scm` (`packages/languages/grammars/queries/lean/`) is
+the repository's own and holds the one pattern
+`(module (declaration) @declaration.outer)`: the grammar's `declaration`
+node (a `def`, `theorem`, `abbrev`, `instance`, `structure`, `inductive`,
+`example`, `axiom` or `opaque`) as a direct child of the root. `namespace`,
+`section` and `end` are flat siblings in the vendored grammar, so a
+declaration inside a namespace is still one. A command (`#eval`, `#check`)
+is no declaration: send it with the line command (owner question 3's
+default; more patterns can be added to the query later). A doc comment is
+an extra in the grammar, outside the node, so it is not sent. A
+declaration that ends in a layout block, a `where` helper's alternatives
+or a `structure`'s fields, holds the line breaks after it up to the next
+root row, which the send trims. evil's syntax-tree objects read none of
+this name, so `a f` in a Lean buffer finds nothing still.
+
+### Known limits
+
+- A one-cell `v` selection, inclusive with equal ends, reads as no region:
+  send the line instead.
+- A config directory reached through a symlink is compared by the path
+  `packageSet.config` holds, not resolved.
+- A file opened before a backend serving its language is registered (by
+  config, say) gets no `repl-source` keys; the commands still run by name.
+- A lakefile below the workspace root is not found, as phase 9's start
+  does not find it: the search starts at the workspace root.
+- The routing reads one language name: a backend serves the buffers whose
+  language is its `language` exactly.
+
+### Where it is pinned
+
+The rule over hand-made registrations, the precedence and the job's
+arguments in `ReplTest.routeChecks`; the region and the declaration rule
+in `ReplTest.sourceChecks`; the delivery's transition in
+`ReplTest.recordChecks` (`Record.deliver`); the mode, its keys, the
+registrations and the declaration's text at three heads and none on a
+separator, over the syntax model's JSON grammar on the editor's models, in
+`ReplTest.sendModeChecks`; the place each backend serves
+in `ReplApiTest.backendChecks` (`Place.precedence`, the field's default),
+`ReplLeanEditorTest.packageChecks` and `ReplLeanProjectTest.packageChecks`;
+Lean's query over the real grammar in `ContractTest.syntaxFixtureChecks`,
+over `tests/syntax/lean/Declarations.lean`; and the commands end to end on
+a stepped stage over repl-api's fake, with two fake backends shaped like
+the real ones and the syntax model's JSON grammar standing in for Lean's,
+in `ReplTest.Linked.sendChecks`: a region, no declaration at point, the
+two places, the config directory's lakefile, a buffer no backend serves and
+a Lean file under no lakefile, and a send with none running. The
+declaration's text is not checked on the stepped stage: its fake syntax
+service learns a fresh snapshot's text but not its document, so a capture
+of a snapshot taken after the attach is refused `notAttached` there
+(rdm task `fake-syntax-service-snapshot-documents`). `repl-open`'s behaviour through `openNew` is
+held by `ReplTest.Linked.openContractChecks`.
+
 ## Ownership
 
 The input region, the prompt history, the turn movement and the follow
@@ -1261,7 +1424,8 @@ conventions; the owner may revise any of them.
   evaluation port (above).
 - **Phase 9** (built) is the Lean project backend, a project's Lean
   environment through leanprover-community/repl (above).
-- **Phase 10** is send-to-REPL from a source buffer.
+- **Phase 10** (built) is send-to-REPL from a source buffer: the registration's
+  `serves`, the routing rule and the three send commands (above).
 
 ## Open questions
 

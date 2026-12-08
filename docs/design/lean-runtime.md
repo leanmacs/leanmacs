@@ -952,6 +952,11 @@ lean-toolchain       generated when absent
 - **A reload is all-or-nothing**: if any file fails to elaborate (including
   a theorem that no longer holds), an import is refused, or the root's
   `setup` throws, the old config stays.
+- **A send from a config file goes to the editor's REPL.** The generated
+  lakefile makes every config file lie under a lakefile, but the REPL's
+  send commands try the config directory first, so a config file's text is
+  evaluated by `lean-editor` against the running editor, never by
+  `lean-project` ([repl.md](repl.md), "Send to the REPL").
 - **Only the root's `setup` is run.** The editor runs the constant `setup`
   that `init.lean` itself declares. A config file under `Config/` exports
   its programs under names of its own, and the root's `setup` calls them. A

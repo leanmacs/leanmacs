@@ -11,6 +11,9 @@ import ReplTest.Repl.Record
 import ReplTest.Repl.Redraw
 import ReplTest.Repl.Render
 import ReplTest.Repl.Rendered
+import ReplTest.Repl.Route
+import ReplTest.Repl.Send
+import ReplTest.Repl.Source
 import ReplTest.Repl.Transcript
 
 /-!
@@ -46,7 +49,13 @@ imports the test modules and runs their checks:
   to the core's at-point contract (`Repl/Complete/Listed.lean`);
 - `modeChecks`: the mode `repl`, its keys under the Vim scheme's name and
   the test scheme, and what the package registers (`Repl.lean`,
-  `Repl/Compiled.lean`).
+  `Repl/Compiled.lean`);
+- `routeChecks`: where a send from a source buffer goes, and its search
+  job's arguments (`Repl/Route.lean`);
+- `sourceChecks`: the region and the declaration at point a send takes
+  (`Repl/Source.lean`);
+- `sendModeChecks`: the mode `repl-source`, its keys under the Vim
+  scheme's name, and the send commands' registrations (`Repl/Send.lean`).
 
 The buffer itself runs on a stepped stage over repl-api's fake in the
 package's linked test (`ReplTest/Linked.lean`).
@@ -64,7 +73,10 @@ def ReplTest.checks : List ReplTest.Check :=
     ReplTest.recordChecks ++
     ReplTest.completeChecks ++
     ReplTest.listedChecks ++
-    ReplTest.modeChecks
+    ReplTest.modeChecks ++
+    ReplTest.routeChecks ++
+    ReplTest.sourceChecks ++
+    ReplTest.sendModeChecks
 
 /-- Runs the checks and prints each that failed; the exit status is 1 when
 one did. -/

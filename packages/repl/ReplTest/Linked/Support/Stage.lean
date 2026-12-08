@@ -390,15 +390,22 @@ extra`, whose package service `repl-fake` is a fake whose `fake-lean` plays
 `lean` and whose `fake-agent` plays `agent` (`echo` by default). With
 `markdown`, the stage's syntax tree is the fake syntax service over the
 core's Markdown fixtures' canned answers (the module docs). `others` are
-the scripts of the backends a check registers itself, by name. `check` is
-handed the session and the fake. -/
+the scripts of the backends a check registers itself, by name; `files` is
+the file fake's model, the stage's own (`files`) unless another is given;
+and `config` the host's config directory (`PackageSet.Running.config`),
+none unless given. `check` is handed the session and the fake. -/
 def withRepl (context : HostContext) (lean : Fake.Script) (check : Session → Fake → IO Bool)
     (agent : Fake.Script := Fake.echo) (extra : Array Package := #[]) (withBackends : Bool := true)
-    (markdown : Bool := false) (others : Array (String × Fake.Script) := #[]) : IO Bool := do
+    (markdown : Bool := false) (others : Array (String × Fake.Script) := #[])
+    (files : FileModel := files) (config : String := "") : IO Bool := do
   let fake ← Fake.new (#[(fakeLean.name, lean), (fakeAgent.name, agent)] ++ others)
   let stage ←
     Stage.new context context.elaborator (memorySource [])
         { packages := stagePackages extra withBackends }
+  let stage :=
+    { stage with
+      collaborators :=
+        { stage.collaborators with packageSet := { stage.collaborators.packageSet with config } } }
   let stage ← stage.stepped files {} (packageFakes := #[fake.packageFake])
   let stage ←
     if markdown then

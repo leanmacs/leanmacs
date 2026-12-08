@@ -21,8 +21,8 @@ the turn keys. Under `vimNamed` (`ReplTest/Support/Vim.lean`) `C-n` and
 stand-in line motions, and each suffix after the localleader yields its
 command; under the plain test scheme `C-n` and `C-p` yield no REPL command.
 The package registers the history's codec, keeping a history's tree whole,
-and neither the records' nor the walk's; its four jobs, the completion
-source `repl` and the at-point source `repl`; its six ex names;
+and neither the records' nor the walk's; its five jobs, the completion
+source `repl` and the at-point source `repl`; its nine ex names;
 and the closing hook. The test driver's root, `ReplTest/Model.lean`, runs
 them.
 -/
@@ -138,23 +138,25 @@ def modeChecks : List Check :=
       run := do
         saw (Repl.mode.atPoint == ["repl"]) s!"{Repl.mode.atPoint}" },
     { name :=
-        "the package registers the jobs repl-session, repl-order, repl-complete and repl-ask, the source repl and the at-point source repl"
+        "the package registers the jobs repl-session, repl-order, repl-complete, repl-ask and repl-route, the source repl and the at-point source repl"
       run := do
         let registered := Repl.package.registered
         let jobs := registered.jobs.map (·.name)
         saw
-            (jobs == #[Repl.sessionJob, Repl.orderJob, "repl-complete", "repl-ask"] &&
+            (jobs ==
+                #[Repl.sessionJob, Repl.orderJob, "repl-complete", "repl-ask",
+                  Repl.Send.routeJob] &&
               registered.sources.map (·.name) == #["repl"] &&
               registered.atPoints.map (·.name) == #["repl"])
             s!"{jobs}" },
     { name :=
-        "the package's ex names are repl, repl-send, repl-interrupt, repl-restart, repl-clear and repl-clear-queue"
+        "the package's ex names are repl, repl-send, repl-interrupt, repl-restart, repl-clear, repl-clear-queue and the three send commands"
       run := do
         let names := Repl.package.registered.ex.map (·.name)
         saw
             (names ==
               #["repl", "repl-send", "repl-interrupt", "repl-restart", "repl-clear",
-                "repl-clear-queue"])
+                "repl-clear-queue", "repl-send-region", "repl-send-line", "repl-send-declaration"])
             s!"{names}" },
     { name := "the package registers its closing hook at BuffersApi.Closing"
       run := do

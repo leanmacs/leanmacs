@@ -63,6 +63,11 @@ first start resumes and the opener's tag, which every start is handed.
   is taken off and written as a turn waiting for its start, the turn
   `pending`, and given to order; otherwise nothing is. `Repl.lean` advances
   the record after every change that can idle its turn.
+- **A delivery** (`Record.deliver`), of a text a source buffer sent: on a
+  starting record the text is queued as an opening's first input is, so it
+  is shown queued and sent once the session has started; on any other it
+  is a send of the text (`Record.send`), so it is queued mid-turn, resumes
+  a paused queue, and is refused once the session has ended.
 - **An interrupt** (`Record.interrupted`), once its order is on its way,
   pauses the queue when it holds an input, so nothing more is sent however
   the interrupted turn ends.
@@ -300,6 +305,13 @@ def Record.send (record : Record) (text : Option String) :
     | none =>
       if record.transcript.queued.isEmpty then .error .noInput
       else .ok { record with transcript := { record.transcript with paused := false } }.advance
+
+/-- `record` with the text `text` a source buffer sent (`Repl/Send.lean`)
+handed to it, and the input to order now, or why not (the module docs). -/
+def Record.deliver (record : Record) (text : String) : Except Refused (Record × Option String) :=
+  match record.phase with
+  | .starting => .ok (record.opening (some text), none)
+  | _ => record.send (some text)
 
 /-- `record` once an interrupt of its turn was accepted: its queue paused
 when it holds an input (the module docs). -/

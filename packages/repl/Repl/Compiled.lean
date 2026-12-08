@@ -1,8 +1,10 @@
 import BuffersApi
 import Editor.Package
 import Editor.Setup
+import FilesApi
 import Repl
 import Repl.Complete.Listed
+import Repl.Send
 import ReplApi.Backend
 import ReplApi.Open
 
@@ -23,7 +25,10 @@ editor thread, and the job `repl-ask` over the backend point, the mode
 `repl`, the history store kept across a restart
 (`repl-history`), the closing hook (`BuffersApi.Closing`) and the ex names
 `repl`, `repl-send`, `repl-interrupt`, `repl-restart`, `repl-clear` and
-`repl-clear-queue`. It
+`repl-clear-queue`; and the send commands (`Repl/Send.lean`):
+`repl-send-region`, `repl-send-line` and `repl-send-declaration`, with their
+ex names, the job `repl-route`, the minor mode `repl-source` and its hook
+`repl-source` at `files-api`'s `FilesApi.Opened`. It
 registers no backend: a backend package does, at `ReplApi.Backend`.
 -/
 
@@ -64,6 +69,15 @@ def package : Package :=
       exCommand ReplApi.interruptName ReplApi.interruptName
       exCommand restartName restartName
       exCommand clearName clearName
-      exCommand clearQueueName clearQueueName }
+      exCommand clearQueueName clearQueueName
+      commandWith Send.regionName Send.regionCommand
+      commandWith Send.lineName Send.lineCommand
+      commandWith Send.declarationName Send.declarationCommand
+      workJob Send.routeJob Send.routeWork
+      defineMode Send.mode
+      Extension.add ({ name := Send.modeName, opened := Send.opened } : FilesApi.Opened)
+      exCommand Send.regionName Send.regionName
+      exCommand Send.lineName Send.lineName
+      exCommand Send.declarationName Send.declarationName }
 
 end Repl

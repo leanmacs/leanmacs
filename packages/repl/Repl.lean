@@ -695,33 +695,45 @@ where
           [.given (Completion.Source.fixed "repl-backends" "repl-backend" candidates)]) then
       message s!"{replName}: {refusal.describe}"
 
+/-- Makes a new REPL buffer of `backend` in `context` and starts its session:
+named `name`, made free, or as `repl` names it; in the workspace at the
+context's root (`ReplApi.openingWorkspace`); its start carrying `resume`
+and `tag`; and its first input `input`, if any, queued (`Record.opening`)
+and sent once the session has started. The buffer, or why none was made.
+`repl-open` and the send commands (`Repl/Send.lean`) open a REPL with it. -/
+def openNew (backend : Backend) (context : Context) (name : Option String := none)
+    (resume tag : Option String := none) (input : Option String := none) :
+    EditorM (Except OpenRefusal BufferId) := do
+  let workspace ←
+    match ← openingWorkspace context with
+    | .ok workspace =>
+      pure workspace
+    | .error refusal =>
+      return .error refusal
+  let number ← mint
+  let name := (← editorState).freeName (name.getD (bufferName backend.name context))
+  let some id ←
+    makeBuffer name backend.toRegistration (workspace.map (·.location)) | return .error .notMade
+  let made : Record := { number, buffer := id.index, backend := backend.name, context, resume, tag }
+  let record := made.opening input
+  redraw record
+  startSession record
+  return .ok id
+
 /-- `repl-open` (the module docs): opens the REPL buffer the open request
-`call`'s arguments hold, always a new buffer and a new session. -/
+`call`'s arguments hold, always a new buffer and a new session
+(`openNew`). -/
 def openCommand (call : Call) : EditorM Unit := do
   let some request := Open.ofArguments? call.arguments | answerOpen (.error .notARequest)
   let some backend ←
     Backend.named request.backend | answerOpen (.error (.noBackend request.backend))
-  let workspace ←
-    match ← openingWorkspace request.context with
-    | .ok workspace =>
-      pure workspace
-    | .error refusal =>
-      answerOpen (.error refusal)
-      return
-  let number ← mint
-  let name := (← editorState).freeName (request.name.getD (bufferName backend.name request.context))
-  let some id ←
-    makeBuffer name backend.toRegistration
-        (workspace.map (·.location)) | answerOpen (.error .notMade)
-  let made : Record :=
-    { number, buffer := id.index, backend := backend.name, context := request.context,
-      resume := request.resume, tag := request.tag }
-  let record := made.opening request.input
-  redraw record
-  startSession record
-  if request.visit then
-    displayInRegion id call.target.window.id request.opener
-  answerOpen (.ok id)
+  match ← openNew backend request.context request.name request.resume request.tag request.input with
+  | .error refusal =>
+    answerOpen (.error refusal)
+  | .ok id =>
+    if request.visit then
+      displayInRegion id call.target.window.id request.opener
+    answerOpen (.ok id)
 
 /-- Whether the cursor of `call`'s view is in the input area, and the
 buffer's transcript's end, if it has an input region. -/

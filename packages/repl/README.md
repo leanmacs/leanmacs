@@ -21,6 +21,11 @@ or agent the editor talks to is read and typed to the same way.
 - Markdown items are rendered and rich items drawn with their faces, folds
   and command spans, which the core's folds and links modes toggle and
   follow; a change rewrites only the items it changed.
+- In a source buffer a backend serves (a Lean file, for the Lean
+  backends), the localleader's `r`, `l` and `d` send the region, the line
+  and the top-level declaration at point to the REPL that serves it: a
+  config file's to the editor's own Lean, a project's file to its project's
+  REPL, starting one with no prompt when none runs.
 - After a send from the input region the cursor lands on the first line of
   the turn's output and holds there while more output streams, so the reply
   is read from the top; a view whose cursor is in the input region follows
@@ -57,6 +62,11 @@ package does, at `ReplApi.Backend`.
    [`Repl/Generated.lean`](Repl/Generated.lean), which applies the writes
    and places the views, and [`Repl/Rendered.lean`](Repl/Rendered.lean),
    which renders Markdown items and keeps their documents.
+6. Send to the REPL: [`Repl/Send.lean`](Repl/Send.lean), the send
+   commands, their route job and the mode `repl-source`, decided by the
+   pure [`Repl/Route.lean`](Repl/Route.lean) (where a send goes) and
+   [`Repl/Source.lean`](Repl/Source.lean) (the region and the declaration
+   at point).
 
 ## Its tests
 
@@ -69,7 +79,8 @@ the refusals, the history across a restart, the turn keys, the landing and
 follow rules on a sized frame, a selection across writes, two backends at
 once, clear, restart and closing the buffer (`replChecks`), completion at
 point (`completionChecks`), Markdown items rendered (`renderedChecks`), and
-item-by-item writes, folds and command spans (`redrawChecks`).
+item-by-item writes, folds and command spans (`redrawChecks`), and the
+send commands from source buffers (`sendChecks`).
 
 The buffer under the real Vim scheme, with every package of a set around
 it, is the fixture set's: the fixture package

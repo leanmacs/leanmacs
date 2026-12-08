@@ -9,6 +9,7 @@ import ReplTest.Linked.Repl
 import ReplTest.Linked.Repl.Complete.Listed
 import ReplTest.Linked.Repl.Redraw
 import ReplTest.Linked.Repl.Rendered
+import ReplTest.Linked.Repl.Send
 
 /-!
 # The linked test of the package `repl`
@@ -35,8 +36,10 @@ Markdown items rendered in the buffer, in `ReplTest/Linked/Repl/Rendered.lean`
 (`renderedChecks`), and the buffer written item by item with rich items'
 folds and command spans, in `ReplTest/Linked/Repl/Redraw.lean`
 (`redrawChecks`), both plain checks on stepped stages, with no real thread
-(docs/dev-practices/real-thread-checks.md); and repl-api's open contract on
-`repl-open` (`openContractChecks`). They are handed the context of
+(docs/dev-practices/real-thread-checks.md); repl-api's open contract on
+`repl-open` (`openContractChecks`); and the send commands, in
+`ReplTest/Linked/Repl/Send.lean` (`sendChecks`), plain checks on stepped
+stages too. They are handed the context of
 a harness of hosts over the real elaborator
 (`Editor.Test.Linked.HostContext.run`), on the base a set that holds this
 Lake package elaborates config on, the config base `Editor` and this
@@ -72,7 +75,8 @@ def ReplTest.Linked.checks (context : Editor.Test.Linked.HostContext) : List Rep
   ReplTest.Linked.replChecks context ++ ReplTest.Linked.completionChecks context ++
     ReplTest.Linked.renderedChecks context ++
     ReplTest.Linked.redrawChecks context ++
-    ReplTest.Linked.openContractChecks context
+    ReplTest.Linked.openContractChecks context ++
+    ReplTest.Linked.sendChecks context
 
 /-- The root's check set (`Editor.CheckGroup`): its checks (`checks`), over
 the harness's context, in a plain group, since it holds no module of the
