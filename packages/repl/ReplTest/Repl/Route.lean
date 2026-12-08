@@ -14,8 +14,11 @@ though the project's backend is registered first, with no search (the
 precedence rule); a file elsewhere is searched for a lakefile from its
 context's directory up to `/`; a buffer of another language, of none or
 with no file goes nowhere; a candidate whose context the sending command
-could not find is skipped; an empty config directory holds nothing; and a
-search's job reads back as itself through its arguments.
+could not find is skipped; an empty config directory holds nothing; a
+search's job reads back as itself through its arguments; and sends are
+released in the order their tickets were taken (`Order`), whatever order
+they are settled in, an order reading back as itself through its
+arguments.
 The test driver's root, `ReplTest/Model.lean`, runs them.
 -/
 
@@ -152,11 +155,60 @@ def routeChecks : List Check :=
       run := do
         let job : Job :=
           { sender := "repl-send-line", view := 3, buffer := "Main.lean", text := "#eval 1"
+            ticket := 7
             rows :=
               #[{ name := "project-like", context := .directory "/w", paths := #["/w/a", "/a"] },
                 { name := "editor-marked", context := .editor, paths := #[] }] }
         let back := Job.ofArguments? job.toArguments
         let longer := Job.ofArguments? (job.toArguments ++ [.nat 0])
-        saw (back == some job && longer.isNone) (repr back).pretty }]
+        saw (back == some job && longer.isNone) (repr back).pretty },
+    { name :=
+        "sends are released in the order their tickets were taken: settling a later ticket first releases nothing, and settling the earlier then releases both, oldest first"
+      run := do
+        let (first, order) := ({} : Order String).take
+        let (second, order) := order.take
+        let (third, order) := order.take
+        let (early, order) := order.settle second "second"
+        let (both, order) := order.settle first "first"
+        let (last, order) := order.settle third "third"
+        saw
+            ((first, second, third) == (0, 1, 2) && early.isEmpty && both == #["first", "second"] &&
+              last == #["third"] &&
+              order.waiting.isEmpty &&
+              order.next == 3)
+            s!"{early}, {both}, {last}, {repr order}" },
+    { name := "a ticket settled twice, or never taken, releases nothing and changes nothing"
+      run := do
+        let (first, order) := ({} : Order String).take
+        let (second, order) := order.take
+        let (_, settled) := order.settle second "second"
+        let (again, twice) := settled.settle second "other"
+        let (unknown, untaken) := settled.settle 9 "nine"
+        saw
+            (again.isEmpty && twice == settled && unknown.isEmpty && untaken == settled &&
+              settled.waiting == #[(first, none), (second, some "second")])
+            s!"{again}, {unknown}, {repr settled}" },
+    { name :=
+        "an order and where each settled send came to read back as themselves through their arguments"
+      run := do
+        let job : Job :=
+          { sender := "repl-send-line", view := 3, buffer := "Main.lean", text := "#eval 1"
+            ticket := 1, rows := #[] }
+        let order : Order (Job × Delivery) :=
+          { next := 4
+            waiting :=
+              #[(1, none), (2, some (job, .to "project-like" (.directory "/w"))),
+                (3, some ({ job with ticket := 3 }, .unserved))] }
+        let refused : Order (Job × Delivery) :=
+          { next := 1, waiting := #[(0, some (job, .refused "no job"))] }
+        let write := fun (settled : Job × Delivery) =>
+          settled.1.toArguments ++ settled.2.toArguments
+        let read? := fun (arguments : List Argument) => do
+          let (job, rest) ← Job.take? arguments
+          let (delivery, rest) ← Delivery.take? rest
+          return ((job, delivery), rest)
+        let back := ReplApi.Arguments.whole (Order.take? read?) (order.toArguments write)
+        let backRefused := ReplApi.Arguments.whole (Order.take? read?) (refused.toArguments write)
+        saw (back == some order && backRefused == some refused) (repr back).pretty }]
 
 end ReplTest

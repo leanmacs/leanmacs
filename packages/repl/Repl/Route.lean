@@ -39,8 +39,19 @@ language (`Registration.language`).
   - with nothing chosen and no row, `Plan.unserved`: no REPL serves the
     buffer.
 - **The search's job** (`Job`): the sending command's name, its view, the
-  buffer's name, the text and the rows, written as the job `repl-route`'s
-  arguments with repl-api's codec and read back whole.
+  buffer's name, the text, the send's ticket and the rows, written as the
+  job `repl-route`'s arguments with repl-api's codec and read back whole.
+- **Where a send came to** (`Delivery`): a backend and its context, no REPL
+  serving the buffer, or a search whose job was refused, with the
+  refusal's words.
+- **Send order** (`Order`): each send whose route is planned is given a
+  ticket in the order the commands ran (`Order.take`), and what it came to
+  is handed back under its ticket (`Order.settle`), at once for a chosen
+  backend and when its search's job finishes for a search. Only the run of
+  settled tickets at the front is released, oldest first: so sends are
+  delivered in the order they were sent, though the jobs that search for
+  them finish in any order (docs/design/concurrency.md: jobs run in
+  parallel). A ticket settled twice, or one never taken, releases nothing.
 
 The plan matches on `Place` exhaustively, since it must act on every
 variant: a new place needs its own test here.
@@ -91,7 +102,8 @@ inductive Plan where
   deriving DecidableEq, Repr, Inhabited
 
 /-- What the job `repl-route` is handed: the sending command, its view, the
-source buffer's name, the text and the rows to search. -/
+source buffer's name, the text, the send's ticket and the rows to
+search. -/
 structure Job where
   /-- The command that sent the text. -/
   sender : String
@@ -101,6 +113,9 @@ structure Job where
   buffer : String
   /-- The text to send. -/
   text : String
+  /-- The send's ticket, its place in the order sends are delivered in
+  (`Order`). -/
+  ticket : Nat := 0
   /-- The rows to search, in order. -/
   rows : Array Search
   deriving DecidableEq, Repr, Inhabited
@@ -124,18 +139,102 @@ def Search.take? : List Argument → Option (Search × List Argument)
 
 /-- A job as its arguments. -/
 def Job.toArguments (job : Job) : List Argument :=
-  [.str job.sender, .nat job.view, .str job.buffer, .str job.text] ++
+  [.str job.sender, .nat job.view, .str job.buffer, .str job.text, .nat job.ticket] ++
     array Search.toArguments job.rows
+
+/-- A job off the front of `arguments`, and the rest. -/
+def Job.take? : List Argument → Option (Job × List Argument)
+  | .str sender :: .nat view :: .str buffer :: .str text :: .nat ticket :: rest => do
+    let (rows, rest) ← array? Search.take? rest
+    return ({ sender, view, buffer, text, ticket, rows }, rest)
+  | _ => none
 
 /-- The job `arguments` are, wholly. -/
 def Job.ofArguments? (arguments : List Argument) : Option Job :=
-  whole
-    (fun
-      | .str sender :: .nat view :: .str buffer :: .str text :: rest => do
-        let (rows, rest) ← array? Search.take? rest
-        return ({ sender, view, buffer, text, rows }, rest)
-      | _ => none)
-    arguments
+  whole Job.take? arguments
+
+/-- Where a send came to (the module docs). -/
+inductive Delivery where
+  /-- To the backend `name`, in `context`. -/
+  | to (name : String) (context : Context)
+  /-- To none: no REPL serves the buffer. -/
+  | unserved
+  /-- To none: the search's job was refused, for `words`. -/
+  | refused (words : String)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Where a send came to, as arguments: its word, then a backend's name and
+context, or a refusal's words. -/
+def Delivery.toArguments : Delivery → List Argument
+  | .to name context => .str "to" :: .str name :: context.toArguments
+  | .unserved => [.str "unserved"]
+  | .refused words => [.str "refused", .str words]
+
+/-- Where a send came to, off the front of `arguments`, and the rest. -/
+def Delivery.take? : List Argument → Option (Delivery × List Argument)
+  | .str "to" :: .str name :: rest => do
+    let (context, rest) ← Context.take? rest
+    return (.to name context, rest)
+  | .str "unserved" :: rest => some (.unserved, rest)
+  | .str "refused" :: .str words :: rest => some (.refused words, rest)
+  | _ => none
+
+/-- The sends waiting to be delivered, in the order they were sent (the
+module docs): the next ticket, and each ticket not yet released, oldest
+first, with what it came to once that is known. -/
+structure Order (α : Type) where
+  /-- The ticket the next send is given. -/
+  next : Nat := 0
+  /-- The tickets not yet released, oldest first, each with what it came to,
+  or none while that is not known. -/
+  waiting : Array (Nat × Option α) := #[]
+  deriving DecidableEq, Repr, Inhabited
+
+/-- A ticket for the next send, and the order holding it, not yet settled. -/
+def Order.take {α : Type} (order : Order α) : Nat × Order α :=
+  (order.next,
+    { order with
+      next := order.next + 1, waiting := order.waiting.push (order.next, none) })
+
+/-- Settles `ticket` with `value`: what is released, the run of settled
+tickets at the front, oldest first, and the order without them. A ticket
+not waiting, or settled already, changes nothing and releases nothing. -/
+def Order.settle {α : Type} (order : Order α) (ticket : Nat) (value : α) : Array α × Order α :=
+  if !order.waiting.any fun (held, found) => held == ticket && found.isNone then (#[], order)
+  else
+    let waiting :=
+      order.waiting.map fun (held, found) =>
+        if held == ticket then (held, some value) else (held, found)
+    let released := (waiting.toList.takeWhile (·.2.isSome)).filterMap (·.2)
+    (released.toArray, { order with waiting := waiting.extract released.length waiting.size })
+
+/-- An order as arguments: the next ticket, then each waiting ticket and
+whether it is settled, a settled one's value written by `write`. -/
+def Order.toArguments {α : Type} (write : α → List Argument) (order : Order α) : List Argument :=
+  .nat order.next ::
+    array
+      (fun (ticket, found) =>
+        match found with
+        | some value => .nat ticket :: .bool true :: write value
+        | none => [.nat ticket, .bool false])
+      order.waiting
+
+/-- An order off the front of `arguments`, each settled value read by
+`read?`, and the rest. -/
+def Order.take? {α : Type} (read? : List Argument → Option (α × List Argument)) :
+    List Argument → Option (Order α × List Argument)
+  | .nat next :: rest => do
+    let (waiting, rest) ←
+      array?
+          (fun
+            | .nat ticket :: .bool true :: rest => do
+              let (value, rest) ← read? rest
+              return ((ticket, some value), rest)
+            | .nat ticket :: .bool false :: rest => some ((ticket, none), rest)
+            | _ => none)
+          rest
+    return ({ next, waiting }, rest)
+  | _ => none
 
 /-- `items` sorted by `key`, keeping the order of items of the same key. -/
 def stableSortBy {α : Type} (key : α → Nat) (items : Array α) : Array α :=

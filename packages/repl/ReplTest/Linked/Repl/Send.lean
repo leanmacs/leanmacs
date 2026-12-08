@@ -38,6 +38,10 @@ config directory is `/config`, which holds `init.lean` and a generated
 - **None running** (criterion 6): a line of `Main.lean` with no REPL open
   opens one with no prompt, the source keeping the focus, says `started`,
   and sends the line once the session has started, exactly once.
+- **Send order**: two lines of `Main.lean` sent one after the other, the
+  first's route search held in the file fake (`holdingDuring`) until the
+  second's has finished and settled, reach the project REPL, and its
+  history, in the order they were sent.
 - **The keys**: opening `Main.lean` gives its buffer the minor mode
   `repl-source`, and opening `v.rs` does not.
 
@@ -216,9 +220,59 @@ def sendLineOf (session : Session) (path : String) : IO String := do
   discard <| cursorAt session 0
   ranAfter session Repl.Send.lineName
 
+/-- The rows of `Main.lean`, its last, after the final line break, empty. -/
+def mainRows : List String :=
+  mainText.splitOn "\n"
+
+/-- The byte the row `row` of `Main.lean` starts at. -/
+def mainRowStart (row : Nat) : Nat :=
+  ((mainRows.take row).map (·.utf8ByteSize + 1)).sum
+
+/-- The row `row` of `Main.lean` as `repl-send-line` sends it: trimmed. -/
+def mainLine (row : Nat) : String :=
+  (mainRows.getD row "").trimAscii.toString
+
+/-- The file fake of `session`'s stepped stage. Throws on a session with no
+fakes. -/
+def fakeFiles (session : Session) : IO Job.FakeFiles := do
+  let some fakes := session.fakes | throw (IO.userError "the session's stage is not stepped")
+  return fakes.services.files
+
+/-- Holds the file fake's completions of every request started from now
+(`Job.FakeFiles.holdCompletions`) while `held` runs, then answers those
+started after it at once again, keeping the ones it held parked until
+`letGo`: so a job that is in a file wait in `held` stays there while later
+jobs run through. -/
+def holdingDuring (session : Session) (held : IO Unit) : IO Unit := do
+  let files ← fakeFiles session
+  files.holdCompletions
+  held
+  files.state.modify fun state => { state with holding := false }
+
 /-- The checks of the send commands. -/
 def sendChecks (context : HostContext) : List Check :=
   [{  name :=
+        "repl-mode phase 10: two lines of a project's Lean file sent one after the other reach the project REPL in the order they were sent, though the second's route search finishes first"
+      run :=
+        withSend context fun session fake => do
+          discard <| sendLineOf session mainPath
+          stepTurn session fake fakeProject.name
+          holdingDuring session do
+              discard <| cursorAt session (mainRowStart 1)
+              discard <| ranAfter session Repl.Send.lineName
+          discard <| cursorAt session (mainRowStart 2)
+          discard <| ranAfter session Repl.Send.lineName
+          (← fakeFiles session).letGo
+          session.step
+          stepTurn session fake fakeProject.name
+          stepTurn session fake fakeProject.name
+          let history ← echoAfter session s!"{historyProbe} {fakeProject.name}"
+          let sent := #[mainLine 0, mainLine 1, mainLine 2]
+          saw
+              ((← sentInputs fake) == sent &&
+                history == s!"history: {" | ".intercalate sent.toList}")
+              s!"{← sentInputs fake}; {history}" },
+    { name :=
         "repl-mode phase 10 criterion 6: with no REPL running, repl-send-line from a project's Lean file opens one with no prompt, the source keeping the focus, says it started, and sends the line once the session has started, exactly once"
       run :=
         withSend context fun session fake => do

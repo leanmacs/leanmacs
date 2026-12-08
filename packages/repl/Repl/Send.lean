@@ -43,13 +43,27 @@ finds the candidates (`Route.candidates`) among the registered backends and
 the context each would start a session in from the buffer, with
 `contextFor`, as `repl` does, or its refusal; and asks `Route.plan`:
 
-- `.chosen` delivers at once (`deliver`);
+- `.chosen` is settled at once with its backend;
 - `.unserved` says `<command>: no REPL serves <buffer>`, and nothing changes;
 - `.search` starts the job `repl-route` (`routeWork`), which runs
   `Process.firstStamped` over each row's paths in order and finishes with
-  `routed`: a delivery to the first row a marker is found for, or `no REPL
-  serves <buffer>` when none is. A start of the job that is refused is
-  said as `<command>: <refusal>`.
+  `routed`: the send settled with the first row a marker is found for, or
+  as served by none when none is. A start of the job that is refused
+  settles the send as refused.
+
+## Send order
+
+A send that is chosen or searched for takes a ticket (`ticket`), in the
+order the commands ran, kept in the unscoped store `repl-send-order`
+(`orderStore`, a `Route.Order`). It is settled under that ticket with where
+it came to (`settle`), and only the run of settled sends at the front is
+finished (`finish`), oldest first: a delivery (`deliver`), `<command>: no
+REPL serves <buffer>`, or `<command>: <refusal>`. So two sends reach a
+REPL in the order they were sent, though the second's search job finishes
+first: jobs run in parallel (docs/design/concurrency.md). A send waits for
+every earlier one, to whichever REPL. A search job that never posts (one
+whose owner, `repl`, is unloaded, or cancelled as the host ends) holds the
+sends after it.
 
 ## The delivery (`deliver`)
 
@@ -77,7 +91,8 @@ registered backend (`Registration.serves`, of that `language`): data, so
 the hook names no language. A file opened before such a backend is
 registered gets no keys; the commands still run by name.
 
-Pinned by `ReplTest.sendModeChecks` and `ReplTest.Linked.sendChecks`.
+Pinned by `ReplTest.sendModeChecks`, `ReplTest.routeChecks` (the order) and
+`ReplTest.Linked.sendChecks`.
 -/
 
 namespace Repl.Send
@@ -170,11 +185,56 @@ def deliverNamed (sender : String) (view : ViewId) (name : String) (context : Co
   | none =>
     message s!"{sender}: no backend named {name}"
 
-/-- What the job `repl-route` finishes with: a delivery to the backend it
-found, or, with none, that no REPL serves the buffer. -/
+/-- What a send whose route is known does: a delivery to the backend it came
+to, or, with none, that no REPL serves the buffer, or the refusal of its
+search's job. -/
+def finish (job : Route.Job) : Route.Delivery → EditorM Unit
+  | .to name context => deliverNamed job.sender ⟨job.view⟩ name context job.text
+  | .unserved => message s!"{job.sender}: no REPL serves {job.buffer}"
+  | .refused words => message s!"{job.sender}: {words}"
+
+/-- A send's job and where it came to, as arguments. -/
+def settledArguments (settled : Route.Job × Route.Delivery) : List Argument :=
+  settled.1.toArguments ++ settled.2.toArguments
+
+/-- A send's job and where it came to, off the front of `arguments`. -/
+def settledTake? (arguments : List Argument) :
+    Option ((Route.Job × Route.Delivery) × List Argument) := do
+  let (job, rest) ← Route.Job.take? arguments
+  let (delivery, rest) ← Route.Delivery.take? rest
+  return ((job, delivery), rest)
+
+/-- The sends waiting to be delivered, in the order they were sent
+(`Route.Order`), in the unscoped store `repl-send-order`, not kept across a
+restart. -/
+def orderStore : Store (Route.Order (Route.Job × Route.Delivery)) :=
+  { name := "repl-send-order", version := 1, initial := {}
+    encode := fun order => .list ((order.toArguments settledArguments).map argumentValue)
+    decode := fun
+      | .list values => do
+        ReplApi.Arguments.whole (Route.Order.take? settledTake?) (← values.mapM valueArgument?)
+      | _ => none }
+
+/-- A ticket for the next send (`Route.Order.take`). -/
+def ticket : EditorM Nat := do
+  let (taken, order) := ((← editorState).workspaces.getUnscoped orderStore).take
+  Workspace.setUnscoped orderStore order
+  return taken
+
+/-- Settles `job`'s ticket with `delivery`, and finishes every send it
+releases, in the order they were sent (`Route.Order.settle`). -/
+def settle (job : Route.Job) (delivery : Route.Delivery) : EditorM Unit := do
+  let (released, order) :=
+    ((← editorState).workspaces.getUnscoped orderStore).settle job.ticket (job, delivery)
+  Workspace.setUnscoped orderStore order
+  for (held, came) in released do
+    finish held came
+
+/-- What the job `repl-route` finishes with: the send settled with the
+backend it found, or, with none, as served by none. -/
 def routed (job : Route.Job) : Option (String × Context) → EditorM Unit
-  | some (name, context) => deliverNamed job.sender ⟨job.view⟩ name context job.text
-  | none => message s!"{job.sender}: no REPL serves {job.buffer}"
+  | some (name, context) => settle job (.to name context)
+  | none => settle job .unserved
 
 /-- The job `repl-route` (the module docs): the first row a marker is found
 for, in order. -/
@@ -223,13 +283,15 @@ def route (sender : String) (call : Call) (text : String) : EditorM Unit := do
   let buffer := call.target.buffer.name
   match Route.plan registrations { source with contexts } with
   | .chosen name context =>
-    deliverNamed sender view name context text
+    let job : Route.Job :=
+      { sender, view := view.index, buffer, text, ticket := ← ticket, rows := #[] }
+    settle job (.to name context)
   | .unserved =>
     message s!"{sender}: no REPL serves {buffer}"
   | .search rows =>
-    let job : Route.Job := { sender, view := view.index, buffer, text, rows }
+    let job : Route.Job := { sender, view := view.index, buffer, text, ticket := ← ticket, rows }
     if let .error refusal← startJob routeJob job.toArguments then
-      message s!"{sender}: {refusal.describe}"
+      settle job (.refused refusal.describe)
 
 /-- The primary range of `call`'s view's selection, and the selection. -/
 def primary (call : Call) : EditorM (Option (Selection × SelectionRange)) := do

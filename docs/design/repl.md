@@ -1222,10 +1222,22 @@ against the running editor, never to `lean-project`.
 **The search runs in a job.** A file's stamp is a job's question
 (`Process.firstStamped`, `JobM`), and a command may not wait, so a search
 starts the job `repl-route`, whose arguments are the sending command, its
-view, the buffer's name, the text and the rows (`Route.Job`). It finishes
-with the delivery to the first row a marker is found for, or with
-`<command>: no REPL serves <buffer>`. A start of the job that is refused is
-said as `<command>: <refusal>`.
+view, the buffer's name, the text, the send's ticket and the rows
+(`Route.Job`). It finishes with the delivery to the first row a marker is
+found for, or with `<command>: no REPL serves <buffer>`. A start of the job
+that is refused is said as `<command>: <refusal>`.
+
+**Sends keep their order.** Jobs run in parallel
+([`concurrency.md`](concurrency.md)), so two searches may finish in either
+order. Each send that is chosen or searched for takes a ticket in the
+order the commands ran (`Route.Order`, in the unscoped store
+`repl-send-order`), and is settled under it with where it came to: at once
+when chosen, when its job finishes when searched. Only the run of settled
+sends at the front is finished, oldest first, so `def foo` sent before
+`#eval foo` reaches the REPL first though the second's search finished
+first. A send waits for every earlier one, to whichever REPL; a search job
+that never posts (its owner `repl` unloaded, or cancelled as the host
+ends) holds the sends after it.
 
 A buffer no backend serves, of another language, of none, or with no file,
 says `<command>: no REPL serves <buffer>` at once, and nothing changes.
@@ -1287,8 +1299,9 @@ this name, so `a f` in a Lean buffer finds nothing still.
 
 ### Where it is pinned
 
-The rule over hand-made registrations, the precedence and the job's
-arguments in `ReplTest.routeChecks`; the region and the declaration rule
+The rule over hand-made registrations, the precedence, the job's
+arguments and the send order's release (`Route.Order`) in
+`ReplTest.routeChecks`; the region and the declaration rule
 in `ReplTest.sourceChecks`; the delivery's transition in
 `ReplTest.recordChecks` (`Record.deliver`); the mode, its keys, the
 registrations and the declaration's text at three heads and none on a
@@ -1302,7 +1315,10 @@ a stepped stage over repl-api's fake, with two fake backends shaped like
 the real ones and the syntax model's JSON grammar standing in for Lean's,
 in `ReplTest.Linked.sendChecks`: a region, no declaration at point, the
 two places, the config directory's lakefile, a buffer no backend serves and
-a Lean file under no lakefile, and a send with none running. The
+a Lean file under no lakefile, a send with none running, and two sends
+whose searches finish in the opposite order (the file fake holds the
+first's stamp until the second has been delivered) reaching the REPL in
+the order they were sent. The
 declaration's text is not checked on the stepped stage: its fake syntax
 service learns a fresh snapshot's text but not its document, so a capture
 of a snapshot taken after the attach is refused `notAttached` there
