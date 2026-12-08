@@ -14,8 +14,10 @@ package's (`docs/design/extension-points.md`, "A hook, or a choice").
 - **The registration** (`Registration`, plain data): the backend's name,
   the language its input is written in, what its sessions are started in,
   the minor mode its buffers get, if any, the characters after which the
-  REPL asks it for completions, and the command its items' URLs run, if
-  any.
+  REPL asks it for completions, the command its items' URLs run, if
+  any, and the source buffers it serves (`serves`, a `Place`), if any,
+  which the REPL's send commands route by, trying the places in
+  `Place.precedence`'s order.
 - **The operations**, each a `JobM` request keyed by the backend's number
   for the session, as a session of `agents-api` is: `start`, `next`, the
   long poll of the session's events, `order`, and `ask`, the query. The
@@ -29,6 +31,24 @@ package's (`docs/design/extension-points.md`, "A hook, or a choice").
 -/
 
 namespace ReplApi
+
+/-- Where the source buffers a backend serves are (docs/design/repl.md, "Send
+to the REPL"). -/
+inductive Place where
+  /-- Under the editor's config directory (`EditorState.packageSet.config`). -/
+  | configDirectory
+  /-- In or below a directory that holds one of `markers`: looked for from the
+  directory a session opened from the buffer starts in, up to `/`. -/
+  | marked (markers : Array String)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The order the REPL tries places in, lowest first: the config directory
+before any marker, since a config directory is itself a Lake package with a
+generated lakefile (docs/design/lean-runtime.md, "A config directory is a
+small Lake package"). Data the REPL reads, not a match it writes. -/
+def Place.precedence : Place → Nat
+  | .configDirectory => 0
+  | .marked _ => 1
 
 /-- What a backend says of itself: plain data, which the REPL lists. -/
 structure Registration where
@@ -47,6 +67,10 @@ structure Registration where
   URL as its one argument, in place of opening it: a guard of its own on
   the URLs its sessions write; none opens them as any link. -/
   urlCommand : Option String := none
+  /-- The source buffers it serves, which the REPL's send commands route to
+  it: those whose language is `language` and which lie in the place; none
+  serves no source buffer. -/
+  serves : Option Place := none
   deriving DecidableEq, Repr, Inhabited
 
 /-- A backend: its registration and its operations. The extension point, a

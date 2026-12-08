@@ -16,8 +16,11 @@ of `twoBackends`' backends with their names, languages, contexts and
 minor modes, in order; `named` finds each by its name; config's backend of
 a package's name is listed once, in the package's place, with config's
 value; nothing is listed with no package; the pure `list` and
-`choose` agree on arrays built by hand; and a backend's `urlCommand` is
-kept by the registry and the choice. The backends are the fake's
+`choose` agree on arrays built by hand; a backend's `urlCommand` is
+kept by the registry and the choice; a registration serves no source
+buffer by default (`serves`), and the place it names is kept; and the
+config directory comes first in the order the REPL tries places
+(`Place.precedence`). The backends are the fake's
 (`Fake.backend`), as the REPL's own tests register them. The test driver's
 root, `ReplApiTest/Model.lean`, runs them.
 -/
@@ -115,6 +118,28 @@ def backendChecks : List Check :=
             ((chosen.bind id).bind (·.urlCommand) == some "fake-open-url" &&
               plain == some (some fakeAgent) &&
               fakeAgent.urlCommand == none)
-            s!"{(repr chosen).pretty}, {(repr plain).pretty}" }]
+            s!"{(repr chosen).pretty}, {(repr plain).pretty}" },
+    { name :=
+        "a registration serves no source buffer by default, and one that names the buffers it serves keeps them through the registry and the choice"
+      run := do
+        let serving : Registration :=
+          { fakeLean with
+            name := "fake-serving", serves := some (.marked #["lakefile.lean"]) }
+        let registry := hostedRegistry #[twoBackends] (Extension.add (Fake.backend serving))
+        let listed := listedIn registry
+        let chosen := chosenIn registry "fake-serving"
+        saw
+            (fakeLean.serves == none && fakeAgent.serves == none &&
+              listed == some #[fakeLean, fakeAgent, serving] &&
+              chosen == some (some serving))
+            s!"{(repr listed).pretty}, {(repr chosen).pretty}" },
+    { name :=
+        "the config directory comes before any marker in the order the REPL tries the places a backend serves"
+      run := do
+        let markers := #[#[], #["lakefile.lean"], #["lakefile.lean", "lakefile.toml"]]
+        saw
+            (markers.all fun held =>
+              Place.precedence .configDirectory < Place.precedence (.marked held))
+            (repr (markers.map fun held => Place.precedence (.marked held))).pretty }]
 
 end ReplApiTest

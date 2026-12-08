@@ -108,6 +108,11 @@ behaviour (`ReplApiTest/Linked/OpenContract.lean`).
 registered under a name, so config's backend of a package's name replaces
 the package's. `Backend.registered` lists the backends, each name once, at
 the place of its first registration, with the latest value of that name.
+A registration may say which source buffers it serves (`Registration.serves`,
+a `Place`: the config directory, or a directory holding one of some marker
+files), and the REPL's send commands route a source buffer by that and the
+registration's `language`, trying the config directory first
+(`Place.precedence`; docs/design/repl.md, "Send to the REPL").
 
 ## Where an addition goes
 
