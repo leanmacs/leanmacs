@@ -775,10 +775,41 @@ read is drawn with the list's own filter (`Acp.Table.listed?`). The
 list's mode binds, under its localleader, `o` (and `RET`, its `activate`)
 to visit, `n`/`p` to move between session rows, `a` to answer the row's
 first pending permission, `k` to stop its session, `r` to rename it, `x`
-to archive it, `/` to narrow, `N` to open `agent-new` and `g` (and its
+to archive it, `/` to narrow, `N` to open `agent-new`, `g` (and its
 `refresh`) to refresh, which writes every list again and restarts the
-list's clock at once (`Acp/Conversation.lean`, "The agent table, the list
-and resume").
+list's clock at once, and `v` to turn its preview on and off
+(`Acp/Conversation.lean`, "The agent table, the list and resume").
+With the preview on (`agent-list-preview`, agent-launcher-and-list
+phase 6), a value before the scene (`acp-list-preview`) shows the row
+under the list's cursor in another window, the focus kept in the list
+and the session not marked seen (`Acp/Table.lean`, "The preview"). Each
+list's preview, while on, is kept by its buffer in an unscoped,
+session-only store (`acp-agent-list-previews`): what it last showed and
+the window it used, dropped when the list closes. A session with no open
+conversation is previewed from its record, written read-only into one
+buffer, `*agent preview*`, whose number another unscoped store keeps
+(`acp-agent-preview-buffer`) until it closes; nothing is resumed until a
+visit.
+
+**The every-project list** (agent-launcher-and-list phase 5;
+`Acp/Table/Every.lean`): `agent-list` with its prefix, a leading `true`
+that the ex name `agent-list!` hands it, shows one more list, of every
+project's sessions, from any buffer: one read-only buffer,
+`*agents: every project*`, in the mode `agent-list` and in no workspace,
+its number kept in an unscoped, session-only store
+(`acp-agent-every-list`) and dropped when it closes. Its header is
+`agents · every project` with the counts across every project; under each
+attention group comes a row `  <project>` for each project with a session
+in that group, in the editor's order of projects, then that project's
+session rows by id, indented four; the project rows map to no agent, so
+`n` and `p` pass over them, and each group's fold covers them. Projects
+are told apart by their place, never their name. It hides archived
+sessions and keeps its filter's narrowing; its keys find a row's record in
+whichever project holds it. The same order across projects (attention,
+then project, then id; `Acp.Table.everyOrder`) is what `agent-switch`
+completes over and what a conversation's `}`, `{` and `w` step through
+(agent-sessions-and-usage.md, "Moving between sessions from anywhere").
+Each store is read for it (`Acp.Table.everyTable`), and no index is built.
 
 **Resume: `session/load`, never `session/resume`.** The phase asks for the
 history to be shown; `session/resume` returns none, so showing history
@@ -1239,6 +1270,17 @@ Nothing is sent unless the user orders it; there is no launcher row
   `language-server` and before `major-mode` (`ModeLine.Order.standard`); a
   set without `acp` resolves the listing without it and says nothing, as
   for `lsp`'s segments.
+- **The segment `agent-waiting`** (agent-launcher-and-list phase 5,
+  `Acp.Table.waitingSegment`), registered by `acp` beside it and named by
+  the core's default listing just before it: `<n> waiting` in
+  `mode-line.secondary`, the number of sessions of every project waiting
+  on the user other than the window's own, from the buffer value
+  `agent-waiting` (`.nat n`) that acp keeps on each agent REPL buffer
+  (`Acp.Table.showWaiting`: on every table change, each change of a mirror
+  and once a started chat's mirror is saved, written only when it
+  differs). No field at 0 or with no value, so a buffer that is no agent
+  conversation draws nothing. It is plain text; the chat's `w` visits the
+  first of those sessions.
 - **The interface bump.** The FFI table changed shape, so acp's interface
   is 2, in `package! { interface 2; … }` and the glue's `ACP_INTERFACE`
   together: an installed older library is refused with the core's words,

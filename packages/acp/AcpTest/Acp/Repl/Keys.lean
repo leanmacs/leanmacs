@@ -7,7 +7,8 @@ import AcpTest.Check
 
 `replKeysChecks`: the minor mode `agent-chat` and what its keys read, pure
 (repl-mode phase 6, D11 and D12). The mode's roles and localleader keys are
-exactly `activate` and `p k ] [ y o`, each the command of
+exactly `activate` and `p k ] [ y o } { w` (the last three
+agent-launcher-and-list phase 5's), each the command of
 `Acp/Conversation.lean` of that name, it fills no item role, so the turn
 keys and Vim's `j` and `k` stay the REPL's and Vim's, and it binds none of
 the REPL's localleader keys; the code blocks are the folds scoped by item
@@ -47,12 +48,14 @@ def chatFolds : Array Fold.Covered :=
 /-- The checks of `Acp/Repl/Keys.lean`. -/
 def replKeysChecks : List Check :=
   [{  name :=
-        "agent-chat's activate is agent-activate and its localleader keys exactly p k ] [ y o, each the command of that name"
+        "agent-chat's activate is agent-activate and its localleader keys exactly p k ] [ y o } { w, each the command of that name: } and { the next and previous session, w the next waiting one"
       run := do
         let expected :=
           [("p", Acp.Conversation.promptName), ("k", Acp.Conversation.stopName),
             ("]", Acp.Conversation.nextCodeName), ("[", Acp.Conversation.previousCodeName),
-            ("y", Acp.Conversation.copyCodeName), ("o", Acp.Conversation.SettingsMenu.name)]
+            ("y", Acp.Conversation.copyCodeName), ("o", Acp.Conversation.SettingsMenu.name),
+            ("}", Acp.Conversation.nextSessionName), ("{", Acp.Conversation.previousSessionName),
+            ("w", Acp.Conversation.nextWaitingName)]
         saw
             (chatMode.name == chatModeName && chatModeName == "agent-chat" &&
               chatMode.roles == [(Role.activate, Acp.Conversation.activateName)] &&

@@ -1,6 +1,7 @@
 import AcpTest.Linked.Acp.Conversation
 import AcpTest.Linked.Acp.Permissions
 import AcpTest.Linked.Support.List
+import AcpTest.Linked.Support.Projects
 import AcpTest.Linked.Support.Restart
 
 /-!
@@ -60,6 +61,41 @@ every wait is a step to rest.
   (`test-store`), and opened again it is not narrowed. The keys
   themselves are checked beside the commands
   (`AcpTest/Linked/Acp/Conversation.lean`, `listKeyChecks`).
+- **Agent-launcher-and-list phase 5** (`everyListChecks`), over
+  `twoProjectSessions` (`AcpTest/Linked/Support/Projects.lean`):
+  `agent-list!` shows `*agents: every project*`, both projects' sessions
+  under `Waiting`, `Working` and `Idle`, each grouped by project in the
+  editor's order (criterion 3); `agent-list` with no prefix from the other
+  project's file still lists that project alone; `o` on the other
+  project's row of the every-project list visits its session; the list
+  buffer's life: a second `agent-list!` while it is open makes no other
+  list buffer, closing it drops it from the list store, and `agent-list!`
+  then makes a fresh `*agents: every project*` with the same rows; and
+  answering session 3's permission from the open list (`a`) moves row 3
+  from `Waiting` to `Finished, unread`, the list written again over every
+  project (`ListScope.every`).
+- **Agent-launcher-and-list phase 6** (`previewChecks`), each from one
+  window, the list's (the check's `test-close-others`), read with the
+  check's `test-probe-windows` (`windowsIn`): with `agent-list-preview`
+  on, `n` and a plain cursor move show the row's REPL buffer in a second
+  window, the focus kept in the list, the next row's in that same window
+  (criterion 1); a finished, unread session previewed stays under
+  `Finished, unread`, its record unchanged, and is idle once `o` visits it
+  (criterion 2); after a restart, preview is off until `v` turns it on,
+  which shows the row's record in `*agent preview*`, and
+  `agent-list-preview` turns it off, leaving the windows and that buffer as
+  they were (criterion 3); a session not open is previewed read-only from
+  its record, nothing sent to its agent (`requestsBeyondNext`) and nothing
+  asked of the REPL (`test-probe-open-fake`), and `o` then resumes it by
+  the one `session/load` (criterion 4); the every-project list
+  previews another project's session as a project's list does; and under
+  a config's display rule that sends the preview's buffer to a window it
+  focuses (`focusingRule`), the focus goes back to the list. Closing:
+  a list whose preview is on is dropped from the preview store
+  (`test-store`, `previewsOf`); closing `*agent preview*` while it shows a
+  record forgets what the preview showed, so the list's next scene writes
+  the record into a fresh `*agent preview*` in the same window, and
+  closing it with the preview off leaves no buffer held.
 - **Supporting**: a load the agent refuses is recorded and tried again by
   the next visit; a resume the REPL refuses (a set with no REPL) is said
   under `agent-visit` and keeps no mirror, the record left as it was; closing a list buffer drops it; `agent-list` refuses a
@@ -780,12 +816,404 @@ def filterChecks (context : HostContext) (packages : Array Package) : List Check
                 reopened == rows)
               s!"rows {rows}; narrowed {narrowed}; held {held}; changed {changed}; refreshed {refreshed}; again {again}; all {all}; not all {notAll}; store {store}; reopened {reopened}" }]
 
+/-- The list buffers' numbers `test-store` says in `said`, as it writes
+them. -/
+def listsOf (said : String) : Array String :=
+  let inside := (((said.splitOn "lists [").getD 1 "").splitOn "]").headD ""
+  if inside.isEmpty then #[] else (inside.splitOn ", ").toArray
+
+/-- The checks of the every-project list (agent-launcher-and-list phase 5,
+the module docs), each over `twoProjectSessions`. -/
+def everyListChecks (context : HostContext) (packages : Array Package) : List Check :=
+  [{  name :=
+        "phase 5's criterion 3: agent-list! lists both projects' sessions under the attention groups, each grouped by project in the editor's order, in one buffer of no workspace"
+      run :=
+        withTwoProjects context packages fun session _ _ => do
+          unless ← twoProjectSessions session do
+            return false
+          session.ask [.open opened]
+          session.step
+          unless ← exStepped session Acp.Conversation.listEveryExName do
+            return false
+          let lines ← bufferLines session "agents · every project"
+          session.ask [.run placeProbe]
+          let place ← session.echo
+          -- Each row's workspace cell is the branch its checkout reports,
+          -- `main` in either project.
+          saw
+              (lines ==
+                  #["agents · every project", "2 waiting · 1 working · 1 idle", "", "Waiting",
+                    "  example", "    1 claude-code 1 claude-code main 1m ? Edit notes.txt",
+                    "  other", "    3 claude-code 3 claude-code main now ? Edit notes.txt",
+                    "Working", "  other",
+                    "    4 claude-code 4 claude-code main now 1 in flight (Run the tests)", "Idle",
+                    "  example", "    2 claude-code 2 claude-code main -"] &&
+                says place "place: *agents: every project* ")
+              s!"lines {lines}; place {place}" },
+    { name :=
+        "phase 5: agent-list without its prefix, from the other project's file, still lists only that project's sessions"
+      run :=
+        withTwoProjects context packages fun session _ _ => do
+          unless ← twoProjectSessions session do
+            return false
+          session.ask [.open otherMarker]
+          session.step
+          unless ← exStepped session Acp.Conversation.listName do
+            return false
+          let lines ← bufferLines session "agents · "
+          saw
+              (lines.extract 0 4 ==
+                  #["agents · other", "1 waiting · 1 working · 0 idle", "", "Waiting"] &&
+                lines.size == 7 &&
+                (lines[4]?.getD "").startsWith "  3 claude-code 3 " &&
+                (lines[6]?.getD "").startsWith "  4 claude-code 4 ")
+              s!"{lines}" },
+    { name :=
+        "phase 5: o on the other project's row of the every-project list visits that session, so the list's keys reach any project's session"
+      run :=
+        withTwoProjects context packages fun session _ _ => do
+          unless ← twoProjectSessions session do
+            return false
+          session.ask [.open opened]
+          session.step
+          unless ← exStepped session Acp.Conversation.listEveryExName do
+            return false
+          unless ← exStepped session s!"{cursorToAgent} 3" do
+            return false
+          pressLocal session "o"
+          let shown ← echoAfter session shownProbe
+          saw (says shown "shown: conversation 3, its REPL buffer") shown },
+    { name :=
+        "phase 5 review: a second agent-list! while the every-project list is open makes no other list buffer; closing it drops it from the list store, and agent-list! then makes a fresh *agents: every project* buffer with both projects' rows"
+      run :=
+        withTwoProjects context packages fun session _ _ => do
+          unless ← twoProjectSessions session do
+            return false
+          session.ask [.open opened]
+          session.step
+          unless ← exStepped session Acp.Conversation.listEveryExName do
+            return false
+          let first ← bufferLines session "agents · every project"
+          let held ← storeProbe session
+          unless ← exStepped session Acp.Conversation.listEveryExName do
+            return false
+          let again ← storeProbe session
+          session.ask [.run BuffersApi.closeName]
+          session.step
+          let dropped ← storeProbe session
+          unless ← exStepped session Acp.Conversation.listEveryExName do
+            return false
+          let lines ← bufferLines session "agents · every project"
+          let reopened ← storeProbe session
+          session.ask [.run placeProbe]
+          let place ← session.echo
+          saw
+              ((listsOf held).size == 1 && listsOf again == listsOf held &&
+                (listsOf dropped).isEmpty &&
+                (listsOf reopened).size == 1 &&
+                !first.isEmpty &&
+                lines == first &&
+                says place "place: *agents: every project* ")
+              s!"first {first}; held {held}; again {again}; dropped {dropped}; lines {lines}; reopened {reopened}; place {place}" },
+    { name :=
+        "phase 5 review: answering session 3's permission from the open every-project list moves its row out of Waiting into Finished, unread, the list written again over every project"
+      run :=
+        withTwoProjects context packages fun session _ _ => do
+          unless ← twoProjectSessions session do
+            return false
+          session.ask [.open opened]
+          session.step
+          unless ← exStepped session Acp.Conversation.listEveryExName do
+            return false
+          unless ← exStepped session s!"{cursorToAgent} 3" do
+            return false
+          unless ← exStepped session s!"{Acp.Conversation.listAnswerName} allow-once" do
+            return false
+          settledAfter session
+          let lines ← bufferLines session "agents · every project"
+          saw
+              (lines.extract 0 6 ==
+                  #["agents · every project", "1 waiting · 1 working · 1 idle", "", "Waiting",
+                    "  example", "    1 claude-code 1 claude-code main 1m ? Edit notes.txt"] &&
+                lines.extract 6 9 ==
+                  #["Finished, unread", "  other", "    3 claude-code 3 claude-code main now"] &&
+                lines.extract 9 lines.size ==
+                  #["Working", "  other",
+                    "    4 claude-code 4 claude-code main now 1 in flight (Run the tests)", "Idle",
+                    "  example", "    2 claude-code 2 claude-code main -"])
+              s!"{lines}" }]
+
+/-- The windows `test-probe-windows` says in `said`: each the name of the
+buffer it shows and whether it is focused, in the frame's order. -/
+def windowsIn (said : String) : Array (String × Bool) :=
+  let inside := ((said.splitOn "windows: ").getD 1 "").dropEndWhile (· == '"')
+  (inside.toString.splitOn ", ").toArray.map fun name =>
+    match name.dropSuffix? "[focused]" with
+    | some shown => (shown.toString, true)
+    | none => (name, false)
+
+/-- Whether `said`, what `test-probe-windows` says, has the focus on the
+window of the buffer `focused` and shows the buffer `shown` in another. -/
+def previewedIn (said focused shown : String) : Bool :=
+  let windows := windowsIn said
+  windows.contains (focused, true) && windows.contains (shown, false)
+
+/-- The record of agent 2 after a restart, as a preview writes it into
+`*agent preview*`, line by line. -/
+def secondRecord : Array String :=
+  #["2  claude-code 2", "", "agent      claude-code", "workspace  local /work/example",
+    "session    sess-0002", "last       -", "",
+    "Not open here: visit it (o) to resume the session."]
+
+/-- The numbers of the agents lists with their preview on, as `test-store`
+says them in `said`. -/
+def previewsOf (said : String) : Array String :=
+  let inside := (((said.splitOn "previews [").getD 1 "").splitOn "]").headD ""
+  if inside.isEmpty then #[] else (inside.splitOn ", ").toArray
+
+/-- A config whose one display rule sends what `agent-list-preview` shows
+to a new window at the end of the stack and focuses it, as the preview
+asks no rule to. -/
+def focusingRule : String :=
+  s!"def setup : SetupM Unit := do\n  displayRule \{ opener := some \"{Acp.Table.previewName}\", target := .stack, focus := true }\n"
+
+/-- The checks of the agents list's preview (agent-launcher-and-list phase
+6, the module docs). -/
+def previewChecks (context : HostContext) (packages : Array Package) : List Check :=
+  [{  name :=
+        "phase 6's criterion 1: with agent-list-preview on, n and a plain cursor move show the row's conversation's REPL buffer in another window, the focus still in the list, the second row's in the same window"
+      run :=
+        withConversation context packages Fake.table fun session _ _ => do
+          unless ← workingAndIdle session do
+            return false
+          session.ask [.run closeOthers]
+          session.step
+          let before ← windowsOf session
+          let said ← echoAfter session Acp.Table.previewName
+          pressLocal session "n"
+          let first ← windowsOf session
+          let firstCount ← viewCount session
+          unless ← exStepped session s!"{cursorToAgent} 2" do
+            return false
+          let second ← windowsOf session
+          let secondCount ← viewCount session
+          saw
+              (says said s!"{Acp.Table.previewName}: on" &&
+                windowsIn before == #[("*agents: example*", true)] &&
+                previewedIn first "*agents: example*" "*agent: claude-code example@example*" &&
+                previewedIn second "*agents: example*" "*agent: claude-code example@example*<2>" &&
+                firstCount == 2 &&
+                secondCount == 2)
+              s!"before {before}; said {said}; first {first} ({firstCount}); second {second} ({secondCount})" },
+    { name :=
+        "phase 6's criterion 2: a finished, unread session previewed stays under Finished, unread, and is idle once visited with o"
+      run :=
+        withConversation context packages Fake.table fun session _ _ => do
+          session.ask [.reload]
+          session.ask [.open opened]
+          session.step
+          unless ← startedWith session "done" do
+            return false
+          settledAfter session
+          unless ← startedWith session "" do
+            return false
+          unless ← exStepped session Acp.Conversation.listName do
+            return false
+          session.ask [.run closeOthers]
+          session.step
+          let table ← tableText session
+          let said ← echoAfter session Acp.Table.previewName
+          unless ← exStepped session s!"{cursorToAgent} 1" do
+            return false
+          let previewed ← windowsOf session
+          let rows ← listLines session
+          let unread ← tableText session
+          pressLocal session "o"
+          let visited ← listLines session
+          saw
+              (says said s!"{Acp.Table.previewName}: on" &&
+                previewedIn previewed "*agents: example*" "*agent: claude-code example@example*" &&
+                rows.extract 3 rows.size ==
+                  #["Finished, unread", listRow 1 "Example title" "now" doneLine, "Idle",
+                    listRow 2 "claude-code 2" "-" ""] &&
+                unread == table &&
+                visited.extract 3 visited.size ==
+                  #["Idle", listRow 1 "Example title" "now" "", listRow 2 "claude-code 2" "-" ""])
+              s!"said {said}; previewed {previewed}; rows {rows}; table {table}; unread {unread}; visited {visited}" },
+    { name :=
+        "phase 6's criterion 3: preview is off by default, v turns it on and agent-list-preview turns it off"
+      run := do
+        let model ← IO.mkRef files
+        unless ← beforeRestart context packages model true do
+          return false
+        withStateHost context packages Fake.table model fun session _ _ => do
+            restored session
+            unless ← exStepped session Acp.Conversation.listName do
+              return false
+            session.ask [.run closeOthers]
+            session.step
+            let before ← windowsOf session
+            for id in [1, 2] do
+              unless ← exStepped session s!"{cursorToAgent} {id}" do
+                return false
+            let off ← windowsOf session
+            pressLocal session "v"
+            let on ← session.echo
+            let shown ← windowsOf session
+            let record ← bufferLines session "2  "
+            let said ← echoAfter session Acp.Table.previewName
+            unless ← exStepped session s!"{cursorToAgent} 1" do
+              return false
+            let after ← windowsOf session
+            let kept ← bufferLines session "2  "
+            saw
+                (windowsIn before == #[("*agents: example*", true)] && off == before &&
+                  says on s!"{Acp.Table.previewName}: on" &&
+                  previewedIn shown "*agents: example*" "*agent preview*" &&
+                  record == secondRecord &&
+                  says said s!"{Acp.Table.previewName}: off" &&
+                  after == shown &&
+                  kept == secondRecord)
+                s!"before {before}; off {off}; on {on}; shown {shown}; record {record}; said {said}; after {after}; kept {kept}" },
+    { name :=
+        "phase 6's criterion 4: previewing a session not open after a restart shows its record read-only, sends its agent nothing and asks the REPL for no buffer; o then resumes it"
+      run := do
+        let model ← IO.mkRef files
+        unless ← beforeRestart context packages model false do
+          return false
+        withStateHost context packages Fake.resumable model fun session fake _ => do
+            restored session
+            unless ← exStepped session Acp.Conversation.listName do
+              return false
+            session.ask [.run closeOthers]
+            session.step
+            let said ← echoAfter session Acp.Table.previewName
+            unless ← exStepped session s!"{cursorToAgent} 1" do
+              return false
+            let shown ← windowsOf session
+            let record ← bufferLines session "1  "
+            let readOnly ← echoAfter session s!"{readOnlyProbe} *agent preview*"
+            let requests ← requestsBeyondNext fake
+            session.ask [.run openFakeProbe]
+            let asked ← session.echo
+            pressLocal session "o"
+            settledAfter session
+            let resumed ← requestsBeyondNext fake
+            saw
+                (says said s!"{Acp.Table.previewName}: on" &&
+                  previewedIn shown "*agents: example*" "*agent preview*" &&
+                  record ==
+                    #["1  Example title", "", "agent      claude-code",
+                      "workspace  local /work/example", "session    sess-0001",
+                      s!"last       {doneLine}", "",
+                      "Not open here: visit it (o) to resume the session."] &&
+                  says readOnly "read-only true" &&
+                  requests.isEmpty &&
+                  says asked "requests [] orders []" &&
+                  (match resumed with
+                  | #[.load _ "/work/example" #[] "sess-0001"] => true
+                  | _ => false))
+                s!"said {said}; shown {shown}; record {record}; read-only {readOnly}; requests {repr requests}; open fake {asked}; resumed {repr resumed}" },
+    { name := "phase 6: the every-project list previews as a project's list does"
+      run :=
+        withTwoProjects context packages fun session _ _ => do
+          unless ← twoProjectSessions session do
+            return false
+          session.ask [.open opened]
+          session.step
+          unless ← exStepped session Acp.Conversation.listEveryExName do
+            return false
+          session.ask [.run closeOthers]
+          session.step
+          let said ← echoAfter session Acp.Table.previewName
+          unless ← exStepped session s!"{cursorToAgent} 3" do
+            return false
+          let shown ← windowsOf session
+          saw
+              (says said s!"{Acp.Table.previewName}: on" &&
+                previewedIn shown "*agents: every project*" "*agent: claude-code other@main*")
+              s!"said {said}; shown {shown}" },
+    { name :=
+        "phase 6 review: under a display rule that sends agent-list-preview's buffers to a new window of the stack and focuses it, n shows the row's REPL buffer in that window and the focus goes back to the list"
+      run :=
+        withConversation context packages Fake.table (config := [("init", focusingRule)])
+          fun session _ _ => do
+          unless ← workingAndIdle session do
+            return false
+          session.ask [.run closeOthers]
+          session.step
+          let said ← echoAfter session Acp.Table.previewName
+          pressLocal session "n"
+          let shown ← windowsOf session
+          saw
+              (says said s!"{Acp.Table.previewName}: on" &&
+                windowsIn shown ==
+                  #[("*agents: example*", true), ("*agent: claude-code example@example*", false)])
+              s!"said {said}; shown {shown}" },
+    { name :=
+        "phase 6 review: closing an agents list whose preview is on drops it from the preview store"
+      run :=
+        withConversation context packages Fake.table fun session _ _ => do
+          unless ← workingAndIdle session do
+            return false
+          session.ask [.run closeOthers]
+          session.step
+          let said ← echoAfter session Acp.Table.previewName
+          let held ← storeProbe session
+          session.ask [.run BuffersApi.closeName]
+          session.step
+          let dropped ← storeProbe session
+          saw
+              (says said s!"{Acp.Table.previewName}: on" && previewsOf held == listsOf held &&
+                (previewsOf held).size == 1 &&
+                (listsOf dropped).isEmpty &&
+                (previewsOf dropped).isEmpty)
+              s!"said {said}; held {held}; dropped {dropped}" },
+    { name :=
+        "phase 6 review: closing *agent preview* while it shows a record forgets it, so the list's next scene writes the record into a fresh *agent preview* in the same window; closed with the preview off, no buffer is held"
+      run := do
+        let model ← IO.mkRef files
+        unless ← beforeRestart context packages model true do
+          return false
+        withStateHost context packages Fake.table model fun session _ _ => do
+            restored session
+            unless ← exStepped session Acp.Conversation.listName do
+              return false
+            session.ask [.run closeOthers]
+            session.step
+            unless ← exStepped session s!"{cursorToAgent} 2" do
+              return false
+            pressLocal session "v"
+            let shown ← windowsOf session
+            let first ← storeProbe session
+            unless ← exStepped session "bd *agent preview*" do
+              return false
+            let again ← windowsOf session
+            let record ← bufferLines session "2  "
+            let second ← storeProbe session
+            let said ← echoAfter session Acp.Table.previewName
+            unless ← exStepped session "bd *agent preview*" do
+              return false
+            let closed ← storeProbe session
+            saw
+                (previewedIn shown "*agents: example*" "*agent preview*" &&
+                  says first "preview-buffer (some " &&
+                  again == shown &&
+                  record == secondRecord &&
+                  says second "preview-buffer (some " &&
+                  !says second ((first.splitOn "preview-buffer ").getD 1 "?") &&
+                  says said s!"{Acp.Table.previewName}: off" &&
+                  says closed "preview-buffer none")
+                s!"shown {shown}; first {first}; again {again}; record {record}; second {second}; said {said}; closed {closed}" }]
+
 /-- Every check of the agent table, list and resume. -/
 def tableChecks (context : HostContext) (packages : Array Package) : List Check :=
   stallChecks context packages ++ orderChecks context packages ++ restartChecks context packages ++
     resumeChecks context packages ++
     listBufferChecks context packages ++
     dashboardChecks context packages ++
-    filterChecks context packages
+    filterChecks context packages ++
+    everyListChecks context packages ++
+    previewChecks context packages
 
 end AcpTest.Linked

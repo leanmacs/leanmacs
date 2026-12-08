@@ -2,6 +2,7 @@ import Acp.ClaudeCode
 import Acp.Conversation
 import AcpTest.Check
 import AcpTest.Linked.Support.List
+import AcpTest.Linked.Support.Projects
 import AcpTest.Linked.Support.Stage
 import AgentsApiTest.Fake
 import AgentsApiTest.Linked.StartContract
@@ -144,6 +145,30 @@ types `agent-prompt Read notes.txt.` on the kit's ex line.
   restarts the list's clock, so an age reads the job clock now; and
   `agent-list-all` shows an archived session under `Archived`, which `x`
   refuses as archived already and `agent-list` hides again (criterion 4).
+- **Reaching any session from anywhere** (`switchChecks`,
+  agent-launcher-and-list phase 5), over `Fake.table` in two projects
+  (`withTwoProjects`, `twoProjectSessions`,
+  `AcpTest/Linked/Support/Projects.lean`): waiting 1 and idle 2 in
+  `/work/example`, then, a minute later, waiting 3 and working 4 in
+  `/work/other`, ordered 1, 3, 4, 2. `agent-switch` from a file offers the
+  four in that order, each annotated with its group, project and age
+  (`test-probe-annotated`, criterion 1); choosing the second candidate
+  with the kit minibuffer's next and accept keys visits session 3's REPL
+  buffer in the asking window, with no new open, and `agent-switch 9`
+  says there is no such session (criterion 2); in session 1's buffer `}`
+  visits 3, 4 and 2 in the same window, says there is no next session at
+  the end, `{` goes back to 4, and `agent-next-session` from a file says it
+  is not in a conversation (criterion 4); once 3's permission is answered,
+  so 3 is finished, `}` from 1 visits 3, which the visit marks seen, then
+  4 and 2, and `{` walks back 4, 3 and 1 (the review's run of steps); `w`
+  goes from 1 to 3 and back,
+  `agent-next-waiting` from a file visits 1, and once 3's permission is
+  answered `w` says no other session is waiting (criterion 6); and the
+  focused view's status line, as the host prints it from the registered
+  segments in the core's default listing (`focusedStatus`), counts `1
+  waiting` in 1's buffer and `2 waiting` in 2's and 4's, then none in 1's
+  and `1 waiting` in 2's once 3 is answered, and none in a file's
+  (criterion 5).
 
 None is of the wiring set: the root runs them in a plain group.
 -/
@@ -1357,6 +1382,230 @@ def listKeyChecks (context : HostContext) (packages : Array Package) : List Chec
                 says elsewhere "agent-list-next: not in an agents list")
               s!"group {onGroup}; elsewhere {elsewhere}" }]
 
+/-- The echo area's text after `test-probe-shown`, of the focused
+buffer. -/
+def shownNow (session : Session) : IO String := do
+  session.ask [.run shownProbe]
+  session.echo
+
+/-- The echo area's text after `test-probe-annotated`. -/
+def annotatedOf (session : Session) : IO String := do
+  session.ask [.run annotatedProbe]
+  session.echo
+
+/-- The status line the host prints for the focused view in a scene it is
+asked for now: the fields of the mode line the host resolves over the
+registered segments in the core's default listing, as the window draws
+them; empty when there is no focused view. -/
+def focusedStatus (session : Session) : IO String := do
+  let lines ← session.sceneLines
+  let some scene := lines[0]? | return ""
+  let focused := String.ofList (((scene.splitOn "focused ").getD 1 "").toList.takeWhile (· != ','))
+  return (lines.find? fun line =>
+          line.startsWith s!"status {focused}:" || line.startsWith s!"status {focused} ").getD
+      ""
+
+/-- Whether the status line `status` shows the field `<count> waiting`
+of the segment `agent-waiting` in `mode-line.secondary`. -/
+def showsWaiting (status : String) (count : Nat) : Bool :=
+  says status s!"mode-line.secondary {s!"{count} waiting".quote}"
+
+/-- Whether the status line `status` shows no count of waiting sessions. -/
+def showsNoWaiting (status : String) : Bool :=
+  !says status " waiting\""
+
+/-- How many views the scene shows now. -/
+def viewCount (session : Session) : IO Nat := do
+  return ((← session.sceneLines).filter (·.startsWith "view ")).size
+
+/-- Shows conversation `number`'s buffer in the focused view and steps to
+rest. -/
+def showingConversation (session : Session) (number : Nat) : IO Bool :=
+  exStepped session s!"{showConversation} {number}"
+
+/-- The checks of reaching any session from anywhere (agent-launcher-and-list
+phase 5, the module docs), each over `twoProjectSessions`: sessions 1
+(waiting) and 2 (idle) in `/work/example`, 3 (waiting) and 4 (working) in
+`/work/other`, ordered 1, 3, 4, 2. -/
+def switchChecks (context : HostContext) (packages : Array Package) : List Check :=
+  [{  name :=
+        "phase 5's criterion 1: agent-switch offers every project's sessions in the list's order, waiting first, each annotated with its attention, its project and its age"
+      run :=
+        withTwoProjects context packages fun session _ _ => do
+          unless ← twoProjectSessions session do
+            return false
+          session.ask [.open opened]
+          session.step
+          unless ← exStepped session Acp.Conversation.switchName do
+            return false
+          let offered ← annotatedOf session
+          saw
+              (says offered
+                "candidates: Switch to agent:  [1 claude-code 1 (Waiting · example · 1m), 3 claude-code 3 (Waiting · other · now), 4 claude-code 4 (Working · other · now), 2 claude-code 2 (Idle · example · -)]")
+              offered },
+    { name :=
+        "phase 5's criterion 2: choosing a candidate of agent-switch visits that session's REPL buffer in the asking window, of the other project, with no new open; agent-switch with an id no session has says so"
+      run :=
+        withTwoProjects context packages fun session _ _ => do
+          unless ← twoProjectSessions session do
+            return false
+          session.ask [.open opened]
+          session.step
+          let views ← viewCount session
+          session.ask [.run openFakeProbe]
+          let opens ← session.echo
+          unless ← exStepped session Acp.Conversation.switchName do
+            return false
+          -- The candidates are 1, 3, 4 and 2: the second is 3.
+          pressRole session Role.nextItem
+          pressRole session Role.nextItem
+          for key in acceptKeys do
+            session.press key
+          discard <| session.handled
+          session.step
+          let shown ← shownNow session
+          let after ← viewCount session
+          session.ask [.run openFakeProbe]
+          let opensAfter ← session.echo
+          let none_ ← echoAfter session s!"{Acp.Conversation.switchName} 9"
+          saw
+              (says shown "shown: conversation 3, its REPL buffer" && after == views &&
+                opensAfter == opens &&
+                says none_ "agent-switch: no session 9")
+              s!"shown {shown}; views {views} {after}; opens {opens} / {opensAfter}; none {none_}" },
+    { name :=
+        "phase 5's criterion 4: in a conversation } and { visit the next and previous session in the list's order, in the same window; at the end } says there is no next session; outside a conversation agent-next-session says so"
+      run :=
+        withTwoProjects context packages fun session _ _ => do
+          unless ← twoProjectSessions session do
+            return false
+          unless ← showingConversation session 1 do
+            return false
+          let views ← viewCount session
+          let mut visited := #[]
+          for _ in [0:3] do
+            pressLocal session "}"
+            visited := visited.push (← shownNow session)
+          pressLocal session "}"
+          let atEnd ← session.echo
+          let stayed ← shownNow session
+          pressLocal session "{"
+          let back ← shownNow session
+          let after ← viewCount session
+          session.ask [.open opened]
+          session.step
+          let outside ← echoAfter session Acp.Conversation.nextSessionName
+          saw
+              (visited.size == 3 && says (visited[0]?.getD "") "shown: conversation 3," &&
+                says (visited[1]?.getD "") "shown: conversation 4," &&
+                says (visited[2]?.getD "") "shown: conversation 2," &&
+                says atEnd "agent-next-session: no next session" &&
+                says stayed "shown: conversation 2," &&
+                says back "shown: conversation 4," &&
+                after == views &&
+                says outside "agent-next-session: not in an agent conversation")
+              s!"visited {visited}; end {atEnd} {stayed}; back {back}; views {views} {after}; outside {outside}" },
+    { name :=
+        "phase 5 review: } steps through a finished session, which its visit marks seen, on to every session after it, 3, 4 and 2, then says there is no next one; { walks back 4, 3 and 1"
+      run :=
+        withTwoProjects context packages fun session _ _ => do
+          unless ← twoProjectSessions session do
+            return false
+          -- Answering 3's permission ends its turn: 3 is finished, unread,
+          -- and the order is 1, 3, 4, 2.
+          unless ← showingConversation session 3 do
+            return false
+          unless ← exStepped session s!"{Acp.Conversation.answerName} 1 allow-once" do
+            return false
+          settledAfter session
+          unless ← showingConversation session 1 do
+            return false
+          let mut forward := #[]
+          for _ in [0:3] do
+            pressLocal session "}"
+            forward := forward.push (← shownNow session)
+          pressLocal session "}"
+          let atEnd ← session.echo
+          let mut back := #[]
+          for _ in [0:3] do
+            pressLocal session "{"
+            back := back.push (← shownNow session)
+          let shown (all : Array String) (index number : Nat) :=
+            says (all[index]?.getD "") s!"shown: conversation {number},"
+          saw
+              (forward.size == 3 && shown forward 0 3 && shown forward 1 4 && shown forward 2 2 &&
+                says atEnd "agent-next-session: no next session" &&
+                back.size == 3 &&
+                shown back 0 4 &&
+                shown back 1 3 &&
+                shown back 2 1)
+              s!"forward {forward}; end {atEnd}; back {back}" },
+    { name :=
+        "phase 5's criterion 6: w visits the first other waiting session in the list's order, from 1 to 3 and back; agent-next-waiting from a file visits 1; with no other session waiting w says so and stays"
+      run :=
+        withTwoProjects context packages fun session _ _ => do
+          unless ← twoProjectSessions session do
+            return false
+          unless ← showingConversation session 1 do
+            return false
+          pressLocal session "w"
+          let fromFirst ← shownNow session
+          pressLocal session "w"
+          let fromThird ← shownNow session
+          session.ask [.open opened]
+          session.step
+          unless ← exStepped session Acp.Conversation.nextWaitingName do
+            return false
+          let fromFile ← shownNow session
+          unless ← showingConversation session 3 do
+            return false
+          unless ← exStepped session s!"{Acp.Conversation.answerName} 1 allow-once" do
+            return false
+          settledAfter session
+          unless ← showingConversation session 1 do
+            return false
+          pressLocal session "w"
+          let none_ ← session.echo
+          let stayed ← shownNow session
+          saw
+              (says fromFirst "shown: conversation 3," && says fromThird "shown: conversation 1," &&
+                says fromFile "shown: conversation 1," &&
+                says none_ "agent-next-waiting: no other session is waiting" &&
+                says stayed "shown: conversation 1,")
+              s!"first {fromFirst}; third {fromThird}; file {fromFile}; none {none_}; stayed {stayed}" },
+    { name :=
+        "phase 5's criterion 5: a conversation's status line counts the other waiting sessions of every project, through the registered segment agent-waiting in the default listing; once 3 is answered the count drops; a file's status line counts nothing"
+      run :=
+        withTwoProjects context packages fun session _ _ => do
+          unless ← twoProjectSessions session do
+            return false
+          let mut before := #[]
+          for number in [1, 2, 4] do
+            unless ← showingConversation session number do
+              return false
+            before := before.push (← focusedStatus session)
+          unless ← showingConversation session 3 do
+            return false
+          unless ← exStepped session s!"{Acp.Conversation.answerName} 1 allow-once" do
+            return false
+          settledAfter session
+          let mut after := #[]
+          for number in [1, 2] do
+            unless ← showingConversation session number do
+              return false
+            after := after.push (← focusedStatus session)
+          session.ask [.open opened]
+          session.step
+          let file ← focusedStatus session
+          saw
+              (showsWaiting (before[0]?.getD "") 1 && showsWaiting (before[1]?.getD "") 2 &&
+                showsWaiting (before[2]?.getD "") 2 &&
+                showsNoWaiting (after[0]?.getD "waiting\"") &&
+                showsWaiting (after[1]?.getD "") 1 &&
+                showsNoWaiting file &&
+                says file "mode-line.buffer")
+              s!"before {before}; after {after}; file {file}" }]
+
 /-- How many scenes the host has published, as `published` prints it. -/
 def publishedCount (session : Session) : IO Nat := do
   let before := (← session.output.get).size
@@ -1499,6 +1748,6 @@ def conversationChecks (context : HostContext) (packages : Array Package) : List
     refusalChecks context packages ++ settingsChecks context packages ++
     setOptionChecks context packages ++ settingsMenuChecks context packages ++
     [closingCheck context packages] ++ acpStartChecks context packages ++
-    listKeyChecks context packages
+    listKeyChecks context packages ++ switchChecks context packages
 
 end AcpTest.Linked

@@ -1,5 +1,6 @@
 import Acp.Launcher
 import AcpTest.Linked.Acp.Table
+import AcpTest.Linked.Support.Projects
 import AgentsApiTest.StartFake
 
 /-!
@@ -30,7 +31,8 @@ the check's `test-agent` (`launcherPackage`).
   focused buffer and its cursor's row are as they were before `agent-new`
   opened.
 - **AC1, across projects**: with a workspace of another project also
-  held, `/work/other` (`otherFound`, opened by its marker first), in
+  held, `/work/other` (`otherFound`, opened by its marker first, its
+  root, marker and files `AcpTest/Linked/Support/Projects.lean`'s), in
   which a session of `test-agent` was started through the launcher, so
   that project's agent table holds the latest record, `agent-new` from
   the main checkout offers neither that workspace's root nor opens on
@@ -55,10 +57,6 @@ open AgentsApiTest
 def testAgent : Agent :=
   { name := "test-agent", program := "/bin/test-agent" }
 
-/-- A child the stage's process fake runs, paused for ever. -/
-def pausedChild (command : Process.Command) : Process.StreamScript :=
-  { command, steps := #[.pause 1000000000] }
-
 /-- The children of a launcher check: `claude-code` in either checkout, and
 `test-agent` in the worktree. -/
 def launcherChildren : Array Process.StreamScript :=
@@ -76,25 +74,11 @@ def launcherFound (directory : System.FilePath) : Option Workspace.Found :=
 def launcherAttach : Package :=
   attachByPackage launcherFound
 
-/-- The root of a checkout of another project, which the cross-project
-check opens beside the two checkouts. -/
-def otherRoot : String :=
-  "/work/other"
-
-/-- The other project's marker, which the cross-project check opens. -/
-def otherMarker : String :=
-  "/work/other/lakefile.lean"
-
 /-- The workspace a directory is in, as `launcherFound` answers, or the
 checkout `/work/other` on `main` of another project, whose common
 directory is its own `.git`. -/
 def otherFound (directory : System.FilePath) : Option Workspace.Found :=
   (launcherFound directory).orElse fun _ => checkoutFound otherRoot "main" (directory := directory)
-
-/-- The file fake's model of the cross-project check: the stage's
-(`files`) and the other project's checkout holding an empty marker. -/
-def otherFiles : FileModel :=
-  (files.withDirectory otherRoot).withFile otherMarker .empty
 
 /-- The name of the check's command that says the rows of the transient
 open under `transient-api`'s fake with their candidates:

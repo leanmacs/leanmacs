@@ -823,14 +823,22 @@ localleader:
 | `]`, `[` | `agent-next-code`, `agent-previous-code` |
 | `y` | `agent-copy-code` |
 | `o` | `agent-settings` |
+| `}`, `{` | `agent-next-session`, `agent-previous-session` |
+| `w` | `agent-next-waiting` |
+
+`}` and `{` visit the next and previous session in the order across every
+project, and `w` the first other waiting session
+(rdm:roadmap/agent-launcher-and-list phase 5;
+[agent-sessions-and-usage.md](agent-sessions-and-usage.md), "Moving
+between sessions from anywhere").
 
 It fills neither `next-item` nor `previous-item`, so the Vim scheme's `j`
 and `k` stay line motions, and it binds none of `repl`'s localleader keys.
 Taken in an agent REPL buffer, under the localleader: `repl`'s `s c r l
-P N t T i Q` and `agent-chat`'s `p k ] [ y o`; and, in the Vim scheme,
-`repl`'s `C-n` and `C-p`. Every other localleader key is free:
-rdm:roadmap/agent-launcher-and-list phases 5 and 6 bind their session keys
-in `agent-chat` from those.
+P N t T i Q` and `agent-chat`'s `p k ] [ y o } { w`; and, in the Vim
+scheme, `repl`'s `C-n` and `C-p`. Every other localleader key is free:
+rdm:roadmap/agent-launcher-and-list phase 5 bound its session keys (`}`,
+`{` and `w`) in `agent-chat` from those.
 
 ## The Lean editor backend (phase 8)
 

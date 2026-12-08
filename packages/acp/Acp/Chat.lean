@@ -19,8 +19,9 @@ under `Acp/Repl.lean` and `Acp/Conversation.lean`, which both import it:
 
 - **`update`** applies a change to a conversation and keeps it, then writes
   its readout on its buffer, the REPL buffer, as the value `agent-settings`
-  the mode-line segment reads (`showSettings`), and writes the queues and
-  the agents lists again. It writes no buffer's text: the REPL draws the
+  the mode-line segment reads (`showSettings`), writes the queues and the
+  agents lists again, and the count of other waiting sessions on every
+  chat's buffer (`Acp.Table.showWaiting`). It writes no buffer's text: the REPL draws the
   session, from the backend's events.
 - **The link** (`link`): an open of REPL session `n` links the mirror its
   tag names to `n` and the buffer (`Acp.Repl.relink`), made from the agent
@@ -55,7 +56,8 @@ def showSettings (previous : Option Conversation) (conversation : Conversation) 
     discard <| BufferId.setValue ⟨index⟩ Settings.localName readout.encode
 
 /-- Applies `change` to the conversation `number`, keeps it, writes its
-readout and the queues and the agents lists again (the module docs);
+readout, the queues, the agents lists and the waiting counts again (the
+module docs);
 nothing for a conversation there is none of. -/
 def update (number : Nat) (change : Conversation → Conversation) : EditorM Unit := do
   let some conversation ← conversation? number | return
@@ -64,6 +66,7 @@ def update (number : Nat) (change : Conversation → Conversation) : EditorM Uni
   showSettings (some conversation) changed
   Permissions.redrawQueues
   Acp.Table.redrawLists
+  Acp.Table.showWaiting
 
 end Acp.Conversation
 

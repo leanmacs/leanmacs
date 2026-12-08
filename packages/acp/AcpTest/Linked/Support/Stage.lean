@@ -192,7 +192,7 @@ def settingsLine (settings : Array AgentsApi.Setting) : String :=
       settings.toList.map fun setting => s!"{setting.id}={setting.value}[{kindWord setting.kind}]")
 
 /-- The name of the check's command that says, in the echo area, whether
-the focused buffer is read-only. -/
+the focused buffer is read-only, or, with words, the buffer they name. -/
 def readOnlyProbe : String :=
   "test-read-only"
 
@@ -235,6 +235,17 @@ or of the focused buffer's with none: `shown: conversation <n>, its REPL
 buffer`, or `shown: none`. -/
 def shownProbe : String :=
   "test-probe-shown"
+
+/-- The name of the check's command that says, in the echo area, the name
+of the buffer each tiled and docked window shows, in the frame's order, the
+focused one marked: `windows: <name>, <name>[focused], …`. -/
+def windowsProbe : String :=
+  "test-probe-windows"
+
+/-- The name of the check's command that closes every tiled and docked
+window but the focused one, so a check starts from one window. -/
+def closeOthers : String :=
+  "test-close-others"
 
 /-- The name of the check's command that says, in the echo area, the
 focused buffer's text revision: `revision: <n>`. -/
@@ -291,6 +302,13 @@ prompt's label and its candidates, each `text=label`:
 `candidates: <label> [<text>=<label>, …]`, or `candidates: none`. -/
 def candidatesProbe : String :=
   "test-probe-candidates"
+
+/-- The name of the check's command that says, in the echo area, the open
+prompt's label and its candidates' texts, each with its annotation:
+`candidates: <label> [<text> (<annotation>), …]`, or `candidates: none`
+with no prompt open. -/
+def annotatedProbe : String :=
+  "test-probe-annotated"
 
 /-- The name of the check's command that says, in the echo area, the
 transient open under `transient-api`'s fake (`transientLine`). -/
@@ -392,7 +410,10 @@ buffer's name, and its cursor's row; `test-probe-jumps`, which says the
 focused window's jump list's last entry, its buffer's name and the row its
 marker is on now (`Marks.offsetOf`); `test-probe-shown [n]`, which says
 whether the focused buffer is the REPL buffer of the conversation `n`, or
-of the focused buffer's; `test-probe-revision`, which says the focused
+of the focused buffer's; `test-probe-windows`, which says the buffer each
+tiled and docked window shows, in the frame's order, the focused one
+marked; `test-close-others`, which closes every other tiled and docked
+window; `test-probe-revision`, which says the focused
 buffer's text revision; `test-cursor-to-row <row>` and
 `test-probe-cursor`, which place the focused view's cursor on a row and
 say its row; `test-probe-head`, which says the byte its cursor's head is
@@ -412,12 +433,14 @@ tells two conversations of one header apart; `test-probe-open-fake`,
 which says what the open fake took; `test-probe-settings <n>`, which says
 the agent's settings the conversation `n` keeps (`settingsLine`);
 `test-show-conversation <n>`, which shows the buffer of the conversation
-`n` in the focused view; `test-read-only`, which says whether the focused
-buffer is read-only; `test-store`, which says the number of every
+`n` in the focused view; `test-read-only [name]`, which says whether the
+focused buffer, or the buffer of that name, is read-only; `test-store`, which says the number of every
 conversation in the store, of every queue buffer in acp's queue store, of
 every agents list in its list store, the id of every agent whose stall
 watchdog is armed and the number of every agents list with a filter in its
-filter store; `test-table`, which says each record of the focused
+filter store, then the number of every agents list with its preview on
+(`Acp.Table.previewStore`) and the number of the preview's buffer held
+(`Acp.Table.previewBufferStore`); `test-table`, which says each record of the focused
 buffer's project's agent table (`recordLine`); `test-facts`, which says
 the facts the agents list reads of each of those records (`factsLine`);
 `test-rename <id> <name>` and `test-archive <id>`, which rename and
@@ -433,7 +456,8 @@ scheme binds no jump key; `test-probe-prompt`, which says the open
 prompt's label; `test-probe-prompt-text`, which says the open prompt's
 label and the text its minibuffer holds; `test-probe-candidates`, which
 says the open prompt's label and its candidates, each `text=label`;
-`test-probe-mode-line`, which says the texts of the fields `acp`'s segment
+`test-probe-annotated`, which says the open prompt's label and its
+candidates, each `text (annotation)`; `test-probe-mode-line`, which says the texts of the fields `acp`'s segment
 `agent-settings` gives for the focused buffer; and
 `test-probe-transient`, which says the transient open under
 `transient-api`'s fake, each row's key, description and what it shows, an
@@ -487,8 +511,13 @@ def probePackage : Package :=
           discard <| call.target.window.id.show ⟨index⟩
       exCommand showConversation showConversation (takes := .text)
       commandWith readOnlyProbe fun call => do
-          let readOnly := ((← editorState).buffer? call.target.window.buffer).any (·.readOnly)
-          message s!"read-only {readOnly}"
+          let state ← editorState
+          let named := " ".intercalate (wordsOf call)
+          let buffer? :=
+            if named.isEmpty then state.buffer? call.target.window.buffer
+            else state.buffers.findSome? fun buffer? => buffer?.filter (·.name == named)
+          message s!"read-only {buffer?.any (·.readOnly)}"
+      exCommand readOnlyProbe readOnlyProbe (takes := .text)
       commandWith foldsProbe fun call => do
           let some buffer := (← editorState).buffer? call.target.window.buffer
             | message "folds: none"
@@ -534,6 +563,18 @@ def probePackage : Package :=
           | none =>
             message "shown: none"
       exCommand shownProbe shownProbe (takes := .text)
+      commandWith windowsProbe fun _ => do
+          let state ← editorState
+          let names :=
+            state.frame.all.toList.map fun view =>
+              let name := ((state.target? view).map (·.buffer.name)).getD "?"
+              if view == state.frame.focused then s!"{name}[focused]" else name
+          message s!"windows: {", ".intercalate names}"
+      commandWith closeOthers fun _ => do
+          let state ← editorState
+          for view in state.frame.all do
+            if view != state.frame.focused then
+              discard <| view.close
       commandWith revisionProbe fun call => do
           message s!"revision: {← call.target.buffer.text.revision}"
       commandWith cursorToRow fun call => do
@@ -563,7 +604,7 @@ def probePackage : Package :=
       exCommand Acp.Conversation.showOutputName Acp.Conversation.showOutputName (takes := .text)
       commandWith storeName fun _ => do
           message
-              s!"store: {((← Acp.Conversation.conversations).map (·.number)).toList}, queues {(← Acp.Permissions.queueBuffers).toList}, lists {(← Acp.Table.listBuffers).toList}, armed {(← Acp.Table.armedIds).toList}, filters {((← editorState).workspaces.getUnscoped Acp.Table.filterStore).toList.map (·.1)}"
+              s!"store: {((← Acp.Conversation.conversations).map (·.number)).toList}, queues {(← Acp.Permissions.queueBuffers).toList}, lists {(← Acp.Table.listBuffers).toList}, armed {(← Acp.Table.armedIds).toList}, filters {((← editorState).workspaces.getUnscoped Acp.Table.filterStore).toList.map (·.1)}, previews {((← editorState).workspaces.getUnscoped Acp.Table.previewStore).toList.map (·.1)}, preview-buffer {(← editorState).workspaces.getUnscoped Acp.Table.previewBufferStore}"
       commandWith tableName fun call => do
           let some (_, project) := (← editorState).workspaceOf? call.target.window.buffer
             | message "table: none"
@@ -608,6 +649,12 @@ def probePackage : Package :=
           let shown :=
             asked.candidates.all.toList.map fun candidate =>
               s!"{candidate.text}={candidate.label.getD candidate.text}"
+          message s!"candidates: {asked.label} [{", ".intercalate shown}]"
+      commandWith annotatedProbe fun _ => do
+          let some asked := (← editorState).prompt | message "candidates: none"
+          let shown :=
+            asked.candidates.all.toList.map fun candidate =>
+              s!"{candidate.text} ({candidate.annotation.getD "-"})"
           message s!"candidates: {asked.label} [{", ".intercalate shown}]"
       commandWith transientProbe fun _ => do
           message
@@ -664,7 +711,7 @@ def files : FileModel :=
     worktreeMarker .empty
 
 /-- Runs `check` against a host stepped on the check's thread over a stepped
-stage of `context`'s elaborator with no config, handed `stagePackages
+stage of `context`'s elaborator with the config `config`, handed `stagePackages
 packages extra`, whose service `agents` is a fake over `script` and whose
 agent's child is `agentChild`. With `state`, the host has that state
 directory, its session journal the recording fake
@@ -679,16 +726,19 @@ is refused. `check` is handed the session, the fake and the stage's
 fakes. `attach` stands in for the workspace's attach, and `children` are
 the scripts the process fake runs, `agentChild` alone unless a check
 gives others, `model` the file fake's model, `files` unless a check
-gives another, and `repl` the REPL's packages (`stagePackages`). -/
+gives another, `repl` the REPL's packages (`stagePackages`), and
+`config` the config files the stage's source holds in memory
+(`memorySource`), none unless a check gives some. -/
 def withConversation (context : HostContext) (packages : Array Package) (script : Fake.Script)
     (check : Session → Fake → Stage.Fakes → IO Bool) (state : Option System.FilePath := none)
     (extra : Array Package := #[]) (markdown : Bool := false)
     (attach : Package := attachPackage (Workspace.Found.ofMarker root))
     (children : Array Process.StreamScript := #[agentChild]) (model : FileModel := files)
-    (repl : Array Package := #[ReplApiTest.OpenFake.package]) : IO Bool := do
+    (repl : Array Package := #[ReplApiTest.OpenFake.package])
+    (config : List (String × String) := []) : IO Bool := do
   let fake ← Fake.new script
   let stage ←
-    Stage.new context context.elaborator (memorySource [])
+    Stage.new context context.elaborator (memorySource config)
         { packages := stagePackages packages extra attach repl }
   let model := (state.map model.withDirectory).getD model
   let stage ← stage.stepped model { streams := children } (packageFakes := #[fake.packageFake])
@@ -853,6 +903,12 @@ pauses between batches (the module docs). -/
 def settledAfter (session : Session) : IO Unit := do
   session.step
   session.step
+
+/-- The echo area's text after `test-probe-windows`: the buffer each tiled
+and docked window shows, the focused one marked. -/
+def windowsOf (session : Session) : IO String := do
+  session.ask [.run windowsProbe]
+  session.echo
 
 /-- The echo area's text after `test-store`. -/
 def storeProbe (session : Session) : IO String := do
