@@ -335,6 +335,11 @@ def packageChecks : List Check :=
                   backend.urlCommand.isNone)
             s!"{backends.map (·.name)}" },
     { name :=
+        "repl-mode phase 10: the backend lean-editor serves the source buffers under the config directory"
+      run := do
+        let serves := (backendsOf ReplLeanEditor.package).map (·.serves)
+        saw (serves == #[some .configDirectory]) (repr serves).pretty },
+    { name :=
         "repl-mode phase 8: the package registers the command repl-lean-evaluate and the jobs repl-lean-evaluate and repl-lean-result, brings the service repl-lean-editor, and binds no key and names no ex command"
       run := do
         let registered := ReplLeanEditor.package.registered

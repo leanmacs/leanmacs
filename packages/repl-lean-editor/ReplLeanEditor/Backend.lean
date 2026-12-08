@@ -15,7 +15,10 @@ the core's evaluation port (`Editor/Evaluation.lean`).
 
 - **The registration**: the name `lean-editor`, the language `lean`,
   sessions started in the editor, no minor mode, no completion triggers
-  and no URL command.
+  and no URL command; it serves the source buffers under the config
+  directory (`serves`), so the REPL's send commands route a config file's
+  text here, never to a project's backend (docs/design/repl.md, "Send to
+  the REPL").
 - **`start`** refuses a resume (`cannotResume`): an environment is not
   kept across sessions. Otherwise it starts a slot holding the environment
   of the config in force and makes a session over it; a start the port
@@ -92,7 +95,7 @@ def order (session : Nat) : ReplApi.Order → JobM (Except ReplApi.Refusal Unit)
 
 /-- The backend `lean-editor`. -/
 def backend : ReplApi.Backend :=
-  { name := backendName, language := "lean", startsIn := .editor
+  { name := backendName, language := "lean", startsIn := .editor, serves := some .configDirectory
     start
     next := Ask.next
     order

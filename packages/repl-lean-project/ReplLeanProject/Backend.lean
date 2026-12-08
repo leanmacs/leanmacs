@@ -16,7 +16,10 @@ the rules are the session's (`ReplLeanProject/Session.lean`).
 
 - **The registration**: the name `lean-project`, the language `lean`,
   sessions started in a directory, no minor mode, no completion triggers
-  and no URL command.
+  and no URL command; it serves the source buffers in or below a
+  directory that holds a lakefile (`serves`, by `Lakefile.names`, the
+  names its own start looks for), which the REPL's send commands route by
+  (docs/design/repl.md, "Send to the REPL").
 - **`start`** refuses a resume (`cannotResume`): an environment is not kept
   across sessions. A start not in a directory is refused, and so is one
   where no lakefile is found from its directory up (`Lakefile.find`), in
@@ -84,6 +87,7 @@ where
 /-- The backend `lean-project`. -/
 def backend : ReplApi.Backend :=
   { name := backendName, language := "lean", startsIn := .directory
+    serves := some (.marked Lakefile.names)
     start
     next := Ask.next
     order

@@ -50,6 +50,11 @@ def packageChecks : List Check :=
                   backend.urlCommand.isNone)
             s!"{backends.map (·.name)}" },
     { name :=
+        "repl-mode phase 10: the backend lean-project serves the source buffers in or below a directory that holds a lakefile, by the names its own search looks for"
+      run := do
+        let serves := (backendsOf ReplLeanProject.package).map (·.serves)
+        saw (serves == #[some (.marked Lakefile.names)]) (repr serves).pretty },
+    { name :=
         "repl-mode phase 9: the package registers the commands repl-lean-project-start and repl-lean-project-kill and the job repl-lean-project-child, brings the service repl-lean-project, and binds no key and names no ex command"
       run := do
         let registered := ReplLeanProject.package.registered
