@@ -1,0 +1,69 @@
+# A REPL buffer of the backend `lean-project` (repl-mode phase 9;
+# docs/design/repl.md, "The Lean project backend"), run stepped by the
+# fixture harness of the fixture set (`fixture-test`; docs/dev-practices/
+# headless-mode.md, "A package's fixtures"): the set's real packages, `repl`
+# and `evil` among them, with the file fake holding the project under
+# `@DIR@/project` and the process fake's `lake env repl` there playing the
+# replies a real one printed (`ReplLeanProjectTest.FixtureSupport`). It is
+# stepped only: a session's long poll keeps a real host from settling, and
+# through the CLI `lake env repl` would be the machine's. What it prints
+# must be exactly `expected`.
+#
+# Each input is typed in insert state; `settle` runs its command through
+# the child, and `advance 50` moves the clock past the session job's pause
+# after a batch (`Repl.batchPause`). The window is given a size, so a
+# scene's `decorations` line covers every row of the transcript, the
+# output `42` among them.
+
+reload
+settle
+resize 640 480
+settle
+
+# `:e` opens a file of the project, whose `lakefile.lean` roots its
+# workspace there; it is of no language, so no language server follows it.
+key : Semicolon shift
+commit e @DIR@/project/notes.txt
+key <Enter> Enter -
+settle
+
+# `:repl lean-project` opens the REPL in the project's root, where the
+# child is started: the marker `> `, in normal state.
+key : Semicolon shift
+commit repl lean-project
+key <Enter> Enter -
+settle
+scene
+
+# `import Fixture`, sent with `:repl-send`, is answered with no message.
+key i KeyI -
+commit import Fixture
+key <Escape> Escape -
+key : Semicolon shift
+commit repl-send
+key <Enter> Enter -
+settle
+advance 50
+settle
+scene
+
+# `#eval foo`, typed at the input region's end and sent with the mode's own
+# key, `RET`, is answered with `foo`'s value, `42`, an output, not a
+# diagnostic.
+key G KeyG shift
+key A KeyA shift
+commit #eval foo
+key <Escape> Escape -
+key <Enter> Enter -
+settle
+advance 50
+settle
+scene
+
+# `:bd` closes the buffer, which orders the session to stop and its child
+# to be killed.
+key : Semicolon shift
+commit bd
+key <Enter> Enter -
+settle
+scene

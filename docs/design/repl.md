@@ -12,8 +12,10 @@ opened through `repl-api`'s open request, with its backend's minor mode
 (phase 6, "The open request and the chat"). The Lean editor backend is
 built (phase 8): `lean-editor` (`packages/repl-lean-editor/`) evaluates
 Lean on an environment of the config in force, through the core's
-evaluation port ("The Lean editor backend"). A project's Lean environment
-is a later phase of rdm:roadmap/repl-mode.
+evaluation port ("The Lean editor backend"). The Lean project backend is
+built (phase 9): `lean-project` (`packages/repl-lean-project/`) runs
+leanprover-community/repl as `lake env repl` in the directory of the
+nearest lakefile ("The Lean project backend").
 
 A REPL buffer evaluates what is typed into its input region and shows the
 result above it, as Emacs's `comint` and `ielm` do. It must look and behave
@@ -973,6 +975,175 @@ buffer of `lean-editor` under the real Vim scheme: `#eval fromConfig + 2`
 sees its config's declaration and gives `42`, and an `EditorM` term reads
 the focused buffer's name, the REPL's own.
 
+## The Lean project backend (phase 9)
+
+The backend `lean-project` (`packages/repl-lean-project/`) runs
+[leanprover-community/repl](https://github.com/leanprover-community/repl)
+in a Lake project: `repl lean-project` opens its REPL, its child is `lake
+env repl` in the directory of the nearest lakefile, and each input is one
+of the repl's commands, its answer shown as phases 2 to 4 show every
+backend's items.
+
+### Where it runs
+
+The backend is registered `startsIn := .directory`, so `repl` starts its
+session in the focused buffer's workspace root, from the core's workspace
+table, else the directory of the buffer's file (`packages/repl/Repl.lean`,
+`contextFor`). From there `ReplLeanProject/Lakefile.lean` tries, for that
+directory and then each one above it up to `/`, nearest first,
+`lakefile.lean` and then `lakefile.toml` (Lake reads `lakefile.lean` when
+both are there), asking the file service for each one's stamp, so a
+directory named so counts as absent. The child runs in the first one's
+directory. None found refuses the start, naming the directory it began in;
+a context that is not a directory is refused too.
+
+A project whose lakefiles sit below its repository's root (this
+repository's `lean/` and `packages/*`) finds none from a buffer inside it,
+since the search starts at the workspace root (owner question Q1, option
+A, the default).
+
+### The wire format
+
+`ReplLeanProject/Protocol.lean`, pure, over the core's JSON reader
+(`Editor.Json`): a default package that imported `Lean` would put it into
+every config's base ([lean-runtime.md](lean-runtime.md), "The config base
+of a set"), so `Lean.Json` is not used.
+
+- **A command** is `{"cmd": <text>}`, or `{"cmd": <text>, "env": <n>}`,
+  written compact on one line, then a blank line, which ends it. A command
+  with no `env` starts from a fresh environment; only such a command may
+  `import`.
+- **An answer** is printed as `Json.pretty`, possibly several lines and never
+  a blank one, then a blank line. The framer joins the lines before a
+  blank line into one block, across deliveries.
+- **A reply** is `{"env": n, "messages": [...]}`, or the repl's refusal
+  `{"message": text}`. `sorries` is ignored, since Lean's own `declaration
+  uses 'sorry'` warning is among the messages; a message with no `pos` is
+  read at 1:0. Anything else is an error item quoting the block's first 200
+  characters.
+- **Mapping**: an `info` message is an output item, a `warning` or an
+  `error` a diagnostic at its line and column.
+
+### The session
+
+`ReplLeanProject/Session.lean`, pure, held by the package's Lean service
+`repl-lean-project` (`ReplLeanProject/Service.lean`), as phase 8's are.
+
+- **The probe.** Every new child is first written the empty command, with
+  no `env`; its answer (`{"env": 0}`) says the child is ready. An input sent
+  before then waits in the session, its turn already started, so the REPL
+  buffer opens at once and a slow `lake` holds no one.
+- **All or nothing per input.** The session keeps the env of its last
+  successful input and sends it with the next command, none for the first.
+  An answer with an error ends its turn failed and keeps the env before
+  it, so the next input does not see the failed one's declarations.
+- **A failed start.** A child that cannot be started, or that ends before it
+  answers the probe, ends the session with one error item, before any turn
+  or in the turn in flight: `lean-project: lake env repl did not start in
+  <dir>: <how it ended; the tail of its standard error>. Add the repl
+  (leanprover-community/repl, at the tag of this project's Lean toolchain)
+  to the requires of <dir>'s lakefile and build it; nothing is installed or
+  fetched for you.` A child that ends after it was ready ends the session
+  with `lean-project: the repl in <dir> ended: …`, an error item in the
+  turn in flight, or between turns the session's end alone. Neither
+  restarts.
+
+### The child and its reset
+
+`ReplLeanProject/Child.lean`. The repl has no interrupt request, and a
+child of the process service is killed only by its job ending
+([concurrency.md](concurrency.md), "A pump that owns its child, ended by
+its key"). So each child is owned by one job, `repl-lean-project-child
+<session> <epoch> <dir>`, started by the command `repl-lean-project-start`
+under the session's key:
+
+- the job asks the service to `begin` its epoch, and ends, starting nothing,
+  once the session has ended or moved on; otherwise it starts `lake env
+  repl` through `Process.start`, so under the process environment sources
+  and with `lake` the project's toolchain's, writes the probe, and loops:
+  take an input's command from the service, write it, read its block, tell
+  the service. A take answered `done` ends the job, and the runner kills
+  its child.
+- **An interrupt** with a turn in flight is a reset: the turn's last item
+  is the note `the environment was reset: a new lake env repl was started
+  in <dir>, so earlier definitions and imports are gone`, the turn ends
+  interrupted, the epoch goes up and the env is dropped, and the order job
+  posts the start of the next epoch's child. That start, under the same
+  key, cancels the old job, which kills the old child; the next input goes
+  to the new one, with no `env`.
+- **A stop** ends a turn in flight interrupted, then the session, and the
+  order job posts `repl-lean-project-kill <session>`, which cancels the job
+  of the key. Nothing starts after it: a `begin` of any epoch answers
+  `done`.
+
+### Known limits
+
+- **Imports only in a session's first input**, the repl's rule: a later
+  `import` is the repl's error, shown as a diagnostic. After an interrupt
+  the first input may import again.
+- **Output that is not an answer**, such as an `IO` action of `#eval`
+  printing to standard output, breaks a block: the turn fails with the
+  block quoted and the session goes on, and the next answer may be
+  misaligned. `lake`'s own lines go to standard error, which is read only
+  for a failure's words.
+- **An `import` of a module that is not built** is answered with an env and
+  no message by the repl at the pinned tag, so an `#eval` after it reports
+  an unknown identifier rather than the missing module.
+- **A line longer than 16 MiB** ends the child (`lineTooLong`) and the
+  session with its words.
+- **A session whose REPL job died without a stop** keeps its child's job
+  parked on its take until the editor quits; `repl` stops every session it
+  closes.
+
+### The real repl
+
+No check in the gate runs a real repl: it is neither shipped with the
+toolchain nor in the tree, so a check would have to fetch it, which the
+gate must not (owner question Q2, option A, the default). The stepped
+fixture's child plays replies a real `lake env repl` printed, and the
+linked checks' children replies of the same shape
+(`ReplLeanProjectTest/Support/Replies.lean`). They were made, and are made
+again on a bump of the Lean pin with the repl's tag for it, so:
+
+- **The toolchain and the repl**: the pin, `lean/lean-toolchain`
+  (`leanprover/lean4:v4.35.0`), and leanprover-community/repl at the tag
+  of the same name, `v4.35.0` (commit `58bdde1f`).
+- **The project**: the fixture's `project/` files
+  (`packages/repl-lean-project/tests/headless/project-eval/project/`)
+  copied to a directory made with `mktemp -d`, its `lean-toolchain`
+  written from the pin, and there `lake update`, `lake build` (which builds
+  `Fixture`, the lakefile's default target) and `lake build repl`.
+- **The run**: `lake env repl` in that directory, written the probe
+  `{"cmd":""}`, then `{"cmd":"import Fixture"}`, then `{"cmd":"#eval
+  foo","env":1}`, each followed by a blank line: exactly the bytes the
+  backend writes (`ReplLeanProject.Protocol.command`). It printed `{"env":
+  0}`, `{"env": 1}`, and an answer of env 2 whose one message is an `info`
+  at 1:0 whose data is `42`, each followed by a blank line; those are
+  `probeReply`, `importReply` and `evalFooReply`, byte for byte.
+- **Where `lake env` finds the repl**: on the `PATH` it gives the child,
+  which puts each dependency's `.lake/build/bin` first, so the command is
+  `lake env repl` as it stands (risk R1 needed no fallback).
+- **A project with no repl**: `lake env repl` writes `could not execute
+  external process 'repl'` to its standard error and exits with status
+  255, which `exitsAtOnce` plays.
+
+### Where it is pinned
+
+The wire format, the lakefile search, the session's rules, the service and
+the registration in the package's `lake test`
+(`ReplLeanProjectTest.protocolChecks`, `lakefileChecks`, `sessionChecks`,
+`serviceChecks`, `packageChecks`); repl-api's contract over the scripted
+repl (`ReplLeanProjectTest.Linked.contractChecks`), where a session's child
+starts, the env carried from input to input, an error as a diagnostic and
+a project with no repl (`backendChecks`), and the reset and the stop
+(`childChecks`) in its linked test, on stepped stages over the file and
+process fakes. The fixture
+`packages/repl-lean-project/tests/headless/project-eval` opens a file of a
+fixture project, `:repl lean-project` in it, sends `import Fixture` with
+`:repl-send` and `#eval foo` with `RET`, and shows `42` as output under
+`> #eval foo`; it is stepped only, since a session's long poll keeps a
+real host from settling.
+
 ## Ownership
 
 The input region, the prompt history, the turn movement and the follow
@@ -1086,7 +1257,8 @@ conventions; the owner may revise any of them.
   and posts, and its copies of the rules phase 4 lifted (above).
 - **Phase 8** (built) is the Lean editor backend, over the core's
   evaluation port (above).
-- **Phase 9** is a project's Lean environment.
+- **Phase 9** (built) is the Lean project backend, a project's Lean
+  environment through leanprover-community/repl (above).
 - **Phase 10** is send-to-REPL from a source buffer.
 
 ## Open questions

@@ -2674,6 +2674,23 @@ The request was withdrawn first, so the crate keeps nothing and posts
 nothing ("a request cancelled first gets none"); a completion it posted
 just before, already on the queue, finds no wait and is dropped.
 
+**A pump that owns its child, ended by its key** (repl-mode phase 9). The
+Lean project backend's child, `lake env repl`, is a streaming child that
+the job reads and writes itself, never handed over, and the repl has no
+interrupt request; the process port has no kill request either. So each
+child is owned by one job of its own, `repl-lean-project-child`, started by
+a command under the session's key (`startJob … (key := some
+"repl-lean-project <n>")`), and ended only through that key: a start of the
+next epoch, which an interrupt posts, cancels the job before it (a keyed
+job is cancelled by its key, above), and a stop posts a command that
+cancels the key (`cancelJob`). Either way the runner withdraws the job's
+wait, in the process service or the package's Lean service, and ends the
+child it holds. The job reaches the session only through the service
+`repl-lean-project`, whose take is a long poll that answers `done` once the
+session ends or its epoch is stale, so a job that missed its cancel ends by
+itself, and a job started after a stop starts nothing ([repl.md](repl.md),
+"The Lean project backend").
+
 **A session's long poll, and how its end is shown** (acp-agents phase 4).
 A session's job loops on `agents-api`'s `next`, a package wait that is a
 long poll: it completes once the session holds an event, and the crate's

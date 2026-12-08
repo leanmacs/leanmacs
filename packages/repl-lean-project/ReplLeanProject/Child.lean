@@ -11,7 +11,8 @@ The repl of a session of the backend `lean-project` runs as a streaming
 child of the process service (`Process.start`, `Editor/Process.lean`),
 owned by one job, `repl-lean-project-child <session> <epoch> <directory>`,
 one job per child (docs/design/repl.md, "The Lean project backend";
-docs/design/concurrency.md, "A pump that owns its child"):
+docs/design/concurrency.md, "A pump that owns its child, ended by its
+key"):
 
 - **The command `repl-lean-project-start <session> <epoch> <directory>`**
   starts the job under the session's key (`keyOf`), so a start of the next
