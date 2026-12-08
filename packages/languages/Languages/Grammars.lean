@@ -27,7 +27,7 @@ upstream and licence notice.
   node. Their queries are the ones the library shipped, byte for byte: the
   grammar crates' own, the vendored `tree-sitter-lean`'s highlights alone,
   the repository's `textobjects.scm` and `indents.scm` for `rust`, its
-  `indents.scm` for `lean`, and `highlights.scm` for `markdown` and `markdown_inline` (a heading by its
+  `textobjects.scm` and `indents.scm` for `lean`, and `highlights.scm` for `markdown` and `markdown_inline` (a heading by its
   level, a link's title as a link). `markdown` and `markdown_inline` also
   ship the repository's `rendered.scm`, and `markdown` its
   `rendered-injections.scm`, which a rendered Markdown view parses with

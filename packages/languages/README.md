@@ -79,7 +79,7 @@ shipped: the editor reads neither.
 | `markdown` | crate `tree-sitter-md` =0.5.4, `tree-sitter-markdown/` | the subdirectory's `injections.scm`; the repository's own `highlights.scm` (the subdirectory's, copied with its provenance and changed so a heading is captured by its level, a code block apart from a code span, and a link reference definition's title as a link), `rendered.scm` and `rendered-injections.scm` | <https://github.com/tree-sitter-grammars/tree-sitter-markdown> | MIT | [`grammars/licenses/tree-sitter-md`](grammars/licenses/tree-sitter-md), upstream's at `v0.5.4` |
 | `markdown_inline` | crate `tree-sitter-md` =0.5.4, `tree-sitter-markdown-inline/` | the subdirectory's `injections.scm`; the repository's own `highlights.scm` (the subdirectory's, copied with its provenance and changed so a link's title is captured as a link, not as a code span) and `rendered.scm` | as `markdown` | MIT | as `markdown` |
 | `toml` | crate `tree-sitter-toml-ng` =0.7.0 | the crate's `highlights.scm` | <https://github.com/tree-sitter-grammars/tree-sitter-toml> | MIT | [`grammars/licenses/tree-sitter-toml-ng`](grammars/licenses/tree-sitter-toml-ng), upstream's at `v0.7.0` |
-| `lean` | directory `vendor/tree-sitter-lean` (`tree-sitter-lean` 0.2.0, commit `0d28e5d6`) | the copy's `highlights.scm`; the repository's own `indents.scm` | <https://github.com/Julian/tree-sitter-lean> | MIT | [`grammars/licenses/tree-sitter-lean`](grammars/licenses/tree-sitter-lean), the copy's `LICENSE` |
+| `lean` | directory `vendor/tree-sitter-lean` (`tree-sitter-lean` 0.2.0, commit `0d28e5d6`) | the copy's `highlights.scm`; the repository's own `textobjects.scm` and `indents.scm` | <https://github.com/Julian/tree-sitter-lean> | MIT | [`grammars/licenses/tree-sitter-lean`](grammars/licenses/tree-sitter-lean), the copy's `LICENSE` |
 | `yaml` | crate `tree-sitter-yaml` =0.7.2 | the crate's `highlights.scm` | <https://github.com/tree-sitter-grammars/tree-sitter-yaml> | MIT | [`grammars/licenses/tree-sitter-yaml`](grammars/licenses/tree-sitter-yaml) |
 | `java` | crate `tree-sitter-java` =0.23.5 | the crate's `highlights.scm` | <https://github.com/tree-sitter/tree-sitter-java> | MIT | [`grammars/licenses/tree-sitter-java`](grammars/licenses/tree-sitter-java), upstream's at `v0.23.5` |
 | `swift` | crate `tree-sitter-swift` =0.7.4 | the crate's `highlights.scm` and `injections.scm` | <https://github.com/alex-pinkus/tree-sitter-swift> | MIT | [`grammars/licenses/tree-sitter-swift`](grammars/licenses/tree-sitter-swift), the crate's `LICENSE` |
@@ -96,7 +96,7 @@ shipped: the editor reads neither.
 `lean`, update the vendored copy as [`vendor/README.md`](../../vendor/README.md)
 says), copy its queries from the new version into `grammars/queries/<name>/`
 over the old ones (`rust`'s `textobjects.scm` and `indents.scm` and
-`lean`'s `indents.scm` are the repository's own, as are `markdown`'s and `markdown_inline`'s
+`lean`'s `textobjects.scm` and `indents.scm` are the repository's own, as are `markdown`'s and `markdown_inline`'s
 `highlights.scm`, `rendered.scm` and `rendered-injections.scm`: check them
 against the new node types), refresh its
 notice in `grammars/licenses/`, and update the row above. Make a joined

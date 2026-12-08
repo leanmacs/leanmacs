@@ -353,7 +353,11 @@ of each one's fixture (`tests/syntax/rust/indent.rs`,
 the Lean fixture with its indentation mangled gives it back, the
 opening levels of Rust and Lean texts at unclosed brackets, and the levels
 of a do block's `if ... then` without `else`, a known limit of Lean's
-(`Editor/Indent.lean`, "Known limits"). That the text of a file the file
+(`Editor/Indent.lean`, "Known limits"); and Lean's text objects query, which
+names only `declaration.outer` and captures exactly the top-level
+declarations of `tests/syntax/lean/Declarations.lean`, as the REPL's
+`repl-send-declaration` reads them (docs/design/repl.md, "Send to the
+REPL"). That the text of a file the file
 service loaded is of no document is `ffi-test`'s (`FfiTest.syntaxChecks`).
 
 `markdownCaseChecks` (`ContractTest/Editor/Markdown/Cases.lean`) holds the

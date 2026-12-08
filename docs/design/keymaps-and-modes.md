@@ -3413,6 +3413,11 @@ library as plain rows (`SyntaxTree.capturesOf`), the rule Lean's:
   fills them under `c` and `y` too; text objects inside injected layers
   (`vaf` in a Markdown fence finds nothing); and a macro or `.` that runs an
   object right after an edit, before its reparse is delivered.
+- **Lean's text objects query** (`packages/languages/grammars/queries/lean/textobjects.scm`)
+  holds one name, `declaration.outer`, a top-level declaration, which the
+  REPL's `repl-send-declaration` reads, not evil: none of the six objects
+  above is found in a Lean buffer ([`repl.md`](repl.md), "Send to the
+  REPL").
 
 ### Operators as built
 

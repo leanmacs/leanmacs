@@ -24,6 +24,7 @@ tests draw with exactly what ships:
 <DIRECTORY>/queries/<name>/highlights.scm    every grammar
 <DIRECTORY>/queries/<name>/injections.scm    rust, markdown, markdown_inline
 <DIRECTORY>/queries/rust/textobjects.scm
+<DIRECTORY>/queries/lean/textobjects.scm
 <DIRECTORY>/queries/rust/indents.scm
 <DIRECTORY>/queries/lean/indents.scm
 <DIRECTORY>/queries/<name>/rendered.scm      markdown, markdown_inline

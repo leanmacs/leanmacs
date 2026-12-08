@@ -241,6 +241,22 @@ def spliced (source : String) (edits : Array (Extent × String)) : String :=
       bytes.extract 0 extent.start ++ replacement.toUTF8 ++ bytes.extract extent.stop bytes.size
   String.fromUTF8! replaced
 
+/-- The top-level declarations of the Lean declarations fixture
+(`tests/syntax/lean/Declarations.lean`), in order, as the text objects query
+must capture them as `declaration.outer`: a `def` whose body holds a `let`
+and a `fun`, a `def` with a `where` helper, a `theorem`, a `structure`, an
+`instance`, a `def` inside a namespace and a documented `def`, its doc
+comment outside the node, since the grammar takes a doc comment as an
+extra. A declaration that ends in a layout block, a `where` helper's
+alternatives or a `structure`'s fields, holds the line breaks after it up to
+the next row of the root, the grammar's dedent; the REPL trims what it
+sends. -/
+def leanDeclarations : Array String :=
+  #["def double (n : Nat) : Nat :=\n  let twice := fun m => m + m\n  twice n",
+    "def total (xs : List Nat) : Nat :=\n  go xs 0\nwhere\n  go : List Nat → Nat → Nat\n    | [], acc => acc\n    | x :: rest, acc => go rest (acc + x)\n\n",
+    "theorem double_zero : double 0 = 0 := rfl", "structure Point where\n  x : Nat\n  y : Nat\n\n",
+    "instance : Inhabited Point := ⟨⟨0, 0⟩⟩", "def inner : Nat := 3", "def documented : Nat := 4"]
+
 /-- The rows of the opening rule's table over the real Lean grammar: a text
 with a `‸` where a line opens (Lean writes `|` itself), whether what follows
 it moves to the new row (`RET`) or the new row is empty (`o`, `O`), and the
@@ -268,7 +284,9 @@ def leanOpeningRows : List (String × Bool × Option Nat) :=
 
 /-- What only the real syntax tree binding shows over the fixtures in
 `fixtures` (`tests/syntax`): the indent levels of a Rust fixture, before
-and after an edit, and the names the Rust indents query captures. Each
+and after an edit, and the names the Rust indents query captures; and the
+names Lean's text objects query captures and its captures of the Lean
+declarations fixture. Each
 draws with the Rust grammar registered from `grammars`' directory
 (`ContractTest`'s `main`) and its queries read from there.
 The tree's text objects over the binding are evil's
@@ -353,6 +371,29 @@ def syntaxFixtureChecks (grammars : TestGrammars) (fixtures : System.FilePath) :
           return true
         | none =>
           throw (IO.userError "the levels were refused") },
+    { name :=
+        "the Lean textObjects query names only declaration.outer, which the REPL's repl-send-declaration reads"
+      run := do
+        let names ← testQueryCaptureNames grammars "lean" .textObjects
+        return names == some #["declaration.outer"] },
+    { name :=
+        "the Lean textObjects query captures exactly the top-level declarations of the Lean declarations fixture, a declaration inside a namespace among them, and no command, where helper, namespace or doc comment"
+      run := do
+        let source ← IO.FS.readFile (fixtures / "lean" / "Declarations.lean")
+        let some query := (← grammars.queriesOf "lean").textObjects | return false
+        onRealSyntaxTree #[source] fun _ _ ids handler => do
+            let program : SyntaxTreeM (Array SyntaxTree.Capture) := do
+              SyntaxTree.attach (SyntaxTreeContract.nth ids 0) "lean"
+              let compiled ← SyntaxTree.compile "lean" query
+              SyntaxTree.captures (SyntaxTreeContract.nth ids 0) compiled 0 source.utf8ByteSize
+            match ← program.runWith handler with
+            | .ok captures =>
+              let texts := capturedTexts source captures
+              unless texts == leanDeclarations do
+                throw (IO.userError s!"captured {repr texts}")
+              return true
+            | .error refusal =>
+              throw (IO.userError s!"refused: {repr refusal}") },
     { name := "the Lean indents query names only what the indent rule reads"
       run := do
         let some names ← testQueryCaptureNames grammars "lean" .indents | return false

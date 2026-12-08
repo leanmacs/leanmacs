@@ -180,7 +180,8 @@ pub const TOML: Grammar = Grammar {
     rendered_injections: None,
 };
 
-/// Lean 4, with upstream's highlights and the repository's indents.
+/// Lean 4, with upstream's highlights and the repository's text objects
+/// and indents.
 pub const LEAN: Grammar = Grammar {
     name: "lean",
     symbol: "tree_sitter_lean",
@@ -188,7 +189,7 @@ pub const LEAN: Grammar = Grammar {
     incremental: true,
     highlights: query!("lean", "highlights"),
     injections: None,
-    text_objects: None,
+    text_objects: Some(query!("lean", "textobjects")),
     indents: Some(query!("lean", "indents")),
     rendered: None,
     rendered_injections: None,
