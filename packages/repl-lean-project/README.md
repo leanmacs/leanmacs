@@ -9,5 +9,6 @@ Its design record is the section "The Lean project backend" of
 [repl.md](../../docs/design/repl.md).
 
 Its `lake test` runs the repl's wire format (`protocolChecks`),
-finding the nearest lakefile (`lakefileChecks`) and a session's pure
-rules (`sessionChecks`).
+finding the nearest lakefile (`lakefileChecks`), a session's pure
+rules (`sessionChecks`) and the service that holds the sessions
+(`serviceChecks`).

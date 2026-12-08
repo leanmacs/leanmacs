@@ -1,5 +1,5 @@
 import ReplLeanProject.Lakefile
-import ReplLeanProject.Session
+import ReplLeanProject.Service
 
 /-!
 # The Lean project backend
@@ -11,5 +11,7 @@ project backend"). Its modules:
 
 - `ReplLeanProject/Protocol.lean`: the repl's wire format, pure;
 - `ReplLeanProject/Lakefile.lean`: finding the nearest lakefile;
-- `ReplLeanProject/Session.lean`: a session's pure rules.
+- `ReplLeanProject/Session.lean`: a session's pure rules;
+- `ReplLeanProject/Service.lean`: the service `repl-lean-project`, which
+  holds every session behind one reference.
 -/
