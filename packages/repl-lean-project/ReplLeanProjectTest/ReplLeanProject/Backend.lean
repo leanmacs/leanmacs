@@ -8,8 +8,8 @@ import ReplLeanProjectTest.Check
 # Tests: `ReplLeanProject/Backend.lean` and `ReplLeanProject/Compiled.lean`
 
 `packageChecks`: what the package registers, the backend `lean-project`
-and its fields, the command that starts a session's child and the job
-that owns it, and the service; and the starts the backend refuses
+and its fields, the commands that start and kill a session's child and
+the job that owns it, and the service; and the starts the backend refuses
 before it asks anything of the service, run on the job port's model: a
 resume, a context that is not a directory, and a directory under no
 lakefile. The backend over a scripted repl is the linked test's
@@ -50,13 +50,13 @@ def packageChecks : List Check :=
                   backend.urlCommand.isNone)
             s!"{backends.map (·.name)}" },
     { name :=
-        "repl-mode phase 9: the package registers the command repl-lean-project-start and the job repl-lean-project-child, brings the service repl-lean-project, and binds no key and names no ex command"
+        "repl-mode phase 9: the package registers the commands repl-lean-project-start and repl-lean-project-kill and the job repl-lean-project-child, brings the service repl-lean-project, and binds no key and names no ex command"
       run := do
         let registered := ReplLeanProject.package.registered
         let commands := registered.commands.map (·.name)
         let jobs := registered.jobs.map (·.name)
         saw
-            (commands == #[startName] && jobs == #[childJob] &&
+            (commands == #[startName, killName] && jobs == #[childJob] &&
               ReplLeanProject.package.leanServices.map (·.name) == #[serviceName] &&
               registered.bindings.isEmpty &&
               registered.ex.isEmpty)

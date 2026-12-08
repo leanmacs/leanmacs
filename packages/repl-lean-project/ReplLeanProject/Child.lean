@@ -14,11 +14,12 @@ one job per child (docs/design/repl.md, "The Lean project backend";
 docs/design/concurrency.md, "A pump that owns its child"):
 
 - **The command `repl-lean-project-start <session> <epoch> <directory>`**
-  starts the job under the session's key (`keyOf`), so a later start of the
-  same session cancels the job of the one before it, and the runner kills
-  that job's child. A child is never killed any other
-  way, since a child does not outlive its job and there is no kill request
-  (`Editor/Process.lean`).
+  starts the job under the session's key (`keyOf`), so a start of the next
+  epoch, an interrupt's restart, cancels the job of the one before it, and
+  the runner kills that job's child. The command
+  `repl-lean-project-kill <session>` cancels the job of that key: a stop's
+  kill. A child is never killed any other way, since a child does not
+  outlive its job and there is no kill request (`Editor/Process.lean`).
 - **The job** asks the service to `begin` its epoch, and ends, starting
   nothing, when it answers none: the session ended, or a later epoch is
   under way. Otherwise it starts `lake env repl` in the directory
@@ -52,6 +53,10 @@ def childJob : String :=
 def startName : String :=
   "repl-lean-project-start"
 
+/-- The name of the command that cancels it. -/
+def killName : String :=
+  "repl-lean-project-kill"
+
 /-- The key the job of `session`'s child runs under. -/
 def keyOf (session : Nat) : String :=
   s!"repl-lean-project {session}"
@@ -69,12 +74,23 @@ def lineBound : Nat :=
 def startInvocation (session epoch : Nat) (directory : String) : Invocation :=
   { command := startName, arguments := [.nat session, .nat epoch, .str directory] }
 
+/-- The post that kills `session`'s child. -/
+def killInvocation (session : Nat) : Invocation :=
+  { command := killName, arguments := [.nat session] }
+
 /-- The command `repl-lean-project-start`: starts the job of the child its
 arguments name, under the session's key. -/
 def startCommand (call : Call) : EditorM Unit :=
   match call.arguments with
   | [.nat session, .nat _, .str _] =>
     discard <| startJob childJob call.arguments (key := some (keyOf session))
+  | _ => pure ()
+
+/-- The command `repl-lean-project-kill`: cancels the job of its session's
+child. -/
+def killCommand (call : Call) : EditorM Unit :=
+  match call.arguments with
+  | [.nat session] => cancelJob (keyOf session)
   | _ => pure ()
 
 /-- The lines of `frames`, as text. -/

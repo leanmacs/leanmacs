@@ -15,6 +15,8 @@ rules (`sessionChecks`), the service that holds the sessions
 
 Its linked test, `ReplLeanProjectTest/Linked.lean`, runs the backend on
 stepped stages over the file and process fakes, its children a scripted
-repl (`ReplLeanProjectTest/Support/Replies.lean`): where a session's child
-starts, the env carried from input to input, an error as a diagnostic,
-and a project with no repl (`backendChecks`). No check runs a real repl.
+repl (`ReplLeanProjectTest/Support/Replies.lean`): repl-api's contract
+(`contractChecks`), where a session's child starts, the env carried from
+input to input, an error as a diagnostic, and a project with no repl
+(`backendChecks`), and an interrupt's reset onto a new child and a stop's
+kill (`childChecks`). No check runs a real repl.

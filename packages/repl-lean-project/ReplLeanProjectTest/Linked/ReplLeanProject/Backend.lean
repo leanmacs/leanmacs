@@ -1,3 +1,4 @@
+import ReplApiTest.Linked.Contract
 import ReplLeanProject.Session
 import ReplLeanProjectTest.Check
 import ReplLeanProjectTest.Linked.Support.Stage
@@ -15,7 +16,12 @@ the echo area, and reads what the process fake recorded; every session a
 check starts has ended before its job ends. None is of the wiring set: the
 fakes run on the check's own thread.
 
-- **AC2** (repl-mode phase 9; `backendChecks`): a session started in
+- **AC1** (repl-mode phase 9; `contractChecks`): each property of
+  repl-api's contract (`ReplApiTest.Contract.properties`) holds of the
+  backend, one check a property, each on a stage of its own. The process
+  fake is held while the property's job runs and let go once it waits, so
+  the interruptible input's turn is in flight when the interrupt comes.
+- **AC2** (`backendChecks`): a session started in
   `/work/p/src` and one started in `/work/p` each start one child,
   `lake env repl` in `/work/p`, the directory of the project's lakefile;
   one started in `/work/q`, under no lakefile, is refused naming `/work/q`
@@ -50,6 +56,33 @@ def oneTurnIn (directory : String) (backend : ReplApi.Backend) : JobM String := 
   let turn ← turnOf backend session "#eval 1"
   discard <| stopped backend session
   return described turn
+
+/-- The contract's scenario on the stage. -/
+def scenario : ReplApiTest.Contract.Scenario :=
+  { context := .directory project, inputs := ("#eval 1", "def x := 2"), interruptible := "#eval x"
+    query := .complete "#ev" 3 }
+
+/-- The child the contract's sessions start: it answers the probe and four
+commands. -/
+def contractChild : Process.StreamScript :=
+  answering project
+    #[probeReply, messageReply 1 "info" 1 0 "1", envReply 2, messageReply 3 "info" 1 0 "2",
+      envReply 4]
+
+/-- The checks of repl-api's contract over the backend `lean-project`. -/
+def contractChecks (context : HostContext) : List Check :=
+  ReplApiTest.Contract.properties.map fun property =>
+    { name := s!"repl-mode phase 9 AC1: lean-project over a scripted repl: {property.name}"
+      run := do
+        withProjectStage context
+            [(checkName, fun backend => do
+                let (held, saw) ←
+                  property.holds (ReplApiTest.Contract.Driver.ofBackend backend fun _ => pure ())
+                      scenario
+                return s!"held {held}: {saw}")]
+            #[contractChild] fun session fakes => do
+            let echo ← ranHeld session fakes checkName
+            saw (echo.startsWith s!"{checkName}: held true") echo }
 
 /-- The checks of the backend over a scripted repl. -/
 def backendChecks (context : HostContext) : List Check :=

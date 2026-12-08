@@ -3,6 +3,7 @@ import Editor.Test.Linked.Host
 import ReplLeanProject.EditorPackage
 import ReplLeanProjectTest.Check
 import ReplLeanProjectTest.Linked.ReplLeanProject.Backend
+import ReplLeanProjectTest.Linked.ReplLeanProject.Child
 
 /-!
 # The linked test of the package `repl-lean-project`
@@ -23,9 +24,12 @@ have to be fetched and built (docs/design/repl.md, "The real repl").
 
 Its checks are the backend's, in
 `ReplLeanProjectTest/Linked/ReplLeanProject/Backend.lean`, which mirrors the
-module it tests: where a session's child starts, the env carried from
-input to input, an error as a diagnostic, and a project with no repl
-(`backendChecks`, AC2 to AC5). They are handed the context of a harness of
+module it tests: repl-api's contract (`contractChecks`, AC1), and where a
+session's child starts, the env carried from input to input, an error as a
+diagnostic, and a project with no repl (`backendChecks`, AC2 to AC5); and
+the child's, in `ReplLeanProjectTest/Linked/ReplLeanProject/Child.lean`:
+an interrupt's reset onto a new child and a stop's kill (`childChecks`,
+AC6 to AC9). They are handed the context of a harness of
 hosts over the real elaborator (`Editor.Test.Linked.HostContext.run`), on
 the config base `Editor` alone, since no stage elaborates a config, with
 the packages this Lake package hands a set's editor (`setPackages`). It
@@ -40,7 +44,9 @@ def setPackages : Array Editor.Package :=
 /-- Every check of the linked test, in the order they run, over `context`. -/
 def ReplLeanProjectTest.Linked.checks (context : Editor.Test.Linked.HostContext) :
     List ReplLeanProjectTest.Check :=
-  ReplLeanProjectTest.Linked.backendChecks context
+  ReplLeanProjectTest.Linked.contractChecks context ++
+    ReplLeanProjectTest.Linked.backendChecks context ++
+    ReplLeanProjectTest.Linked.childChecks context
 
 /-- The root's check set (`Editor.CheckGroup`): its checks (`checks`), over
 the harness's context, in a plain group, since it holds no module of the

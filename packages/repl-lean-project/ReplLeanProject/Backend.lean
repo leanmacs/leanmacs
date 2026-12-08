@@ -10,8 +10,8 @@ import ReplLeanProject.Service
 The REPL backend that runs leanprover-community/repl in a Lake project
 (docs/design/repl.md, "The Lean project backend"): its registration and its
 four operations, each a job's request of the service `repl-lean-project`
-(`ReplLeanProject/Service.lean`), and the post that starts a session's
-child (`ReplLeanProject/Child.lean`). Every operation is thin;
+(`ReplLeanProject/Service.lean`), and the posts that start and kill a
+session's child (`ReplLeanProject/Child.lean`). Every operation is thin;
 the rules are the session's (`ReplLeanProject/Session.lean`).
 
 - **The registration**: the name `lean-project`, the language `lean`,
@@ -25,9 +25,10 @@ the rules are the session's (`ReplLeanProject/Session.lean`).
   child starts after `start` returns: the REPL buffer opens at once, and an
   input sent before the child is ready waits in the session.
 - **`next`** is the service's long poll.
-- **`order`**: an input, an interrupt and a stop are each the service's
-  transition. A stop ends the session, so its child's job, parked on its
-  `take`, is answered done and ends, and the runner kills its child.
+- **`order`**: an input is the service's transition. An interrupt is too,
+  and when it says to start the next epoch's child, the job posts that
+  start, which cancels the job of the child before it. A stop is the
+  service's, and the job posts the kill of the session's child.
 - **`ask`** answers no completion, `.ok none`, and sends nothing.
 -/
 
@@ -42,6 +43,14 @@ def backendName : String :=
 /-- Why a start in anything but a directory is refused. -/
 def notADirectory : String :=
   "lean-project starts in a directory"
+
+/-- Does what `step` asks of a job of `session`: posts the start of a child,
+or the kill of the session's child. -/
+def perform (session : Nat) (step : Step) : JobM Unit := do
+  if let some (epoch, directory) := step.start then
+    post (startInvocation session epoch directory)
+  if step.kill then
+    post (killInvocation session)
 
 /-- Starts a session in the directory of the nearest lakefile, and posts the
 start of its first child. -/
@@ -60,12 +69,17 @@ def start (request : ReplApi.Start) : JobM (Except ReplApi.Refusal ReplApi.Start
 /-- Hands `session` an order. -/
 def order (session : Nat) : ReplApi.Order → JobM (Except ReplApi.Refusal Unit)
   | .input text => Ask.done (.input session text)
-  | .interrupt => stepped (.interrupt session)
-  | .stop => stepped (.stop session)
+  | .interrupt => perform' (.interrupt session)
+  | .stop => perform' (.stop session)
 where
-  /-- Asks `request`, whose reply is a step. -/
-  stepped (request : Request) : JobM (Except ReplApi.Refusal Unit) := do
-    return (← Ask.step request).map fun _ => ()
+  /-- Asks `request`, whose reply is a step, and does what it says. -/
+  perform' (request : Request) : JobM (Except ReplApi.Refusal Unit) := do
+    match ← Ask.step request with
+    | .ok step =>
+      perform session step
+      return .ok ()
+    | .error refusal =>
+      return .error refusal
 
 /-- The backend `lean-project`. -/
 def backend : ReplApi.Backend :=
