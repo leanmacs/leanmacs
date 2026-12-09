@@ -141,10 +141,11 @@ Builds on macOS and Linux. The app bundle builds on macOS arm64 only.
 
 - [mise](https://mise.jdx.dev), which installs the pinned tools and runs
   every task, plus `uv` or `pipx` (mise uses one for clang-format).
-- Lean at exactly the version in `lean/lean-toolchain`, with `lean` and
-  `lake` on the `PATH`. `mise install` does not provide it; use
-  [elan](https://github.com/leanprover/elan), or mise's `lean` plugin with
-  `idiomatic_version_file_enable_tools = ["lean"]`.
+- mise 2026.12.2 or later (earlier macOS builds cannot verify the aqua
+  tools' attestations). `mise install` also installs Lean at the version in
+  `lean/lean-toolchain`, through the
+  [`lean` plugin](https://github.com/leanmacs/mise-lean) that `mise.toml`
+  declares.
 - A C compiler at `/usr/bin/cc`: the Xcode command line tools on macOS, or
   gcc and libc headers on Linux (Debian's `build-essential`).
 - On Linux, also `git`, `curl`, `zstd`, `pkg-config` and the X11 libraries.

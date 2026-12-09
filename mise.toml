@@ -29,10 +29,19 @@ opentofu = "1.13.2"
 # binary whose checksum aqua checks, the newest release at least two weeks
 # old when pinned (docs/dev-practices/ci.md).
 "aqua:junegunn/fzf" = "0.74.5"
-# Lean (lean, lake) is not listed here: `lean/lean-toolchain` is its one pin
-# (AGENTS.md, "Toolchains"). mise reads that file through the `lean` plugin,
-# which the global mise config declares along with
-# `idiomatic_version_file_enable_tools = ["lean"]`.
+# Lean (lean, lake), from the `lean` plugin declared under [plugins]. Its
+# version is read from `lean/lean-toolchain`, the one pin (AGENTS.md,
+# "Toolchains"), so `mise install` at the root installs it too; inside lean/
+# mise reads the same file as an idiomatic version file ([settings]).
+lean = "{{ read_file(path='lean/lean-toolchain') | trim | split(pat=':v') | last }}"
+
+[plugins]
+# mise's registry has no Lean; our plugin, pinned to a commit so a push to
+# it changes nothing here until the pin moves.
+lean = "https://github.com/leanmacs/mise-lean#51c76dc5d809b482dde575e139d5f03ae439066f"
+
+[settings]
+idiomatic_version_file_enable_tools = ["lean"]
 
 [env]
 RDM_ROOT = "{{env.HOME | default(value=env.USERPROFILE | default(value=''))}}/Projects/rdm-atlas-repo"
